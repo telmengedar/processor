@@ -30,7 +30,7 @@ type Message struct {
 type Request struct {
 	Messages    []Message
 	Tools       []Tool
-	Thinking    bool
+	Thinking    Thinking
 	MaxTokens   int
 	Temperature *float64
 }

@@ -58,16 +58,17 @@ type ContextItem struct {
 }
 
 type Step struct {
-	Version    int           `json:"version"`
-	Key        string        `json:"key"`
-	Kind       string        `json:"kind"`
-	Input      any           `json:"input,omitempty"`
-	Context    []ContextItem `json:"context,omitempty"`
-	Tools      []int64       `json:"tools,omitempty"`
-	Prompt     string        `json:"prompt,omitempty"`
-	Tool       int64         `json:"tool,omitempty"`
-	Output     any           `json:"output,omitempty"`
-	Exports    any           `json:"exports,omitempty"`
+	Version    int                 `json:"version"`
+	Thinking   completion.Thinking `json:"thinking,omitzero"`
+	Key        string              `json:"key"`
+	Kind       string              `json:"kind"`
+	Input      any                 `json:"input,omitempty"`
+	Context    []ContextItem       `json:"context,omitempty"`
+	Tools      []int64             `json:"tools,omitempty"`
+	Prompt     string              `json:"prompt,omitempty"`
+	Tool       int64               `json:"tool,omitempty"`
+	Output     any                 `json:"output,omitempty"`
+	Exports    any                 `json:"exports,omitempty"`
 	templateID int64
 }
 

@@ -21,8 +21,11 @@ type completeMessage struct {
 }
 
 func (c *Client) Complete(ctx context.Context, in completion.Request) (completion.Result, error) {
-	if in.Thinking {
-		return completion.Result{}, fmt.Errorf("thinking=true is unsupported")
+	if err := in.Thinking.Validate(); err != nil {
+		return completion.Result{}, err
+	}
+	if !in.Thinking.IsZero() && in.Thinking != completion.BoolThinking(false) {
+		return completion.Result{}, fmt.Errorf("explicit enabled or named thinking is unsupported")
 	}
 	messages := make([]completeMessage, 0, len(in.Messages))
 	for _, m := range in.Messages {

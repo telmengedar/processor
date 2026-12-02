@@ -595,6 +595,32 @@ $two = Invoke-RestMethod -Method Post -Uri $uri -ContentType 'application/json; 
 $two.reply
 ```
 
+## Authored workflow thinking
+
+Native v2 workflows executed by `POST /process-runs` can set `thinking` independently
+on each `kind:"judgement"` step. For example, a reasoning step can use
+`"thinking":"medium"` while a response step uses `"thinking":false`. Boolean
+`true` is also supported when the configured provider/model advertises that exact
+boolean. Names are case-sensitive and must have no surrounding whitespace; null,
+numbers, objects and arrays are invalid. V1, action and return steps reject the field.
+
+Omitting the field retains the existing `think:false` request and performs no
+capability lookup. An explicit Ollama control, including false, first checks the
+same configured endpoint/model's `POST /api/show` `thinking.values` and `default`.
+The descriptor must be valid and contain the exact requested boolean or string;
+missing metadata, unsupported controls or lookup failure stop that completion
+before `/api/chat`, without retry or fallback. For example, metadata advertising
+`[false,"low","medium","xhigh"]` permits `"medium"` but does not permit boolean
+true or the unadvertised name `"high"`. No universal effort scale or model-quality
+guarantee follows from these controls. Each explicitly controlled completion adds
+one metadata request; provider metadata can change between the check and chat.
+
+The OpenAI-compatible completion adapter retains its existing `reasoning_effort:"none"`
+request for omission or explicit false and rejects true or any name before HTTP.
+The separate legacy `/runs` boolean config behavior is unchanged. Import and JSON
+serialization preserve omission versus explicit false; old binaries reject the
+new step field, so install support before publishing workflows that use it.
+
 ## Container
 
 ```sh

@@ -47,7 +47,7 @@ func TestCheckedDraftBranchesAndStageScopes(t *testing.T) {
 			repaired := "revised-candidate-sentinel"
 			m := modelFunc(func(_ context.Context, r completion.Request) (completion.Result, error) {
 				calls++
-				if len(r.Messages) != 2 || len(r.Tools) != 0 || r.Thinking {
+				if len(r.Messages) != 2 || len(r.Tools) != 0 || !r.Thinking.IsZero() {
 					t.Fatalf("unexpected stage wire: %+v", r)
 				}
 				var data map[string]any
