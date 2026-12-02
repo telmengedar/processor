@@ -58,7 +58,6 @@ func TestV2ThinkingImportRoundTrip(t *testing.T) {
 	for i, want := range wants {
 		key := fmt.Sprint("j", i)
 		step := snapshot.Steps[p.Members[key]]
-		// Reserializing a resolved Step retains control presence and exact type.
 		raw, err := json.Marshal(step)
 		if err != nil {
 			t.Fatal(err)
@@ -89,7 +88,6 @@ func TestV2ThinkingImportRoundTrip(t *testing.T) {
 		if kind == "return" {
 			key = "return_draft"
 		}
-		// Both untouched fixtures are valid; only the new field is added.
 		if _, err := process.Import(context.Background(), newGraph(), bad); err != nil {
 			t.Fatalf("invalid control fixture: %v", err)
 		}
@@ -99,7 +97,6 @@ func TestV2ThinkingImportRoundTrip(t *testing.T) {
 			t.Fatalf("thinking on %s escaped staging", kind)
 		}
 	}
-	// Existing v1 workflows cannot gain this capability through a false field.
 	bad := process.GangolfChat("knowledge")
 	draftBody(&bad, "assess_situation")["thinking"] = false
 	g = newGraph()

@@ -6,9 +6,7 @@ import (
 	"strings"
 )
 
-// Thinking is an optional, exact boolean or named provider control. Its zero
-// value is omitted authoring and retains the historical false wire request.
-// Values are immutable and may safely be carried by concurrent requests.
+// Thinking preserves an omitted control separately from an explicit boolean or exact name.
 type Thinking struct {
 	kind byte
 	on   bool

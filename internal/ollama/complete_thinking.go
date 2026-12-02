@@ -12,9 +12,6 @@ import (
 	"github.com/telmengedar/processor/internal/redacturl"
 )
 
-// Explicit controls require exact advertised membership to prevent provider
-// fallback (including unsupported OFF becoming an enabled lowest level).
-// Omitted controls never enter this path; legacy Judge is unchanged.
 func (c *Client) validateThinking(ctx context.Context, requested completion.Thinking) error {
 	body, err := json.Marshal(struct {
 		Model string `json:"model"`
