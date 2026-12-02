@@ -150,7 +150,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 				}
 				calls++
 				var result completion.Result
-				result, err = e.Model.Complete(ctx, completion.Request{Messages: messages, Tools: tools, Thinking: false})
+				result, err = e.Model.Complete(ctx, completion.Request{Messages: messages, Tools: tools, Thinking: step.Thinking})
 				if err != nil {
 					err = failure("model_unavailable", "step completion failed")
 					break

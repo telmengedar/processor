@@ -23,6 +23,14 @@ type completeMessage struct {
 }
 
 func (c *Client) Complete(ctx context.Context, in completion.Request) (completion.Result, error) {
+	if err := in.Thinking.Validate(); err != nil {
+		return completion.Result{}, err
+	}
+	if !in.Thinking.IsZero() {
+		if err := c.validateThinking(ctx, in.Thinking); err != nil {
+			return completion.Result{}, err
+		}
+	}
 	messages := make([]completeMessage, 0, len(in.Messages))
 	for _, m := range in.Messages {
 		w := completeMessage{Role: m.Role, Content: m.Content}
@@ -44,12 +52,12 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		temperature = in.Temperature
 	}
 	body, err := json.Marshal(struct {
-		Model    string            `json:"model"`
-		Messages []completeMessage `json:"messages"`
-		Tools    []wireTool        `json:"tools,omitempty"`
-		Stream   bool              `json:"stream"`
-		Think    bool              `json:"think"`
-		Options  wireOptions       `json:"options"`
+		Model    string              `json:"model"`
+		Messages []completeMessage   `json:"messages"`
+		Tools    []wireTool          `json:"tools,omitempty"`
+		Stream   bool                `json:"stream"`
+		Think    completion.Thinking `json:"think"`
+		Options  wireOptions         `json:"options"`
 	}{c.modelID, messages, tools, false, in.Thinking, wireOptions{NumPredict: in.MaxTokens, Temperature: temperature, TopP: c.sampling.TopP}})
 	if err != nil {
 		return completion.Result{}, err
