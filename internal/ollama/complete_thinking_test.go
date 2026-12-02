@@ -56,6 +56,8 @@ func TestOllamaCompleteThinkingCapabilities(t *testing.T) {
 		{"on default off", `{"values":[false,true],"default":false}`, `true`, completion.BoolThinking(true), false},
 		{"medium", `{"values":[false,"low","medium","xhigh"],"default":"medium"}`, `"medium"`, completion.NamedThinking("medium"), false},
 		{"xhigh", `{"values":[false,"medium","xhigh"],"default":"medium"}`, `"xhigh"`, completion.NamedThinking("xhigh"), false},
+		{"provider-specific name", `{"values":[false,"budgeted"],"default":"budgeted"}`, `"budgeted"`, completion.NamedThinking("budgeted"), false},
+		{"provider-specific case mismatch", `{"values":[false,"budgeted"],"default":"budgeted"}`, ``, completion.NamedThinking("Budgeted"), true},
 		{"unadvertised on", `{"values":[false,"medium"],"default":"medium"}`, ``, completion.BoolThinking(true), true},
 		{"unadvertised high", `{"values":[false,"medium"],"default":"medium"}`, ``, completion.NamedThinking("high"), true},
 		{"string false", `{"values":[false,true],"default":true}`, ``, completion.NamedThinking("false"), true},
