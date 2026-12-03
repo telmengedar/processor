@@ -203,16 +203,6 @@ func TestV2RecallBoundedImportExportAndLegacyRecallUnchanged(t *testing.T) {
 	if err != nil || loaded.Tools[p.Members["tool"]].Builtin != "recall_bounded" {
 		t.Fatalf("builtin did not roundtrip: %v", err)
 	}
-	b.Version = 1
-	for i := range b.Nodes {
-		body := jsonNormalized(t, b.Nodes[i].Body).(map[string]any)
-		body["version"] = float64(1)
-		b.Nodes[i].Body = body
-	}
-	target := newGraph()
-	if _, err := process.Import(context.Background(), target, b); err == nil || len(target.nodes) != 1 {
-		t.Fatalf("v1 import reached effects: %v", err)
-	}
 	g, p = authored(t, boundedBlueprint("recall"))
 	rows := []loop.Candidate{{ID: 91, Content: strings.Repeat("x", 1000)}}
 	bg := &boundedRecallGraph{graph: g, rows: rows}
@@ -290,5 +280,32 @@ func TestV2RecallBoundedActualAdapterRequestParity(t *testing.T) {
 	row := result["value"].([]any)[0].(map[string]any)
 	if row["Content"] != "complete body" || row["Substance"] != "separate" || row["ID"] != float64(91) || row["Similarity"] != .87 || row["RootNodeID"] != float64(0) || row["Sources"] != nil {
 		t.Fatalf("adapter provenance changed: %v", row)
+	}
+}
+
+func TestV2RecallBoundedV1BuiltinRejectedBeforePublication(t *testing.T) {
+	t.Parallel()
+	b := process.GangolfChat("knowledge")
+	control := newGraph()
+	if _, err := process.Import(context.Background(), control, b); err != nil || len(control.nodes) <= 1 {
+		t.Fatalf("lawful v1 control did not import: err=%v nodes=%d", err, len(control.nodes))
+	}
+	changed := 0
+	for i := range b.Nodes {
+		tool, ok := b.Nodes[i].Body.(process.Tool)
+		if ok && tool.Builtin == "recall" {
+			tool.Builtin = "recall_bounded"
+			b.Nodes[i].Body = tool
+			changed++
+		}
+	}
+	if changed != 1 {
+		t.Fatalf("changed %d recall tools, want exactly one", changed)
+	}
+	target := newGraph()
+	_, err := process.Import(context.Background(), target, b)
+	var failure *process.Error
+	if !errors.As(err, &failure) || failure.Code != "invalid_definition" || failure.Message != "bounded recall requires v2" || len(target.nodes) != 1 || target.recalls != 0 || len(target.publications) != 0 || len(target.edges) != 0 {
+		t.Fatalf("bounded v1 builtin was not rejected before effects: err=%v nodes=%d recalls=%d publications=%d edges=%d", err, len(target.nodes), target.recalls, len(target.publications), len(target.edges))
 	}
 }
