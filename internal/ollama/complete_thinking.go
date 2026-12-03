@@ -12,16 +12,28 @@ import (
 	"github.com/telmengedar/processor/internal/redacturl"
 )
 
-func (c *Client) validateThinking(ctx context.Context, requested completion.Thinking) error {
+func (c *Client) SelectModel(ctx context.Context, modelID string) (completion.Model, error) {
+	if err := completion.ModelID(modelID).Validate(); err != nil {
+		return nil, completion.ErrInvalidModel
+	}
+	selected := *c
+	selected.modelID = modelID
+	if _, err := selected.modelMetadata(ctx); err != nil {
+		return nil, err
+	}
+	return &selected, nil
+}
+
+func (c *Client) modelMetadata(ctx context.Context) (map[string]json.RawMessage, error) {
 	body, err := json.Marshal(struct {
 		Model string `json:"model"`
 	}{c.modelID})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/show", bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("build thinking capability request: %w", redacturl.Error(err))
+		return nil, fmt.Errorf("build model metadata request: %w", redacturl.Error(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.apiKey != "" {
@@ -29,27 +41,36 @@ func (c *Client) validateThinking(ctx context.Context, requested completion.Thin
 	}
 	resp, err := c.client().Do(req)
 	if err != nil {
-		return fmt.Errorf("thinking capability transport: %w", redacturl.Error(err))
+		return nil, fmt.Errorf("model metadata transport: %w", redacturl.Error(err))
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, completion.ErrInvalidModel
+	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("thinking capability status %d", resp.StatusCode)
+		return nil, fmt.Errorf("model metadata status %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil || len(raw) > 1<<20 {
-		return fmt.Errorf("thinking capability response exceeds bound or could not be read")
+		return nil, fmt.Errorf("model metadata response exceeds bound or could not be read")
 	}
-	var response struct {
-		Thinking json.RawMessage `json:"thinking"`
+	var response map[string]json.RawMessage
+	if json.Unmarshal(raw, &response) != nil || response == nil {
+		return nil, fmt.Errorf("invalid model metadata response")
 	}
-	if json.Unmarshal(raw, &response) != nil {
-		return fmt.Errorf("invalid thinking capability response")
+	return response, nil
+}
+
+func (c *Client) validateThinking(ctx context.Context, requested completion.Thinking) error {
+	response, err := c.modelMetadata(ctx)
+	if err != nil {
+		return err
 	}
 	var descriptor struct {
 		Values  []completion.Thinking `json:"values"`
 		Default completion.Thinking   `json:"default"`
 	}
-	if len(response.Thinking) == 0 || bytes.Equal(bytes.TrimSpace(response.Thinking), []byte("null")) || json.Unmarshal(response.Thinking, &descriptor) != nil || len(descriptor.Values) == 0 || descriptor.Default.IsZero() {
+	if len(response["thinking"]) == 0 || bytes.Equal(bytes.TrimSpace(response["thinking"]), []byte("null")) || json.Unmarshal(response["thinking"], &descriptor) != nil || len(descriptor.Values) == 0 || descriptor.Default.IsZero() {
 		return fmt.Errorf("invalid or unavailable thinking capability descriptor")
 	}
 	seen := map[completion.Thinking]bool{}
@@ -63,7 +84,7 @@ func (c *Client) validateThinking(ctx context.Context, requested completion.Thin
 		return fmt.Errorf("invalid thinking capability default")
 	}
 	if !seen[requested] {
-		return fmt.Errorf("requested thinking control is not advertised by configured model")
+		return fmt.Errorf("requested thinking control is not advertised by selected model")
 	}
 	return nil
 }

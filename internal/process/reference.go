@@ -114,6 +114,14 @@ func resolveReferences(ctx context.Context, g Graph, s *Snapshot) ([]Edge, error
 }
 
 func validateStepV2(step Step, s *Snapshot) error {
+	if step.Model != "" {
+		if err := step.Model.Validate(); err != nil {
+			return err
+		}
+		if step.Kind != "judgement" {
+			return fmt.Errorf("model selection requires a v2 judgement")
+		}
+	}
 	if err := step.Thinking.Validate(); err != nil {
 		return err
 	}

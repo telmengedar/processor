@@ -606,7 +606,7 @@ numbers, objects and arrays are invalid. V1, action and return steps reject the 
 
 Omitting the field retains the existing `think:false` request and performs no
 capability lookup. An explicit Ollama control, including false, first checks the
-same configured endpoint/model's `POST /api/show` `thinking.values` and `default`.
+same effective endpoint/model's `POST /api/show` `thinking.values` and `default`.
 The descriptor must be valid and contain the exact requested boolean or string;
 missing metadata, unsupported controls or lookup failure stop that completion
 before `/api/chat`, without retry or fallback. For example, metadata advertising
@@ -620,6 +620,40 @@ request for omission or explicit false and rejects true or any name before HTTP.
 The separate legacy `/runs` boolean config behavior is unchanged. Import and JSON
 serialization preserve omission versus explicit false; old binaries reject the
 new step field, so install support before publishing workflows that use it.
+
+## Native workflow model selection
+
+`POST /process-runs` accepts an optional invocation default, for example
+`{"processId":123,"model":"qwen3.8:27b","arguments":{...}}`. A v2 judgement
+can override it with `"model":"gemma4:latest"`. Precedence is judgement, invocation,
+then configured model. Omitted or null invocation model keeps the configured default;
+authored null is invalid. Present identifiers must be nonempty exact strings with
+no surrounding whitespace or control characters. Authored overrides are rejected
+on v1, action and return steps; an invocation default works with v1 and v2.
+
+Explicit selection currently supports Ollama within the configured endpoint and
+retains authentication, sampling and transport settings. OpenAI-compatible and
+other adapters reject explicit native selection. Each run preflights its distinct
+effective explicit model IDs in step-ID order using bounded `POST /api/show`
+responses before any workflow action or completion, including choices on branches
+that may not execute. A shadowed invocation default and a workflow without
+judgements need no model lookup. Missing models or unsupported adapters return
+`invalid_model`/400; metadata failures return `model_unavailable`/502; cancellation
+returns `process_cancelled`/504. Selection never downloads a model or retries or
+falls back to the configured model. Availability may change after preflight.
+
+Clients and selections are local to the run. Repairs and tool continuations use
+their own judgement's model choice. Explicit thinking controls are checked against
+that effective model immediately before its completion; model preflight and
+thinking validation are separate metadata requests. Omitting both controls adds no
+HTTP requests. The legacy `/runs` model and fill behavior is unchanged.
+
+Judgement traces add `model` and `modelSource` (`step`, `run`, or `configured`) for
+the effective completion attempt, including a failed attempt. These fields describe
+the requested selection, not attested weights, provider effort or successful
+inference. Preflight failures have no execution trace rows. Import, stored loading
+and JSON export retain authored selectors; older strict loaders reject the new
+step field, so install support before publishing workflows that use it.
 
 ## Container
 
