@@ -60,6 +60,7 @@ type ContextItem struct {
 type Step struct {
 	Version    int                 `json:"version"`
 	Thinking   completion.Thinking `json:"thinking,omitzero"`
+	Model      completion.ModelID  `json:"model,omitempty"`
 	Key        string              `json:"key"`
 	Kind       string              `json:"kind"`
 	Input      any                 `json:"input,omitempty"`
@@ -109,6 +110,7 @@ type Request struct {
 	ProcessID int64          `json:"processId,omitempty"`
 	Process   string         `json:"process,omitempty"`
 	Arguments map[string]any `json:"arguments"`
+	Model     *string        `json:"model,omitempty"`
 }
 
 type Identity struct {
@@ -138,6 +140,8 @@ type Trace struct {
 	Edge          *Edge           `json:"edge,omitempty"`
 	Usage         *loop.Usage     `json:"usage,omitempty"`
 	Provider      *loop.Provider  `json:"provider,omitempty"`
+	Model         string          `json:"model,omitempty"`
+	ModelSource   string          `json:"modelSource,omitempty"`
 	ElapsedMS     int64           `json:"elapsedMs"`
 	TemplateHash  string          `json:"templateHash,omitempty"`
 	TransportHash string          `json:"transportHash,omitempty"`

@@ -15,6 +15,10 @@ import (
 
 func (e *Engine) Run(ctx context.Context, request Request) Response {
 	response := Response{Status: "failed", Trace: []Trace{}}
+	if request.Model != nil && completion.ModelID(*request.Model).Validate() != nil {
+		response.Error = failure("invalid_request", "model must be an exact nonblank identifier without whitespace padding or control characters")
+		return response
+	}
 	s, err := Load(ctx, e.Graph, request)
 	if err != nil {
 		response.Error = asError(err, "invalid_definition")
@@ -23,6 +27,11 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 	response.Process = Identity{ID: s.ID, Name: s.Name, Hash: s.Hash}
 	if err = e.arguments(ctx, s.Definition.Inputs, request.Arguments, false); err != nil {
 		response.Error = asError(err, "invalid_arguments")
+		return response
+	}
+	models, err := e.selectModels(ctx, s, request)
+	if err != nil {
+		response.Error = asError(err, "model_unavailable")
 		return response
 	}
 	state := map[string]any{}
@@ -144,13 +153,18 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					schema, _ := json.Marshal(t.Schema)
 					tools = append(tools, completion.Tool{Name: t.Name, Description: t.Description, Parameters: schema})
 				}
-				if e.Model == nil {
+				trace.Model, trace.ModelSource = effectiveModel(e.Model, step, request)
+				model := e.Model
+				if trace.ModelSource != "configured" {
+					model = models[trace.Model]
+				}
+				if model == nil {
 					err = failure("model_unavailable", "process model is unavailable")
 					break
 				}
 				calls++
 				var result completion.Result
-				result, err = e.Model.Complete(ctx, completion.Request{Messages: messages, Tools: tools, Thinking: step.Thinking})
+				result, err = model.Complete(ctx, completion.Request{Messages: messages, Tools: tools, Thinking: step.Thinking})
 				if err != nil {
 					err = failure("model_unavailable", "step completion failed")
 					break

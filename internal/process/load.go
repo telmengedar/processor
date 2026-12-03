@@ -267,6 +267,9 @@ func validateStep(step Step, s *Snapshot, keys map[string]bool) error {
 	if s.Definition.Version == 2 {
 		return validateStepV2(step, s)
 	}
+	if step.Model != "" {
+		return fmt.Errorf("v1 does not support model selection")
+	}
 	if !step.Thinking.IsZero() {
 		return fmt.Errorf("v1 does not support thinking")
 	}

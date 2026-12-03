@@ -33,7 +33,7 @@ func handleProcessRuns(engine *process.Engine) http.HandlerFunc {
 		if response.Error != nil {
 			status = http.StatusUnprocessableEntity
 			switch response.Error.Code {
-			case "invalid_request", "invalid_arguments", "invalid_definition", "definition_changed", "process_not_unique":
+			case "invalid_model", "invalid_request", "invalid_arguments", "invalid_definition", "definition_changed", "process_not_unique":
 				status = http.StatusBadRequest
 			case "graph_unavailable", "model_unavailable":
 				status = http.StatusBadGateway

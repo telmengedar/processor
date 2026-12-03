@@ -155,3 +155,16 @@ func TestOllamaCompleteThinkingFailureBeforeChat(t *testing.T) {
 		t.Fatalf("invalid constructed selector err=%v calls=%d", err, calls)
 	}
 }
+
+func TestSelectModelInvalidIdentifierStopsBeforeHTTP(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; t.Error("invalid model reached metadata") }))
+	defer server.Close()
+	client := NewClient(server.URL, "configured", "", loop.Sampling{}, server.Client())
+	for _, name := range []string{"", " padded", "bad\nname"} {
+		selected, err := client.SelectModel(context.Background(), name)
+		if err == nil || selected != nil || calls != 0 || client.ModelID() != "configured" {
+			t.Fatalf("invalid identifier selected: %q err=%v", name, err)
+		}
+	}
+}

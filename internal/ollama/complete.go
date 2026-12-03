@@ -22,6 +22,8 @@ type completeMessage struct {
 	CallID  string         `json:"tool_call_id,omitempty"`
 }
 
+func (c *Client) ModelID() string { return c.modelID }
+
 func (c *Client) Complete(ctx context.Context, in completion.Request) (completion.Result, error) {
 	if err := in.Thinking.Validate(); err != nil {
 		return completion.Result{}, err
