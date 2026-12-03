@@ -153,6 +153,10 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 			}
 			switch tool.Builtin {
 			case "", "read_node", "recall", "select", "execute_selected_tool":
+			case "recall_bounded":
+				if d.Version != 2 {
+					return nil, failure("invalid_definition", "bounded recall requires v2")
+				}
 			case "memorize":
 				if d.Version != 2 || tool.Memory == nil {
 					return nil, failure("invalid_definition", "memorize requires v2 authored placement")

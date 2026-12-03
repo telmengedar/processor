@@ -452,7 +452,14 @@ func (e *Engine) tool(ctx context.Context, tool Tool, args map[string]any) any {
 		} else {
 			value = map[string]any{"id": node.ID, "type": node.Type, "name": node.Name, "content": node.Content}
 		}
-	case "recall":
+	case "recall", "recall_bounded":
+		maxBytes := 0
+		if tool.Builtin == "recall_bounded" {
+			maxBytes, err = recallBudget(args)
+			if err != nil {
+				break
+			}
+		}
 		query, ok := args["query"].(string)
 		if !ok || !loop.IsPhrase(query) {
 			err = failure("tool_input", "recall query must be a nonblank phrase of at most 256 bytes")
@@ -463,7 +470,15 @@ func (e *Engine) tool(ctx context.Context, tool Tool, args map[string]any) any {
 			filter, err = recallFilter(v)
 		}
 		if err == nil {
-			value, err = e.Graph.Recall(ctx, loop.RecallRequest{Queries: []string{query}, Limit: 6, Filter: filter})
+			var candidates []loop.Candidate
+			candidates, err = e.Graph.Recall(ctx, loop.RecallRequest{Queries: []string{query}, Limit: 6, Filter: filter})
+			value = candidates
+			if err == nil && tool.Builtin == "recall_bounded" {
+				value, err = boundedRecall(candidates, maxBytes)
+				if err == nil {
+					return value
+				}
+			}
 		}
 	case "":
 		value, err = e.Python.Run(ctx, tool.Python, args)
