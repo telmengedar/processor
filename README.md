@@ -595,6 +595,45 @@ $two = Invoke-RestMethod -Method Post -Uri $uri -ContentType 'application/json; 
 $two.reply
 ```
 
+## Bounded native workflow recall
+
+V2 tools can opt into `"builtin":"recall_bounded"`. Inputs are `query`, optional
+`filter` (the existing recall rules), and required integer `maxBytes` from 256 to
+32768. Unknown inputs are rejected before recall. Ordinary `recall` and legacy
+`/runs` behavior remain unchanged; old engines reject the new builtin at load.
+
+For example, declare this tool body and link the tool to its action using the
+existing inbound `role:"tool"` reference:
+
+```json
+{"version":2,"name":"recall_memory_bounded","description":"Recall whole memory records within a byte budget.","builtin":"recall_bounded","schema":{"type":"object","properties":{"query":{"type":"string"},"filter":{"type":"object","additionalProperties":true},"maxBytes":{"type":"integer"}},"required":["query","maxBytes"],"additionalProperties":false}}
+```
+
+The action can bind `{"query":{"source":"argument","path":"query"},"maxBytes":4096}`
+as its input. The illustrative 4096 budget is not a guarantee of room in the next
+step. Success has this shape:
+
+```json
+{"ok":true,"value":[],"admission":{"returned":0,"admitted":0,"excludedForBytes":0,"maxBytes":4096}}
+```
+
+The bound is the complete compact Go JSON success envelope in UTF-8 bytes,
+including escaping, unchanged Candidate fields and admission counters. Whole
+candidates are considered in Graph order; a row that does not fit is skipped and
+later rows are still considered. No clipping, summaries, score threshold or
+reranking is applied. Graph still receives `count=6`; all actually returned rows
+are considered. Admission metadata contains aggregate counts only. No matches
+(`returned=0`) differs from all matches excluded for size (`returned>0`,
+`admitted=0`). Handle these states deliberately, and branch on `ok` before
+exporting `value`; Graph/encoding errors return the existing tool-error envelope.
+
+This limits retained results after retrieval, not Graph response/decode memory
+or semantic usefulness. Export wrappers and other carried fields still count
+against the existing outgoing transport limit. The next judgement also charges
+all incoming transport plus rendered messages, so selecting retained memory can
+charge it again. Choose a residual budget with room for the actual persona,
+history and other fields; the global 32768-byte guards remain unchanged.
+
 ## Authored workflow thinking
 
 Native v2 workflows executed by `POST /process-runs` can set `thinking` independently
