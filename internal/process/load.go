@@ -171,6 +171,10 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 			}
 			switch tool.Builtin {
 			case "", "read_node", "recall", "select", "execute_selected_tool":
+			case "find_process", "publish_process", "call_process":
+				if d.Version != 2 {
+					return nil, failure("invalid_definition", "operator tool requires v2")
+				}
 			case "recall_bounded":
 				if d.Version != 2 {
 					return nil, failure("invalid_definition", "bounded recall requires v2")

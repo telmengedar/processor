@@ -156,6 +156,11 @@ func (e *Engine) scriptPhase(ctx context.Context, s *Snapshot, step Step, phase 
 }
 
 func (e *Engine) exception(ctx context.Context, s *Snapshot, request Request, transport *transportRuntime, visits int, last int64, response *Response) {
+	if e.scope != nil {
+		if err := e.scope.charge(ctx, "exception"); err != nil {
+			return
+		}
+	}
 	id := s.Definition.Exception
 	step := s.Steps[id]
 	started := time.Now()

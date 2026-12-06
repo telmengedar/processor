@@ -1,0 +1,61 @@
+package divoid
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestOperatorMetadataRequiresExplicitOwnershipProjection(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("fields") != operatorFields {
+				t.Error("ownership projection omitted")
+			}
+			row := map[string]any{"id": 22, "type": "documentation", "name": "private", "rootNodeId": 9, "access": "None", "content": "approved"}
+			if !missing {
+				row["ownerId"] = 7
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": []any{row}})
+		}))
+		client := NewClient(server.URL, "fixture-nonsecret", nil, nil)
+		n, ok, err := client.OperatorNode(context.Background(), 22)
+		if missing {
+			if err == nil || ok {
+				t.Fatal("default owner accepted")
+			}
+		} else if err != nil || !ok || n.OwnerID != 7 || n.RootNodeID != 9 || n.Access != 0 {
+			t.Fatal(n, err)
+		}
+		server.Close()
+	}
+}
+func TestOperatorDiscoveryFixesRootTypeStatusAndCount(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("rootNodeId") != "9" || q.Get("type") != "process-capability" || q.Get("status") != "active" || q.Get("count") != "6" || q.Get("fields") != operatorFields || q.Get("query") != "summarize document" {
+			t.Error("discovery scope missing", q)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": []any{}})
+	}))
+	defer server.Close()
+	if _, err := NewClient(server.URL, "fixture-nonsecret", nil, nil).FindCapabilities(context.Background(), "summarize document", 9, []string{"active"}, 6); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestOperatorPrincipalUsesConfiguredRealmAndReadWriteIdentity(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/users/me" {
+			t.Fatal(r.URL.Path)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 7, "enabled": true, "permissions": []string{"read", "write"}})
+	}))
+	defer server.Close()
+	client := NewClient(server.URL, "fixture-nonsecret", nil, nil)
+	id, err := client.OperatorPrincipal(context.Background())
+	if err != nil || id != 7 || client.OperatorRealm() != server.URL {
+		t.Fatal(id, err)
+	}
+}

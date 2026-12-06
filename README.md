@@ -26,9 +26,19 @@ For current behavior, limits and authoring syntax, read DiVoid **#34774** (engin
 independent review, image qualification and deployment are separate stages; the running build's
 identity and deployment evidence determine which revision is installed.
 
-**Still ahead.** General task discovery, an operator loop and workflow generation are tracked in
-DiVoid **#38898**. They are not existing service APIs. Retrieval quality still requires measured
-corpora and evaluation; source capability alone does not establish answer quality.
+**Configured task operator.** Optional authenticated `POST /task-runs` and `/task-feedback` routes
+serve one configured principal and private namespace. The graph-authored operator reuses an eligible
+workflow or generates an inbound-only composition of approved tools; feedback can disable an exact
+revision. This is not a public multi-tenant identity service or a tool generator. Ordinary
+`/process-runs` calls cannot acquire the operator's publication or child-execution privileges.
+
+Activation requires `PROCESSOR_OPERATOR_PROFILE` plus a separate `PROCESSOR_OPERATOR_TOKEN`.
+The profile pins the Graph realm/principal, private roots, operator/generator revisions, model,
+thinking setting, tool catalogue and an approved handbook release materialized in that same realm.
+Missing configuration leaves the new routes unavailable. Online documentation IDs are not local
+runtime IDs; no cross-realm fetch or built-in handbook fallback occurs. Source review, handbook
+release qualification and runtime activation remain separate delivery stages tracked in DiVoid
+**#38898** / design **#38987**. External effects and critical writes are not enabled by this path.
 
 ## What's here
 

@@ -1,0 +1,266 @@
+package process
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+func (e *Engine) operatorTool(ctx context.Context, tool Tool, args map[string]any, step int64) any {
+	if e.scope == nil || !e.scope.privileged(step, tool.Builtin) {
+		return map[string]any{"ok": false, "error": failure("tool_not_allowed", "operator control privilege is unavailable")}
+	}
+	var value any
+	var err error
+	switch tool.Builtin {
+	case "find_process":
+		value, err = e.scope.find(ctx, args)
+	case "publish_process":
+		value, err = e.scope.publish(ctx, args)
+	case "call_process":
+		value, err = e.scope.call(ctx, args)
+	}
+	if err != nil {
+		result := map[string]any{"ok": false, "error": asError(err, "operator_failed")}
+		if value != nil {
+			result["repair"] = value
+		}
+		return result
+	}
+	return map[string]any{"ok": true, "value": value}
+}
+
+func (s *taskScope) find(ctx context.Context, args map[string]any) (any, error) {
+	query, ok := args["query"].(string)
+	if !ok || len(args) != 1 || strings.TrimSpace(query) == "" || len(query) > 256 || !utf8.ValidString(query) {
+		return nil, failure("tool_input", "discovery requires one bounded semantic query")
+	}
+	active, err := s.operator.Store.FindCapabilities(ctx, query, s.operator.Profile.RegistryRoot, []string{"active"}, 6)
+	if err != nil {
+		return nil, err
+	}
+	inactive, err := s.operator.Store.FindCapabilities(ctx, query, s.operator.Profile.RegistryRoot, []string{"failed", "retired"}, 3)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{"active": []Capability{}, "negative": []Capability{}, "excludedForBytes": 0}
+	for _, group := range []struct {
+		name  string
+		rows  []RegistryNode
+		limit int
+	}{{"active", active, 6}, {"negative", inactive, 3}} {
+		if len(group.rows) > group.limit {
+			group.rows = group.rows[:group.limit]
+		}
+		for _, row := range group.rows {
+			fresh, err := s.operator.privateNode(ctx, row.ID, s.operator.Profile.RegistryRoot, "process-capability")
+			if err != nil {
+				return nil, err
+			}
+			if group.name == "active" && fresh.Status != "active" || group.name == "negative" && fresh.Status != "failed" && fresh.Status != "retired" {
+				continue
+			}
+			cap, err := s.operator.capability(fresh)
+			if err != nil {
+				continue
+			}
+			feedback, err := s.operator.Store.TaskRecords(ctx, "process-feedback", s.operator.Profile.ControlRoot, cap.DescriptorID, 3)
+			if err != nil {
+				return nil, err
+			}
+			for _, record := range feedback {
+				if record.RootNodeID != s.operator.Profile.ControlRoot || record.OwnerID != s.operator.Profile.PrincipalID || record.Access != 0 || record.Type != "process-feedback" {
+					continue
+				}
+				var evidence struct {
+					Process  Identity `json:"process"`
+					Accepted *bool    `json:"accepted"`
+					Comment  string   `json:"comment"`
+				}
+				if json.Unmarshal([]byte(record.Content), &evidence) == nil && evidence.Accepted != nil && evidence.Process == cap.Process && len(evidence.Comment) <= 1024 {
+					cap.Feedback = append(cap.Feedback, FeedbackEvidence{Accepted: *evidence.Accepted, Comment: evidence.Comment})
+				}
+			}
+			list := result[group.name].([]Capability)
+			result[group.name] = append(list, cap)
+			body, _ := json.Marshal(result)
+			if len(body) > 12<<10 {
+				result[group.name] = list
+				result["excludedForBytes"] = result["excludedForBytes"].(int) + 1
+				continue
+			}
+			if group.name == "active" {
+				s.offered[cap.DescriptorID] = cap
+			}
+		}
+	}
+	return result, nil
+}
+
+func (o *Operator) capability(n RegistryNode) (Capability, error) {
+	var cap Capability
+	if len(n.Content) > 2048 || decode(n.Content, &cap) != nil || len(cap.Feedback) != 0 || cap.ContractVersion != 1 || cap.DescriptorID != 0 || cap.DescriptorHash != "" || cap.Process.ID <= 0 || len(cap.Process.Hash) != 64 || cap.Generator != o.Profile.Generator || cap.CatalogueHash != hashJSON(o.Profile.Catalogue) || hashJSON(cap.Effects) != hashJSON(effectsForTools(cap.Tools)) {
+		return cap, failure("invalid_descriptor", "descriptor contract does not match profile")
+	}
+	cap.DescriptorID = n.ID
+	cap.DescriptorHash = Hash(n.Content)
+	return cap, nil
+}
+
+func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) {
+	if s.depth != 0 {
+		return nil, failure("task_budget", "child depth exceeded")
+	}
+	o := s.operator
+	var request Request
+	generator := args["generator"] == true
+	var cap Capability
+	if generator {
+		if len(args) != 1 {
+			return nil, failure("tool_input", "generator target is runtime owned")
+		}
+		if err := s.charge(ctx, "generation"); err != nil {
+			return nil, err
+		}
+		materials, err := o.materials(ctx)
+		if err != nil {
+			return nil, err
+		}
+		request = Request{ProcessID: o.Profile.Generator.ID, Arguments: map[string]any{"task": s.request.Task, "parameters": s.request.Parameters, "materials": materials, "failure": s.lastFailure}}
+	} else {
+		if len(args) != 1 {
+			return nil, failure("tool_input", "child target requires only an offered capability")
+		}
+		id, valid := nodeID(args["descriptorId"])
+		var ok bool
+		cap, ok = s.offered[id]
+		if !ok {
+			cap, ok = s.published[id]
+		}
+		if !valid || !ok {
+			return nil, failure("scope_denied", "child was not offered by this task")
+		}
+
+		n, err := o.privateNode(ctx, cap.DescriptorID, o.Profile.RegistryRoot, "process-capability")
+		if err != nil || n.Status != "active" || Hash(n.Content) != cap.DescriptorHash {
+			return nil, failure("registry_unavailable", "child revision is no longer eligible")
+		}
+		current, err := o.capability(n)
+		current.Feedback = cap.Feedback
+		if err != nil || hashJSON(current) != hashJSON(cap) {
+			return nil, failure("definition_changed", "child descriptor changed")
+		}
+		for key := range cap.Parameters {
+			if _, present := s.request.Parameters[key]; !present {
+				return map[string]any{"outcome": "needs_input", "explanation": "Provide required parameter: " + key}, nil
+			}
+		}
+		if err = s.charge(ctx, "execution"); err != nil {
+			return nil, err
+		}
+		request = Request{ProcessID: cap.Process.ID, Arguments: map[string]any{"task": s.request.Task, "parameters": s.request.Parameters}}
+	}
+	snapshot, err := Load(ctx, operatorGraph{operator: o}, request)
+	if err != nil {
+		return nil, err
+	}
+	pin := o.Profile.Generator
+	if !generator {
+		pin = Member{ID: cap.Process.ID, SHA256: cap.Process.Hash}
+		if hashJSON(snapshotTools(snapshot)) != hashJSON(cap.Tools) {
+			return nil, failure("definition_changed", "child inventory differs from descriptor")
+		}
+		if err = o.recheck(snapshot); err != nil {
+			return nil, err
+		}
+	}
+	if snapshot.ID != pin.ID || snapshot.Hash != pin.SHA256 {
+		return nil, failure("definition_changed", "child root changed")
+	}
+	child := *o.Engine
+	child.Graph = operatorGraph{operator: o}
+	child.scope = &taskScope{pin: pin, operator: o, budget: s.budget, depth: 1}
+	child.Model = taskModel{Model: o.Engine.Model, profile: o.Profile}
+	before := *s.budget
+	response := child.Run(ctx, request)
+	result := map[string]any{"process": response.Process, "status": response.Status, "output": response.Output, "error": response.Error, "modelCalls": s.budget.ModelCalls - before.ModelCalls}
+	resultLimit := 8192
+	if generator {
+		resultLimit = 20 << 10
+	}
+	if body, _ := json.Marshal(result); len(body) > resultLimit {
+		response.Status = "failed"
+		response.Error = failure("context_bound", "child result exceeds bounded operator transport")
+		result = map[string]any{"status": "failed", "error": response.Error, "process": response.Process}
+	}
+	if !generator {
+		s.current = cap
+		_, s.generated = s.published[cap.DescriptorID]
+		if response.Status != "completed" {
+			if err = o.changeStatus(ctx, cap.DescriptorID, "failed"); err != nil {
+				return nil, err
+			}
+			s.lastFailure = map[string]any{"code": asError(response.Error, "process_failed").Code, "processHash": cap.Process.Hash}
+		}
+	}
+	return result, nil
+}
+
+func (o *Operator) recheck(s *Snapshot) error {
+	if s.Definition.Version != 2 || hashJSON(s.Definition.Inputs) != hashJSON(map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}}) || hashJSON(s.Definition.Outputs) != hashJSON(map[string]Declaration{"answer": {Type: "string"}}) {
+		return failure("scope_denied", "child is not a standard v2 task process")
+	}
+	for _, tool := range s.Tools {
+		allowed := false
+		for _, base := range o.Profile.Catalogue {
+			if tool.Version == 2 && tool.Builtin == base.Builtin && tool.Name == base.Name && schemaNarrows(tool.Schema, base.Schema) {
+				allowed = true
+			}
+		}
+		if !allowed || tool.Python != "" || tool.Memory != nil {
+			return failure("scope_denied", "loaded child exceeds catalogue")
+		}
+	}
+	for id, n := range s.Nodes {
+		if n.Type == "process-step-code" {
+			allowed := false
+			for _, member := range o.Profile.Snippets {
+				if Hash(n.Content) == member.SHA256 {
+					allowed = true
+				}
+			}
+			if !allowed {
+				return failure("scope_denied", "loaded child has unapproved code")
+			}
+			_ = id
+		}
+	}
+	for _, step := range s.Steps {
+		if step.Model != "" || !step.Thinking.IsZero() && hashJSON(step.Thinking) != hashJSON(o.Profile.Thinking) {
+			return failure("scope_denied", "loaded child overrides profile")
+		}
+	}
+	return nil
+}
+
+func effectsForTools(tools []string) []string {
+	effects := []string{"inbound"}
+	for _, tool := range tools {
+		if tool == "read_node" || tool == "recall_bounded" {
+			return append(effects, "scoped_memory_read")
+		}
+	}
+	return effects
+}
+func snapshotTools(s *Snapshot) []string {
+	tools := []string{}
+	for _, tool := range s.Tools {
+		if !slices.Contains(tools, tool.Builtin) {
+			tools = append(tools, tool.Builtin)
+		}
+	}
+	slices.Sort(tools)
+	return tools
+}

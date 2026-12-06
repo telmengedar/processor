@@ -26,6 +26,12 @@ func NewHandler(turn *loop.Turn, engines ...*process.Engine) http.Handler {
 		engine = engines[0]
 	}
 	mux.HandleFunc("POST /process-runs", handleProcessRuns(engine))
+	var operator *process.Operator
+	if engine != nil {
+		operator = engine.Operator
+	}
+	mux.HandleFunc("POST /task-runs", handleTaskRuns(operator))
+	mux.HandleFunc("POST /task-feedback", handleTaskFeedback(operator))
 	return mux
 }
 

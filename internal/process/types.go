@@ -210,9 +210,11 @@ func failure(code, message string) *Error {
 }
 
 type Engine struct {
-	Graph  Graph
-	Model  completion.Model
-	Python Python
+	scope    *taskScope
+	Operator *Operator
+	Graph    Graph
+	Model    completion.Model
+	Python   Python
 }
 
 type selectedCall struct {
