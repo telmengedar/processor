@@ -31,6 +31,8 @@ serve one configured principal and private namespace. The graph-authored operato
 workflow or generates an inbound-only composition of approved tools; feedback can disable an exact
 revision. This is not a public multi-tenant identity service or a tool generator. Ordinary
 `/process-runs` calls cannot acquire the operator's publication or child-execution privileges.
+Among otherwise equally suitable eligible workflows, validated positive experience breaks a tie.
+Actual suitability and sticky negative rejection take priority; feedback comments grant no authority.
 
 Activation requires `PROCESSOR_OPERATOR_PROFILE` plus a separate `PROCESSOR_OPERATOR_TOKEN`.
 The profile pins the Graph realm/principal, private roots, operator/generator revisions, model,

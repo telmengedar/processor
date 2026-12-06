@@ -179,6 +179,6 @@ func (o *Operator) Feedback(ctx context.Context, request FeedbackRequest) error 
 		}
 		return o.changeStatus(ctx, receipt.DescriptorID, "failed")
 	}
-	_, err = o.writeRecord(ctx, "process-feedback", "Task feedback", o.Profile.ControlRoot, o.feedbackBinding(cap, true, request.Comment, request.RunID), []int64{request.RunID, receipt.DescriptorID})
+	_, err = o.writeRecord(ctx, "process-feedback", positiveName, o.Profile.ControlRoot, o.feedbackBinding(cap, true, request.Comment, request.RunID), []int64{request.RunID, receipt.DescriptorID})
 	return err
 }
