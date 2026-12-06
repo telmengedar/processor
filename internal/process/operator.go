@@ -43,12 +43,29 @@ func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profi
 		return nil, err
 	}
 	o.contractVersion = manifest.ContractVersion
+	o.grounded = manifest.AssessmentContract == "grounding-v1"
 	for _, pin := range []Member{profile.Operator, profile.Generator} {
 		snapshot, err := Load(ctx, operatorGraph{operator: o}, Request{ProcessID: pin.ID})
 		if err != nil || snapshot.Hash != pin.SHA256 || snapshot.Definition.Version != 2 {
 			return nil, failure("invalid_operator_config", "system process pin does not match realm")
 		}
 
+		if o.grounded && pin == profile.Operator {
+			if err := o.validateGrounding(snapshot); err != nil {
+				return nil, err
+			}
+		}
+		if o.grounded && pin == profile.Generator {
+			valid := false
+			for _, step := range snapshot.Steps {
+				if step.Key == "propose" && step.Prompt == operatorText("generate_grounded.md") {
+					valid = true
+				}
+			}
+			if !valid {
+				return nil, failure("invalid_operator_config", "grounding generator role is not admitted")
+			}
+		}
 		inputs := o.taskDeclarations()
 		if pin == profile.Generator {
 			inputs["materials"] = Declaration{Type: "object"}
@@ -142,10 +159,23 @@ func (o *Operator) run(ctx context.Context, request TaskRequest, caller *callerT
 			result.Explanation = explanation
 		}
 	}
+	if o.grounded {
+		if result.Outcome == "answered" && !scope.groundingAccepted(result.Answer) {
+			result.Outcome = "failed"
+			result.Error = failure("verification_unavailable", "Answer verification was not confirmed.")
+		}
+		if result.Outcome != "answered" {
+			result.Answer = ""
+			result.Explanation = "The answer could not be verified for this request."
+			if result.Error != nil {
+				result.Error = failure(result.Error.Code, "Answer verification did not complete.")
+			}
+		}
+	}
 	if scope.current.Process.ID > 0 {
 		result.Process = &scope.current.Process
 		result.Generated = scope.generated
-		if result.Outcome == "failed" && scope.controlError == nil && ctx.Err() == nil {
+		if result.Outcome == "failed" && !o.grounded && scope.controlError == nil && ctx.Err() == nil {
 			if err = o.changeStatus(ctx, scope.current.DescriptorID, "failed"); err != nil {
 				result.Error = asError(err, "registry_unavailable")
 			}
@@ -161,7 +191,7 @@ func (o *Operator) run(ctx context.Context, request TaskRequest, caller *callerT
 	if caller != nil {
 		logicalID = caller.id
 	}
-	receipt := taskReceipt{Repair: result.Repair, RunID: logicalID, Principal: o.Profile.PrincipalID, Process: result.Process, DescriptorID: scope.current.DescriptorID, DescriptorHash: scope.current.DescriptorHash, Generated: result.Generated, Outcome: result.Outcome, RequestHash: Hash(string(raw)), AnswerHash: Hash(result.Answer), Usage: result.Usage, ElapsedMS: result.ElapsedMS}
+	receipt := taskReceipt{Grounding: scope.groundingRecord(), Repair: result.Repair, RunID: logicalID, Principal: o.Profile.PrincipalID, Process: result.Process, DescriptorID: scope.current.DescriptorID, DescriptorHash: scope.current.DescriptorHash, Generated: result.Generated, Outcome: result.Outcome, RequestHash: Hash(string(raw)), AnswerHash: Hash(result.Answer), Usage: result.Usage, ElapsedMS: result.ElapsedMS}
 	id, writeErr := o.writeRecord(ctx, "task-run", "Task run "+receipt.RunID, o.Profile.ControlRoot, receipt, []int64{scope.current.DescriptorID})
 	result.RunID = id
 	if writeErr != nil {

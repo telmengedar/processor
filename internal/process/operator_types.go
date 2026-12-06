@@ -111,21 +111,23 @@ type FeedbackRequest struct {
 }
 
 type taskReceipt struct {
-	Repair         map[string]any `json:"repair,omitempty"`
-	RunID          string         `json:"runId"`
-	Principal      int64          `json:"principal"`
-	Process        *Identity      `json:"process,omitempty"`
-	DescriptorID   int64          `json:"descriptorId,omitempty"`
-	DescriptorHash string         `json:"descriptorHash,omitempty"`
-	Generated      bool           `json:"generated"`
-	Outcome        string         `json:"outcome"`
-	RequestHash    string         `json:"requestHash"`
-	AnswerHash     string         `json:"answerHash"`
-	Usage          TaskUsage      `json:"usage"`
-	ElapsedMS      int64          `json:"elapsedMs"`
+	Grounding      *groundingRecord `json:"grounding,omitempty"`
+	Repair         map[string]any   `json:"repair,omitempty"`
+	RunID          string           `json:"runId"`
+	Principal      int64            `json:"principal"`
+	Process        *Identity        `json:"process,omitempty"`
+	DescriptorID   int64            `json:"descriptorId,omitempty"`
+	DescriptorHash string           `json:"descriptorHash,omitempty"`
+	Generated      bool             `json:"generated"`
+	Outcome        string           `json:"outcome"`
+	RequestHash    string           `json:"requestHash"`
+	AnswerHash     string           `json:"answerHash"`
+	Usage          TaskUsage        `json:"usage"`
+	ElapsedMS      int64            `json:"elapsedMs"`
 }
 
 type Operator struct {
+	grounded        bool
 	contractVersion int
 	Engine          *Engine
 	Store           OperatorStore

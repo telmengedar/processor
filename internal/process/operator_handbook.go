@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 )
 
@@ -22,10 +23,11 @@ type HandbookMember struct {
 	MaxBytes int            `json:"maxBytes"`
 }
 type HandbookManifest struct {
-	ContractVersion int              `json:"contractVersion"`
-	Implementation  string           `json:"implementation"`
-	Sources         []ArtifactOrigin `json:"sources"`
-	Members         []HandbookMember `json:"members"`
+	AssessmentContract string           `json:"assessmentContract,omitempty"`
+	ContractVersion    int              `json:"contractVersion"`
+	Implementation     string           `json:"implementation"`
+	Sources            []ArtifactOrigin `json:"sources"`
+	Members            []HandbookMember `json:"members"`
 }
 
 func validOrigin(o ArtifactOrigin) bool {
@@ -38,7 +40,7 @@ func (o *Operator) materials(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if manifest.ContractVersion != o.contract() {
+	if manifest.ContractVersion != o.contract() || (manifest.AssessmentContract == "grounding-v1") != o.grounded {
 		return nil, failure("invalid_operator_config", "handbook contract changed")
 	}
 	for _, source := range manifest.Sources {
@@ -98,7 +100,14 @@ func (o *Operator) handbookManifest(ctx context.Context) (HandbookManifest, erro
 		return HandbookManifest{}, failure("invalid_operator_config", "approved release manifest unavailable or changed in configured realm")
 	}
 	var manifest HandbookManifest
-	if decode(node.Content, &manifest) != nil || manifest.ContractVersion != 2 && manifest.ContractVersion != 3 || strings.TrimSpace(manifest.Implementation) == "" || len(manifest.Members) != 2 || len(p.Documentation) != 2 || len(manifest.Sources) == 0 {
+	var fields map[string]json.RawMessage
+	if decode(node.Content, &fields) != nil {
+		return HandbookManifest{}, failure("invalid_operator_config", "invalid handbook manifest")
+	}
+	if value, present := fields["assessmentContract"]; present && string(value) != `"grounding-v1"` {
+		return HandbookManifest{}, failure("invalid_operator_config", "unsupported assessment contract")
+	}
+	if decode(node.Content, &manifest) != nil || manifest.AssessmentContract != "" && (manifest.AssessmentContract != "grounding-v1" || manifest.ContractVersion != 3) || manifest.ContractVersion != 2 && manifest.ContractVersion != 3 || strings.TrimSpace(manifest.Implementation) == "" || len(manifest.Members) != 2 || len(p.Documentation) != 2 || len(manifest.Sources) == 0 {
 		return HandbookManifest{}, failure("invalid_operator_config", "unsupported handbook release contract")
 	}
 	return manifest, nil

@@ -15,6 +15,7 @@ type TaskUsage struct {
 }
 
 type taskScope struct {
+	grounding      *groundExecution
 	caller         *callerTask
 	controlError   *Error
 	repair         map[string]any

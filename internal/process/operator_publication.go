@@ -238,6 +238,13 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 		id, ok := nodeID(args["descriptorId"])
 		reason, valid := args["reason"].(string)
 		cap, offered := s.published[id]
+		if s.operator.grounded {
+			g := s.grounding
+			if !ok || len(args) != 3 || g == nil || !g.dispatched || g.accepted || !g.rejected || g.err != nil || g.cap.DescriptorID != id || s.current.DescriptorID != id || g.cap.DescriptorHash != s.current.DescriptorHash || g.cap.Process != s.current.Process || g.verifier != s.operator.Profile.Operator || g.evidence.Execution != s.budget.Executions || hashJSON(s.arguments()) != g.contextHash {
+				return nil, failure("scope_denied", "rejection acknowledgement lacks current confirmed verdict")
+			}
+			return map[string]any{"rejected": id}, nil
+		}
 		if !ok || !valid || !offered || len(reason) > 2048 || strings.TrimSpace(reason) == "" {
 			return nil, failure("tool_input", "rejection requires this task's exact published revision")
 		}

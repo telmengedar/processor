@@ -168,7 +168,9 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 						}
 						dispatches++
 						cap.used = true
+						transport.selected = cap.call
 						observed := e.toolV2(ctx, s.Tools[cap.call.ToolID], cap.call.Arguments, transport, cap.call.Exposed)
+						transport.selected = nil
 						cap.call.Result, _ = json.Marshal(observed)
 						value = map[string]any{"observation": observed, "capability": newCapability(cap.call, "round")}
 						break
@@ -200,6 +202,11 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					}
 				}
 			case "judgement":
+				if e.scope != nil {
+					if err = e.scope.groundingInputCheck(current, input); err != nil {
+						break
+					}
+				}
 				if calls >= MaxJudgements {
 					err = failure("judgement_limit", "judgement call bound reached")
 					break
@@ -259,6 +266,9 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 				trace.Usage = result.Usage
 				trace.Provider = &result.Provider
 				value, pending, err = decision(s, step, current, result)
+				if e.scope != nil && err == nil {
+					err = e.scope.groundingSelection(current, input, pending)
+				}
 				if transport != nil && pending != nil && err == nil {
 					pending.Exposed = exposed
 					value.(map[string]any)["capability"] = newCapability(pending, "selection")

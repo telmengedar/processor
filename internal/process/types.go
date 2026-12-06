@@ -219,6 +219,7 @@ type Engine struct {
 }
 
 type selectedCall struct {
+	grounding *groundExecution
 	StepID    int64
 	ToolID    int64
 	Arguments map[string]any
