@@ -27,7 +27,7 @@ func referenceEdge(edge Edge) (Reference, bool, error) {
 		return Reference{}, false, nil
 	}
 	var ref Reference
-	if decode(edge.Context, &ref) != nil || edge.LinkType != "Unidirectional" || edge.Source == edge.Target || ref.Role != "prompt" && ref.Role != "tool" {
+	if decode(edge.Context, &ref) != nil || edge.LinkType != "Unidirectional" || edge.Source == edge.Target || ref.Role != "prompt" && ref.Role != "tool" && ref.Role != "code" {
 		return ref, true, fmt.Errorf("invalid directed reference")
 	}
 	return ref, true, nil
@@ -66,6 +66,11 @@ func resolveReferences(ctx context.Context, g Graph, s *Snapshot) ([]Edge, error
 			}
 			pairs[pair] = true
 			switch ref.Role {
+			case "code":
+				if node.Type != "process-step-code" || step.Kind == "return" || step.codeID != 0 {
+					return nil, failure("invalid_definition", "invalid code reference")
+				}
+				step.codeID = edge.Source
 			case "prompt":
 				if node.Type != "process-prompt-template" || step.Kind != "judgement" {
 					return nil, failure("invalid_definition", "wrong prompt reference type")
@@ -74,7 +79,7 @@ func resolveReferences(ctx context.Context, g Graph, s *Snapshot) ([]Edge, error
 				step.Prompt = node.Content
 				step.templateID = edge.Source
 			case "tool":
-				if node.Type != "process-tool" || step.Kind == "return" {
+				if node.Type != "process-tool" || step.Kind != "action" && step.Kind != "judgement" {
 					return nil, failure("invalid_definition", "wrong tool reference type")
 				}
 				if step.Kind == "action" {
@@ -131,8 +136,18 @@ func validateStepV2(step Step, s *Snapshot) error {
 	if step.Version != 2 {
 		return fmt.Errorf("v2 requires v2 step")
 	}
+	exception := s.Definition.Exception != 0 && s.Steps[s.Definition.Exception].Key == step.Key
+	if step.codeID != 0 {
+		input, ok := step.Input.(map[string]any)
+		if !ok {
+			return fmt.Errorf("script input must be an object")
+		}
+		if _, ok := input["result"]; ok {
+			return fmt.Errorf("result is runtime reserved")
+		}
+	}
 	for _, v := range []any{step.Input, step.Output} {
-		if err := checkV2Binding(v, s.Definition.Inputs, false); err != nil {
+		if err := checkStepBinding(v, s.Definition.Inputs, false, false, exception); err != nil {
 			return err
 		}
 	}
@@ -144,7 +159,7 @@ func validateStepV2(step Step, s *Snapshot) error {
 		if _, ok := exports["receipts"]; ok {
 			return fmt.Errorf("receipts is runtime reserved")
 		}
-		if err := checkV2Binding(exports, s.Definition.Inputs, true); err != nil {
+		if err := checkStepBinding(exports, s.Definition.Inputs, true, step.codeID != 0, exception); err != nil {
 			return err
 		}
 	}
@@ -166,6 +181,10 @@ func validateStepV2(step Step, s *Snapshot) error {
 		}
 	}
 	switch step.Kind {
+	case "code":
+		if step.codeID == 0 || step.Tool != 0 || step.Prompt != "" || len(step.Tools) > 0 || len(step.Context) > 0 || step.Output != nil {
+			return fmt.Errorf("invalid code step")
+		}
 	case "action":
 		if step.Tool <= 0 || step.Prompt != "" || step.Output != nil || len(step.Tools) > 0 || len(step.Context) > 0 {
 			return fmt.Errorf("invalid action")

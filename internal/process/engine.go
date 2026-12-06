@@ -45,7 +45,11 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 	var lastRound *selectedCall
 	var roundValue any
 	var previous int64
-	for visit := 0; visit < MaxVisits; visit++ {
+	maxVisits := s.Definition.MaxVisits
+	if maxVisits == 0 {
+		maxVisits = MaxVisits
+	}
+	for visit := 0; visit < maxVisits; visit++ {
 		if ctx.Err() != nil {
 			response.Error = failure("process_cancelled", "process deadline or cancellation reached")
 			return response
@@ -69,9 +73,38 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 		input, bindErr := resolve(step.Input)
 		trace.InputHash = hashJSON(input)
 		var value any
+		var local map[string]any
+		skipNative := false
+		if bindErr == nil && step.codeID != 0 {
+			if _, bindErr = boundedJSON(input); bindErr == nil {
+				local, _ = jsonValue(input).(map[string]any)
+			}
+			var execution scriptReply
+			if bindErr == nil {
+				if local == nil {
+					bindErr = failure("invalid_binding", "script input must resolve to an object")
+				} else if _, exists := local["result"]; exists {
+					bindErr = failure("invalid_binding", "result is runtime reserved")
+				}
+			}
+			if bindErr == nil {
+				execution, bindErr = e.scriptPhase(ctx, s, step, "execute", local, &trace)
+			}
+			if bindErr == nil {
+				local = execution.Context
+				delete(local, "result")
+				input = local
+				skipNative = execution.Result["mode"] == "result"
+				if skipNative {
+					value = execution.Result["value"]
+				} else if step.Kind == "code" {
+					bindErr = failure("invalid_execute", "code step requires a deterministic result")
+				}
+			}
+		}
 		if bindErr != nil {
-			err = failure("invalid_binding", bindErr.Error())
-		} else {
+			err = asError(bindErr, "invalid_binding")
+		} else if !skipNative {
 			switch step.Kind {
 			case "action":
 				args, ok := input.(map[string]any)
@@ -201,11 +234,36 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 				state[step.Key] = jsonValue(value)
 			}
 			var edge Edge
-			edge, err = nextEdge(s.Edges[current], jsonValue(value))
+			if step.codeID != 0 {
+				if _, err = boundedJSON(value); err == nil {
+					local["result"] = jsonValue(value)
+				}
+				if err == nil {
+					_, err = boundedJSON(local)
+				}
+				if err == nil {
+					var traversal scriptReply
+					traversal, err = e.scriptPhase(ctx, s, step, "traversal", local, &trace)
+					if err == nil {
+						edge, err = namedEdge(s.Edges[current], traversal.Edge)
+					}
+				}
+				transport.local = local
+			} else {
+				edge, err = nextEdge(s.Edges[current], jsonValue(value))
+			}
 			if err == nil && transport != nil {
 				err = transport.advance(step.Exports, request.Arguments, value)
 			}
-			if err == nil {
+			if err == nil && step.codeID != 0 && edge.Target == 0 {
+				if err = e.arguments(ctx, s.Definition.Outputs, transport.data, true); err != nil {
+					err = failure("invalid_output", "terminal exports do not satisfy output declaration")
+				} else {
+					response.Output = transport.data
+					response.Status = "completed"
+				}
+			}
+			if err == nil && edge.Target != 0 {
 				trace.Edge = &edge
 				previous = current
 				current = edge.Target
@@ -244,11 +302,14 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 			response.Error = trace.Error
 		}
 		response.Trace = append(response.Trace, trace)
-		if err != nil || step.Kind == "return" {
+		if err != nil || step.Kind == "return" || response.Status == "completed" {
 			return response
 		}
 	}
 	response.Error = failure("visit_limit", "process visit bound reached")
+	if s.Definition.Exception != 0 && ctx.Err() == nil {
+		e.exception(ctx, s, request, transport, maxVisits, previous, &response)
+	}
 	return response
 }
 
