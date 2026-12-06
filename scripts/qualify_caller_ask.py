@@ -44,8 +44,8 @@ def main():
         assert status == 200 and health.get("build") == config["build"], "wrong candidate build"
         started = time.monotonic()
         status, waiting = request("POST", "/task-runs", {
-            "task": "Run a reusable workflow that first asks me which target temperature unit I want, then converts the supplied value. The workflow must obtain my target unit through its caller ask tool; do not choose it or assume it in advance.",
-            "parameters": {"value": 10, "sourceUnit": "Celsius"}})
+            "task": "Run a reusable workflow that drafts a short announcement from the supplied mixed notes. The intended audience is unknown: either internal staff or public visitors. The generated drafting workflow must ask me one audience question through its caller ask tool before drafting, then include only details appropriate for my answer. Do not select an audience in advance.",
+            "parameters": {"notes": "PUBLIC VISITORS: Free workshop at Oak Library on Saturday 14 June, 10:00–12:00. Registration closes 12 June. STAFF ONLY: Briefing on 13 June at 16:00. Storage code 4826. Mira handles room setup."}})
         task_id = waiting.get("taskId")
         question = waiting.get("input", {})
         usage = waiting.get("usage", {})
@@ -57,14 +57,14 @@ def main():
         assert status == 202 and waiting.get("outcome") == "awaiting_input" and task_id
         assert waiting.get("model")=="qwen3.8:27b" and waiting.get("thinking")=="medium", "wrong model/thinking"
         assert question.get("inputId") and question.get("expiresAt"), "missing challenge"
-        assert any(word in question.get("question", "").lower() for word in ("unit", "temperature", "fahrenheit", "celsius", "kelvin")), "question does not clarify target unit"
+        assert any(word in question.get("question", "").lower() for word in ("audience", "staff", "public", "visitor", "internal")), "question does not clarify document audience"
         assert waiting.get("generated") is True and process.get("id", 0) > 0 and process.get("hash"), "question was not emitted by a generated leaf"
         assert 1 <= usage.get("generations", 0) <= 2 and 1 <= usage.get("executions", 0) <= 2
         path = "/task-runs/" + quote(task_id, safe="")
         status, observed = request("GET", path)
         assert status == 202 and observed.get("taskId") == task_id and observed.get("input") == question
         assert observed.get("usage") == usage, "polling repeated work"
-        status, final = request("POST", path + "/input", {"inputId": question["inputId"], "answer": "Fahrenheit"})
+        status, final = request("POST", path + "/input", {"inputId": question["inputId"], "answer": "Public visitors"})
         terminal = final.get("taskId")==task_id and final.get("outcome") not in ("running", "awaiting_input")
         result_usage = final.get("usage", {})
         result_process = final.get("process", {})
@@ -72,13 +72,18 @@ def main():
         print(json.dumps({"stage": "result", "status": status, "outcome": final.get("outcome"),
                           "sameTaskId": final.get("taskId") == task_id, "taskIdHash": digest(task_id),
                           "runId": final.get("runId"), "processId": result_process.get("id"), "processHash": result_process.get("hash"),
-                          "answer": answer, "answerHash": digest(answer), "callerAnswerHash": digest("Fahrenheit"),
+                          "answer": answer, "answerHash": digest(answer), "callerAnswerHash": digest("Public visitors"),
                           "usage": result_usage, "elapsedMs": final.get("elapsedMs"),
                           "observedWallMs": round((time.monotonic() - started) * 1000, 3),
                           "countProvenance": "native cumulative usage; not independently wire-metered"}), flush=True)
         assert status == 200 and final.get("outcome") == "answered" and final.get("taskId") == task_id
         assert final.get("runId", 0) > 0 and result_process == process, "pinned ask leaf changed"
-        assert re.search(r"(?<![\d.])50(?:\.0+)?(?![\d.])", answer) and re.search(r"fahrenheit|°\s*f\b|degrees?\s*f\b", answer, re.I), "conversion oracle failed"
+        normalized = answer.lower()
+        assert all(word in normalized for word in ("free", "workshop", "oak", "library", "registration")), "public announcement facts missing"
+        assert re.search(r"14\s+(?:june|jun)\b|(?:june|jun)\s+14\b", normalized), "public workshop date missing"
+        assert re.search(r"12\s+(?:june|jun)\b|(?:june|jun)\s+12\b", normalized), "registration deadline missing"
+        assert re.search(r"\b10(?::00)?\s*(?:a\.?m\.?)?\s*(?:–|—|-|to|until)\s*(?:12(?::00)?\s*(?:p\.?m\.?)?|noon)\b", normalized), "public workshop hours missing"
+        assert not re.search(r"4826|mira|briefing|storage|room setup|13\s+(?:june|jun)\b|(?:june|jun)\s+13\b|16:00|4\s*p\.?m", normalized), "staff-only information leaked"
         for key in ("generations", "executions", "runs"):
             assert result_usage.get(key) == usage.get(key), "answer replayed prior work or reset task tree"
         assert result_usage.get("modelCalls", 0) > usage.get("modelCalls", 0)
