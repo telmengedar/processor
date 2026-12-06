@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/telmengedar/processor/internal/boot"
+	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/divoid"
 	"github.com/telmengedar/processor/internal/process"
 )
@@ -19,7 +20,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 func run(args []string, input io.Reader, output, diagnostic io.Writer) int {
 	flags := flag.NewFlagSet("process-import", flag.ContinueOnError)
 	flags.SetOutput(diagnostic)
-	example := flags.String("example", "", "gangolf-chat, python, workflow-retry or workflow-exception")
+	example := flags.String("example", "", "gangolf-chat, python, workflow-retry, workflow-exception, task-operator or task-generator")
 	personaType := flags.String("persona-type", "", "observed persona node type (required for v2 example)")
 	printOnly := flags.Bool("print", false, "print blueprint without publishing")
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
@@ -34,6 +35,10 @@ func run(args []string, input io.Reader, output, diagnostic io.Writer) int {
 			fmt.Fprintln(diagnostic, "explicit persona node type required or example unavailable")
 			return 2
 		}
+	case "task-operator":
+		blueprint = process.OperatorBlueprint(completion.NamedThinking("medium"))
+	case "task-generator":
+		blueprint = process.GeneratorBlueprint(completion.NamedThinking("medium"))
 	case "workflow-retry":
 		blueprint = process.WorkflowRetryExample()
 	case "workflow-exception":

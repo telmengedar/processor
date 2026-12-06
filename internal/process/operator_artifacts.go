@@ -1,0 +1,138 @@
+package process
+
+import (
+	"embed"
+	"github.com/telmengedar/processor/internal/completion"
+)
+
+//go:embed artifacts/operator/*
+var operatorArtifacts embed.FS
+
+func operatorText(name string) string {
+	raw, err := operatorArtifacts.ReadFile("artifacts/operator/" + name)
+	if err != nil {
+		panic(err)
+	}
+	return string(raw)
+}
+func objectSchema(properties map[string]Schema, required ...string) Schema {
+	return Schema{Type: "object", Properties: properties, Required: required}
+}
+func unrestrictedObject() Schema { return Schema{Type: "object", AdditionalProperties: true} }
+func argument(path string) any   { return map[string]any{"source": "argument", "path": path} }
+func carried(path string) any    { return map[string]any{"source": "transport", "path": path} }
+func observed(path string) any   { return map[string]any{"source": "result", "path": path} }
+func localValue(path string) any { return map[string]any{"source": "local", "path": path} }
+
+func selectedResult() any {
+	return map[string]any{"kind": observed("kind"), "toolId": observed("toolId"), "args": observed("args")}
+}
+
+func OperatorBlueprint(thinking completion.Thinking) Blueprint {
+	b := Blueprint{Version: 2, Name: "Task operator", Entry: "query", Inputs: map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}}, Outputs: map[string]Declaration{"outcome": {Type: "string"}, "answer": {Type: "string"}, "explanation": {Type: "string"}}}
+	node := func(symbol, kind string, body any) {
+		b.Nodes = append(b.Nodes, DraftNode{Symbol: symbol, Type: kind, Name: symbol, Body: body})
+	}
+	edge := func(from, to string) { b.Edges = append(b.Edges, DraftEdge{From: from, To: to, Default: true}) }
+	ref := func(from, to, role string) { b.Edges = append(b.Edges, DraftEdge{From: from, To: to, Role: role}) }
+	tool := func(symbol, builtin string, schema Schema) {
+		node(symbol, "process-tool", Tool{Version: 2, Name: symbol, Description: symbol, Schema: schema, Builtin: builtin})
+	}
+	tool("query_submission", "select", objectSchema(map[string]Schema{"query": {Type: "string"}}, "query"))
+	tool("choice_submission", "select", objectSchema(map[string]Schema{"decision": {Type: "string"}, "descriptorId": {Type: "integer"}, "question": {Type: "string"}}, "decision", "descriptorId", "question"))
+	tool("assessment_submission", "select", objectSchema(map[string]Schema{"accepted": {Type: "boolean"}, "explanation": {Type: "string"}}, "accepted", "explanation"))
+	tool("dispatch", "execute_selected_tool", objectSchema(map[string]Schema{"selection": unrestrictedObject(), "capability": {Type: "string"}}, "selection", "capability"))
+	tool("find", "find_process", objectSchema(map[string]Schema{"query": {Type: "string"}}, "query"))
+	tool("publish", "publish_process", objectSchema(map[string]Schema{"action": {Type: "string"}, "proposal": unrestrictedObject(), "descriptorId": {Type: "integer"}, "reason": {Type: "string"}}, "action"))
+	tool("call", "call_process", objectSchema(map[string]Schema{"generator": {Type: "boolean"}, "descriptorId": {Type: "integer"}}))
+	node("control", "process-step-code", operatorText("control.py"))
+	baseInput := map[string]any{"task": argument("task"), "parameters": argument("parameters")}
+	judgement := func(key, prompt, submission string, input any, exports any) {
+		node(key, "process-step", Step{Version: 2, Key: key, Kind: "judgement", Thinking: thinking, Input: input, Exports: exports})
+		node(key+"_prompt", "process-prompt-template", operatorText(prompt))
+		ref(key+"_prompt", key, "prompt")
+		ref(submission, key, "tool")
+	}
+	action := func(key, toolSymbol string, input, exports any) {
+		node(key, "process-step", Step{Version: 2, Key: key, Kind: "action", Input: input, Exports: exports})
+		ref(toolSymbol, key, "tool")
+	}
+	selection := map[string]any{"selection": selectedResult(), "capability": observed("capability")}
+	dispatchInput := map[string]any{"selection": carried("selection"), "capability": carried("capability")}
+	judgement("query", "query.md", "query_submission", baseInput, selection)
+	action("query_dispatch", "dispatch", dispatchInput, map[string]any{"query": observed("observation.query")})
+	action("discover", "find", map[string]any{"query": carried("query")}, map[string]any{"candidates": observed("")})
+	chooserInput := map[string]any{"task": argument("task"), "parameters": argument("parameters"), "candidates": carried("candidates")}
+	judgement("choose", "choose.md", "choice_submission", chooserInput, selection)
+	action("choice_dispatch", "dispatch", dispatchInput, map[string]any{"value": observed("observation")})
+	state := func(source func(string) any) map[string]any {
+		m := map[string]any{}
+		for _, key := range []string{"descriptorId", "generated", "attempt", "answer", "outcome", "explanation"} {
+			m[key] = source(key)
+		}
+		return m
+	}
+	control := func(key, stage string, input map[string]any) {
+		input["stage"] = stage
+		exports := state(localValue)
+		exports["proposal"] = localValue("proposal")
+		node(key, "process-step", Step{Version: 2, Key: key, Kind: "code", Input: input, Exports: exports})
+		ref("control", key, "code")
+	}
+	control("choice_route", "choice", map[string]any{"value": carried("value")})
+	genExports := state(carried)
+	genExports["value"] = observed("")
+	action("generate", "call", map[string]any{"generator": true}, genExports)
+	genInput := state(carried)
+	genInput["value"] = carried("value")
+	control("generation_route", "generation", genInput)
+	retryInput := state(carried)
+	retryInput["value"] = map[string]any{}
+	control("retry_generation", "retry", retryInput)
+	pubExports := state(carried)
+	pubExports["value"] = observed("")
+	action("publish_draft", "publish", map[string]any{"action": "publish", "proposal": carried("proposal")}, pubExports)
+	pubInput := state(carried)
+	pubInput["value"] = carried("value")
+	control("publication_route", "publication", pubInput)
+	callExports := state(carried)
+	callExports["value"] = observed("")
+	action("run_child", "call", map[string]any{"descriptorId": carried("descriptorId")}, callExports)
+	callInput := state(carried)
+	callInput["value"] = carried("value")
+	control("child_route", "call", callInput)
+	assessmentInput := map[string]any{"task": argument("task"), "parameters": argument("parameters"), "answer": carried("answer")}
+	assessExports := state(carried)
+	assessExports["selection"] = selectedResult()
+	assessExports["capability"] = observed("capability")
+	judgement("assess", "assess.md", "assessment_submission", assessmentInput, assessExports)
+	assessDispatchExports := state(carried)
+	assessDispatchExports["value"] = observed("observation")
+	action("assessment_dispatch", "dispatch", dispatchInput, assessDispatchExports)
+	assessInput := state(carried)
+	assessInput["value"] = carried("value")
+	control("assessment_route", "assessment", assessInput)
+	action("reject_revision", "publish", map[string]any{"action": "reject", "descriptorId": carried("descriptorId"), "reason": carried("explanation")}, state(carried))
+	node("finish", "process-step", Step{Version: 2, Key: "finish", Kind: "return", Output: map[string]any{"outcome": carried("outcome"), "answer": carried("answer"), "explanation": carried("explanation")}})
+	for _, pair := range [][2]string{{"query", "query_dispatch"}, {"query_dispatch", "discover"}, {"discover", "choose"}, {"choose", "choice_dispatch"}, {"choice_dispatch", "choice_route"}, {"generate", "generation_route"}, {"publish_draft", "publication_route"}, {"run_child", "child_route"}, {"assess", "assessment_dispatch"}, {"assessment_dispatch", "assessment_route"}, {"reject_revision", "generate"}} {
+		edge(pair[0], pair[1])
+	}
+	for from, targets := range map[string]map[string]string{"choice_route": {"call": "run_child", "generate": "generate", "finish": "finish"}, "generation_route": {"publish": "publish_draft", "generate": "retry_generation", "finish": "finish"}, "retry_generation": {"generate": "generate"}, "publication_route": {"call": "run_child", "generate": "generate", "finish": "finish"}, "child_route": {"assess": "assess", "generate": "generate", "finish": "finish"}, "assessment_route": {"reject": "reject_revision", "finish": "finish"}} {
+		for name, to := range targets {
+			b.Edges = append(b.Edges, DraftEdge{From: from, To: to, Name: name})
+		}
+	}
+	return b
+}
+
+func GeneratorBlueprint(thinking completion.Thinking) Blueprint {
+	submission := Tool{Version: 2, Name: "workflow_submission", Description: "Submit a workflow proposal or honest capability gap", Builtin: "select", Schema: objectSchema(map[string]Schema{"outcome": {Type: "string"}, "explanation": {Type: "string"}, "taskClass": {Type: "string"}, "applicability": {Type: "string"}, "exclusions": {Type: "string"}, "examples": {Type: "array", Items: &Schema{Type: "string"}}, "parameters": unrestrictedObject(), "blueprint": unrestrictedObject()}, "outcome", "explanation", "taskClass", "applicability", "exclusions", "examples", "parameters")}
+	return Blueprint{Version: 2, Name: "Task workflow generator", Entry: "propose", Inputs: map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}, "materials": {Type: "object"}, "failure": {Type: "object"}}, Outputs: map[string]Declaration{"proposal": {Type: "object"}}, Nodes: []DraftNode{
+		{Symbol: "propose", Type: "process-step", Name: "propose", Body: Step{Version: 2, Key: "propose", Kind: "judgement", Thinking: thinking, Input: map[string]any{"task": argument("task"), "parameters": argument("parameters"), "materials": argument("materials"), "failure": argument("failure")}, Exports: map[string]any{"selection": selectedResult(), "capability": observed("capability")}}},
+		{Symbol: "prompt", Type: "process-prompt-template", Name: "prompt", Body: operatorText("generate.md")},
+		{Symbol: "submission", Type: "process-tool", Name: "submission", Body: submission},
+		{Symbol: "dispatch_tool", Type: "process-tool", Name: "dispatch", Body: Tool{Version: 2, Name: "execute_selected_tool", Description: "Execute the selected submission", Builtin: "execute_selected_tool", Schema: objectSchema(map[string]Schema{"selection": unrestrictedObject(), "capability": {Type: "string"}}, "selection", "capability")}},
+		{Symbol: "dispatch", Type: "process-step", Name: "dispatch", Body: Step{Version: 2, Key: "dispatch", Kind: "action", Input: map[string]any{"selection": carried("selection"), "capability": carried("capability")}, Exports: map[string]any{"proposal": observed("observation")}}},
+		{Symbol: "finish", Type: "process-step", Name: "finish", Body: Step{Version: 2, Key: "finish", Kind: "return", Output: map[string]any{"proposal": carried("proposal")}}},
+	}, Edges: []DraftEdge{{From: "prompt", To: "propose", Role: "prompt"}, {From: "submission", To: "propose", Role: "tool"}, {From: "dispatch_tool", To: "dispatch", Role: "tool"}, {From: "propose", To: "dispatch", Default: true}, {From: "dispatch", To: "finish", Default: true}}}
+}

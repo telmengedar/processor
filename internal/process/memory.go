@@ -60,6 +60,14 @@ func exposedNodeIDs(value any) []int64 {
 }
 
 func (e *Engine) toolV2(ctx context.Context, tool Tool, args map[string]any, r *transportRuntime, exposed []int64) any {
+	if tool.Builtin == "find_process" || tool.Builtin == "publish_process" || tool.Builtin == "call_process" {
+		return e.operatorTool(ctx, tool, args, r.step)
+	}
+	if e.scope != nil && tool.Builtin != "memorize" {
+		copy := *e
+		copy.Graph = operatorGraph{operator: e.scope.operator, data: true}
+		return copy.tool(ctx, tool, args)
+	}
 	if tool.Builtin != "memorize" {
 		return e.tool(ctx, tool, args)
 	}

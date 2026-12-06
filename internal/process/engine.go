@@ -15,6 +15,12 @@ import (
 
 func (e *Engine) Run(ctx context.Context, request Request) Response {
 	response := Response{Status: "failed", Trace: []Trace{}}
+	if e.scope != nil {
+		if err := e.scope.charge(ctx, "run"); err != nil {
+			response.Error = asError(err, "task_budget")
+			return response
+		}
+	}
 	if request.Model != nil && completion.ModelID(*request.Model).Validate() != nil {
 		response.Error = failure("invalid_request", "model must be an exact nonblank identifier without whitespace padding or control characters")
 		return response
@@ -25,6 +31,13 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 		return response
 	}
 	response.Process = Identity{ID: s.ID, Name: s.Name, Hash: s.Hash}
+	if e.scope != nil {
+		if s.ID != e.scope.pin.ID || s.Hash != e.scope.pin.SHA256 {
+			response.Error = failure("definition_changed", "task process pin changed")
+			return response
+		}
+		e.scope.snapshot = s
+	}
 	if err = e.arguments(ctx, s.Definition.Inputs, request.Arguments, false); err != nil {
 		response.Error = asError(err, "invalid_arguments")
 		return response
@@ -53,6 +66,12 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 		if ctx.Err() != nil {
 			response.Error = failure("process_cancelled", "process deadline or cancellation reached")
 			return response
+		}
+		if e.scope != nil {
+			if err = e.scope.charge(ctx, "visit"); err != nil {
+				response.Error = asError(err, "task_budget")
+				return response
+			}
 		}
 		step := s.Steps[current]
 		if transport != nil {
@@ -119,6 +138,11 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					err = failure("dispatch_limit", "tool dispatch bound reached")
 					break
 				}
+				if e.scope != nil {
+					if err = e.scope.charge(ctx, "dispatch"); err != nil {
+						break
+					}
+				}
 				dispatches++
 				if tool.Builtin == "execute_selected_tool" {
 					if transport != nil {
@@ -130,6 +154,11 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 						if dispatches >= MaxDispatches {
 							err = failure("dispatch_limit", "tool dispatch bound reached")
 							break
+						}
+						if e.scope != nil {
+							if err = e.scope.charge(ctx, "dispatch"); err != nil {
+								break
+							}
 						}
 						dispatches++
 						cap.used = true
@@ -145,6 +174,11 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					if dispatches >= MaxDispatches {
 						err = failure("dispatch_limit", "tool dispatch bound reached")
 						break
+					}
+					if e.scope != nil {
+						if err = e.scope.charge(ctx, "dispatch"); err != nil {
+							break
+						}
 					}
 					dispatches++
 					value = e.tool(ctx, s.Tools[pending.ToolID], pending.Arguments)
@@ -180,6 +214,17 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					schema, _ := json.Marshal(t.Schema)
 					tools = append(tools, completion.Tool{Name: t.Name, Description: t.Description, Parameters: schema})
 				}
+				if e.scope != nil {
+					rendered, _ := json.Marshal(map[string]any{"messages": messages, "tools": tools, "thinking": step.Thinking})
+					transportSize := 0
+					if transport != nil {
+						transportSize = transportBytes(transport.data)
+					}
+					if len(rendered)+transportSize > MaxContextBytes {
+						err = failure("context_bound", "task rendered context and tool schemas exceed byte bound")
+						break
+					}
+				}
 				trace.Model, trace.ModelSource = effectiveModel(e.Model, step, request)
 				model := e.Model
 				if trace.ModelSource != "configured" {
@@ -189,12 +234,21 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					err = failure("model_unavailable", "process model is unavailable")
 					break
 				}
+				if e.scope != nil {
+					if err = e.scope.charge(ctx, "model"); err != nil {
+						break
+					}
+				}
 				calls++
 				var result completion.Result
 				result, err = model.Complete(ctx, completion.Request{Messages: messages, Tools: tools, Thinking: step.Thinking})
 				if err != nil {
 					err = failure("model_unavailable", "step completion failed")
 					break
+				}
+				if e.scope != nil && result.Usage != nil {
+					e.scope.budget.InTokens += result.Usage.InTokens
+					e.scope.budget.OutTokens += result.Usage.OutTokens
 				}
 				trace.Usage = result.Usage
 				trace.Provider = &result.Provider

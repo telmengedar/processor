@@ -11,7 +11,7 @@ import (
 
 func TestPrintAuthoredExamplesDoesNotRequireGraphConfiguration(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"gangolf-chat", "python", "workflow-retry", "workflow-exception"} {
+	for _, name := range []string{"gangolf-chat", "python", "workflow-retry", "workflow-exception", "task-operator", "task-generator"} {
 		var output, diagnostic bytes.Buffer
 		if exit := run([]string{"-example", name, "-persona-type", "knowledge", "-print"}, strings.NewReader(""), &output, &diagnostic); exit != 0 {
 			t.Fatal(diagnostic.String())

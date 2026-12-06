@@ -1,0 +1,184 @@
+package process
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"github.com/telmengedar/processor/internal/completion"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+type taskModel struct {
+	completion.Model
+	profile OperatorProfile
+}
+
+func (m taskModel) ModelID() string { return m.profile.Model }
+func (m taskModel) Complete(ctx context.Context, r completion.Request) (completion.Result, error) {
+	r.Thinking = m.profile.Thinking
+	return m.Model.Complete(ctx, r)
+}
+
+func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profile OperatorProfile, token string) (*Operator, error) {
+	if engine == nil || engine.Model == nil || store == nil || token == "" || strings.TrimSpace(token) != token || profile.Realm != store.OperatorRealm() || profile.PrincipalID <= 0 || profile.DefinitionRoot <= 0 || profile.RegistryRoot <= 0 || profile.ControlRoot <= 0 || profile.DocumentationRoot <= 0 || profile.Operator.ID <= 0 || profile.Generator.ID <= 0 || len(profile.Operator.SHA256) != 64 || len(profile.Generator.SHA256) != 64 || completion.ModelID(profile.Model).Validate() != nil || profile.Thinking.IsZero() || profile.Thinking.Validate() != nil {
+		return nil, failure("invalid_operator_config", "operator profile is incomplete or in another realm")
+	}
+	principal, err := store.OperatorPrincipal(ctx)
+	if err != nil || principal != profile.PrincipalID {
+		return nil, failure("invalid_operator_config", "Graph credential principal does not match profile")
+	}
+	o := &Operator{Engine: engine, Store: store, Profile: profile, gate: make(chan struct{}, 1), tokenDigest: sha256.Sum256([]byte(token))}
+	for _, root := range append([]int64{profile.DefinitionRoot, profile.RegistryRoot, profile.ControlRoot, profile.DocumentationRoot}, profile.DataRoots...) {
+		n, ok, err := store.OperatorNode(ctx, root)
+		if err != nil || !ok || n.OwnerID != profile.PrincipalID || n.Access != 0 {
+			return nil, failure("invalid_operator_config", "namespace root is not privately owned by configured principal")
+		}
+	}
+	for _, pin := range []Member{profile.Operator, profile.Generator} {
+		snapshot, err := Load(ctx, operatorGraph{operator: o}, Request{ProcessID: pin.ID})
+		if err != nil || snapshot.Hash != pin.SHA256 || snapshot.Definition.Version != 2 {
+			return nil, failure("invalid_operator_config", "system process pin does not match realm")
+		}
+
+		for _, tool := range snapshot.Tools {
+			if tool.Python != "" || tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "execute_selected_tool" && !(pin == profile.Operator && (tool.Builtin == "find_process" || tool.Builtin == "publish_process" || tool.Builtin == "call_process")) {
+				return nil, failure("invalid_operator_config", "system process exceeds its control-plane role")
+			}
+		}
+		for _, step := range snapshot.Steps {
+			if step.Model != "" || step.Kind == "judgement" && hashJSON(step.Thinking) != hashJSON(profile.Thinking) {
+				return nil, failure("invalid_operator_config", "reviewed system process differs from bound model profile")
+			}
+		}
+	}
+
+	for _, tool := range profile.Catalogue {
+		if tool.Version != 2 || tool.Python != "" || tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "read_node" && tool.Builtin != "recall_bounded" && tool.Builtin != "execute_selected_tool" || tool.Schema.check() != nil {
+			return nil, failure("invalid_operator_config", "invalid inbound tool catalogue")
+		}
+	}
+	if _, err = o.materials(ctx); err != nil {
+		return nil, err
+	}
+	return o, nil
+}
+
+func (o *Operator) Authorized(header string) bool {
+	if o == nil || !strings.HasPrefix(header, "Bearer ") {
+		return false
+	}
+	digest := sha256.Sum256([]byte(strings.TrimPrefix(header, "Bearer ")))
+	return subtle.ConstantTimeCompare(digest[:], o.tokenDigest[:]) == 1
+}
+
+func (o *Operator) acquire(ctx context.Context) bool {
+	select {
+	case o.gate <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+func (o *Operator) Run(ctx context.Context, request TaskRequest) TaskResponse {
+	started := time.Now()
+	result := TaskResponse{Outcome: "failed", Model: o.Profile.Model, Thinking: o.Profile.Thinking}
+	if request.Parameters == nil {
+		request.Parameters = map[string]any{}
+	}
+	raw, err := json.Marshal(request)
+	if err != nil || len(raw) > 8192 || len(request.Task) > 4096 || !utf8.ValidString(request.Task) || strings.TrimSpace(request.Task) == "" {
+		result.Error = failure("invalid_request", "task and parameters exceed the closed task contract")
+		return result
+	}
+	if !o.acquire(ctx) {
+		result.Error = failure("process_cancelled", "task cancelled while waiting for profile writer")
+		return result
+	}
+	defer func() { <-o.gate }()
+	scope := &taskScope{pin: o.Profile.Operator, operator: o, budget: &TaskUsage{}, request: request, lastFailure: map[string]any{}, offered: map[int64]Capability{}, published: map[int64]Capability{}, drafts: map[string]bool{}}
+	engine := *o.Engine
+	engine.Graph = operatorGraph{operator: o}
+	engine.scope = scope
+	engine.Model = taskModel{Model: o.Engine.Model, profile: o.Profile}
+	response := engine.Run(ctx, Request{ProcessID: o.Profile.Operator.ID, Arguments: scope.arguments()})
+	if response.Status != "completed" {
+		result.Error = response.Error
+	} else {
+		outcome, _ := response.Output["outcome"].(string)
+		answer, _ := response.Output["answer"].(string)
+		explanation, _ := response.Output["explanation"].(string)
+		if outcome != "answered" && outcome != "missing_capability" && outcome != "needs_authority" && outcome != "needs_input" && outcome != "failed" {
+			result.Error = failure("invalid_output", "operator returned an unknown disposition")
+		} else if outcome == "answered" && (scope.current.Process.ID == 0 || strings.TrimSpace(answer) == "") {
+			result.Error = failure("invalid_output", "operator answer lacks an observed child revision")
+		} else {
+			result.Outcome = outcome
+			result.Answer = answer
+			result.Explanation = explanation
+		}
+	}
+	if scope.current.Process.ID > 0 {
+		result.Process = &scope.current.Process
+		result.Generated = scope.generated
+		if result.Outcome == "failed" && scope.controlError == nil {
+			if err = o.changeStatus(ctx, scope.current.DescriptorID, "failed"); err != nil {
+				result.Error = asError(err, "registry_unavailable")
+			}
+		}
+	}
+	result.Repair = scope.repair
+	result.Usage = *scope.budget
+	result.ElapsedMS = time.Since(started).Milliseconds()
+	if result.Outcome == "answered" {
+		result.Feedback = "Was this what you wanted?"
+	}
+	receipt := taskReceipt{Repair: result.Repair, RunID: rand.Text(), Principal: o.Profile.PrincipalID, Process: result.Process, DescriptorID: scope.current.DescriptorID, DescriptorHash: scope.current.DescriptorHash, Generated: result.Generated, Outcome: result.Outcome, RequestHash: Hash(string(raw)), AnswerHash: Hash(result.Answer), Usage: result.Usage, ElapsedMS: result.ElapsedMS}
+	id, writeErr := o.writeRecord(ctx, "task-run", "Task run "+receipt.RunID, o.Profile.ControlRoot, receipt, []int64{scope.current.DescriptorID})
+	result.RunID = id
+	if writeErr != nil {
+		result.Outcome = "failed"
+		if result.Error == nil {
+			result.Error = asError(writeErr, "registry_unavailable")
+		}
+		result.Feedback = ""
+	}
+	return result
+}
+
+func (o *Operator) Feedback(ctx context.Context, request FeedbackRequest) error {
+	if request.RunID <= 0 || request.Accepted == nil || len(request.Comment) > 1024 || !utf8.ValidString(request.Comment) {
+		return failure("invalid_request", "invalid feedback contract")
+	}
+	if !o.acquire(ctx) {
+		return failure("process_cancelled", "feedback cancelled while waiting")
+	}
+	defer func() { <-o.gate }()
+	node, err := o.privateNode(ctx, request.RunID, o.Profile.ControlRoot, "task-run")
+	if err != nil {
+		return failure("invalid_request", "task receipt unavailable")
+	}
+	var receipt taskReceipt
+	if decode(node.Content, &receipt) != nil || receipt.Principal != o.Profile.PrincipalID || receipt.Process == nil || receipt.DescriptorID <= 0 {
+		return failure("invalid_request", "receipt has no eligible revision")
+	}
+	descriptor, err := o.privateNode(ctx, receipt.DescriptorID, o.Profile.RegistryRoot, "process-capability")
+	if err != nil || Hash(descriptor.Content) != receipt.DescriptorHash {
+		return failure("definition_changed", "feedback revision changed")
+	}
+	cap, err := o.capability(descriptor)
+	if err != nil || cap.Process != *receipt.Process {
+		return failure("definition_changed", "feedback process changed")
+	}
+	if !*request.Accepted {
+		if _, err = o.recordRejection(ctx, cap, request.Comment, request.RunID); err != nil {
+			return err
+		}
+		return o.changeStatus(ctx, receipt.DescriptorID, "failed")
+	}
+	_, err = o.writeRecord(ctx, "process-feedback", "Task feedback", o.Profile.ControlRoot, o.feedbackBinding(cap, true, request.Comment, request.RunID), []int64{request.RunID, receipt.DescriptorID})
+	return err
+}

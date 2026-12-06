@@ -96,6 +96,7 @@ func run(human io.Writer) int {
 		return 1
 	}
 
+	defer ln.Close()
 	sampling := loop.Sampling{Temperature: modelCfg.Temperature, TopP: modelCfg.TopP}
 
 	model, err := ports.Model(modelCfg, sampling)
@@ -128,6 +129,22 @@ func run(human io.Writer) int {
 	fillPort.Start(ctx)
 
 	engine := &process.Engine{Graph: graph, Model: model.(completion.Model)}
+	operatorProfile, operatorToken, operatorEnabled, operatorErr := boot.LoadOperator()
+	if operatorErr != nil {
+		logger.Error("operator configuration unavailable")
+		return 1
+	}
+	if operatorEnabled {
+		if operatorProfile.Model != modelCfg.ID {
+			logger.Error("operator model differs from configured model")
+			return 1
+		}
+		engine.Operator, operatorErr = process.NewOperator(ctx, engine, graph, operatorProfile, operatorToken)
+		if operatorErr != nil {
+			logger.Error("operator profile qualification failed")
+			return 1
+		}
+	}
 	if err := server.Serve(ctx, ln, server.NewHandler(turn, engine), logger); err != nil {
 		logger.Error("serve", "error", err)
 		return 1
