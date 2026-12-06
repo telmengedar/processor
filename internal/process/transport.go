@@ -19,15 +19,21 @@ func (c *capability) MarshalJSON() ([]byte, error) { return json.Marshal(c.token
 type receiptHandle struct{ MemoryReceipt }
 
 type transportRuntime struct {
-	data     map[string]any
-	result   any
-	receipts []*receiptHandle
-	fresh    []*receiptHandle
-	step     int64
-	visit    int
+	data      map[string]any
+	result    any
+	local     any
+	exception any
+	receipts  []*receiptHandle
+	fresh     []*receiptHandle
+	step      int64
+	visit     int
 }
 
 func checkV2Binding(value any, inputs map[string]Declaration, exports bool) error {
+	return checkStepBinding(value, inputs, exports, false, false)
+}
+
+func checkStepBinding(value any, inputs map[string]Declaration, exports, local, exception bool) error {
 	switch x := value.(type) {
 	case map[string]any:
 		if source, ok := x["source"]; ok {
@@ -49,6 +55,14 @@ func checkV2Binding(value any, inputs map[string]Declaration, exports bool) erro
 					return fmt.Errorf("argument must select a declared parameter")
 				}
 			case "transport", "receipt":
+			case "exception":
+				if !exception {
+					return fmt.Errorf("exception source outside handler")
+				}
+			case "local":
+				if !exports || !local {
+					return fmt.Errorf("local source outside scripted exports")
+				}
 			case "result":
 				if !exports {
 					return fmt.Errorf("current result is available only in exports")
@@ -59,13 +73,13 @@ func checkV2Binding(value any, inputs map[string]Declaration, exports bool) erro
 			return nil
 		}
 		for _, v := range x {
-			if err := checkV2Binding(v, inputs, exports); err != nil {
+			if err := checkStepBinding(v, inputs, exports, local, exception); err != nil {
 				return err
 			}
 		}
 	case []any:
 		for _, v := range x {
-			if err := checkV2Binding(v, inputs, exports); err != nil {
+			if err := checkStepBinding(v, inputs, exports, local, exception); err != nil {
 				return err
 			}
 		}
@@ -86,6 +100,10 @@ func (r *transportRuntime) resolve(value any, args map[string]any) (any, error) 
 				return v2Path(args, path)
 			case "transport":
 				return v2Path(r.data, path)
+			case "local":
+				return v2Path(r.local, path)
+			case "exception":
+				return v2Path(r.exception, path)
 			case "result":
 				return v2Path(r.result, path)
 			case "receipt":
@@ -226,6 +244,7 @@ func (r *transportRuntime) advance(exports any, args map[string]any, value any) 
 	}
 	r.data = data
 	r.result = nil
+	r.local = nil
 	r.receipts = receipts
 	r.fresh = nil
 	return nil

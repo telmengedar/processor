@@ -13,7 +13,9 @@ import (
 )
 
 type Python struct {
-	Executable string
+	Executable       string
+	scriptExecutable string
+	scriptLibraries  []string
 }
 
 type cappedOutput struct {

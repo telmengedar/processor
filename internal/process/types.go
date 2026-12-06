@@ -41,6 +41,8 @@ type Declaration struct {
 }
 
 type Definition struct {
+	MaxVisits         int                    `json:"maxVisits,omitempty"`
+	Exception         int64                  `json:"exception,omitempty"`
 	Version           int                    `json:"version"`
 	Entry             int64                  `json:"entry"`
 	Inputs            map[string]Declaration `json:"inputs"`
@@ -71,6 +73,7 @@ type Step struct {
 	Output     any                 `json:"output,omitempty"`
 	Exports    any                 `json:"exports,omitempty"`
 	templateID int64
+	codeID     int64
 }
 
 type Tool struct {
@@ -89,6 +92,7 @@ type Predicate struct {
 }
 
 type Transition struct {
+	Name    string     `json:"name,omitempty"`
 	Kind    string     `json:"kind"`
 	When    *Predicate `json:"when,omitempty"`
 	Default bool       `json:"default,omitempty"`
@@ -127,6 +131,8 @@ type Admission struct {
 }
 
 type Trace struct {
+	Script        []ScriptPhase   `json:"script,omitempty"`
+	Exception     bool            `json:"exception,omitempty"`
 	Ordinal       int             `json:"ordinal"`
 	StepID        int64           `json:"stepId"`
 	Key           string          `json:"key"`

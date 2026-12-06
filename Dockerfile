@@ -25,10 +25,11 @@ RUN GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X main.build=${PROC
 # below for exactly what this does and does not fix).
 RUN mkdir -p /out/workspace && chown 65532:65532 /out/workspace
 
-# distroless/static carries CA certificates and /etc/nsswitch.conf (both needed for the
-# outbound HTTPS calls to the graph and the model endpoint) but no shell and no package
-# manager — a smaller surface for a binary that never needs to exec anything.  The
-# ":nonroot" tag runs as uid/gid 65532 rather than root.
+FROM python:3.12.15-slim-trixie@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1 AS workflow-runtime
+RUN apt-get update && apt-get install -y --no-install-recommends libseccomp2=2.6.0-2 && rm -rf /var/lib/apt/lists/*
+COPY scripts/package_workflow_runtime.py /package_workflow_runtime.py
+RUN python3 -I /package_workflow_runtime.py
+
 FROM gcr.io/distroless/static-debian12:nonroot AS final
 
 # The service's own default listen address is 127.0.0.1:8080 (see internal/boot/config.go
@@ -41,6 +42,7 @@ ENV PROCESSOR_HTTP_ADDR=0.0.0.0:8080
 
 EXPOSE 8080
 
+COPY --from=workflow-runtime /runtime-root/ /
 COPY --from=build /out/processor /processor
 COPY --from=build --chown=65532:65532 /out/workspace /data/workspace
 

@@ -1,0 +1,202 @@
+package process
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"time"
+)
+
+//go:embed script.py
+var scriptWrapper string
+
+type ScriptPhase struct {
+	Phase     string `json:"phase"`
+	Hash      string `json:"hash"`
+	Outcome   string `json:"outcome"`
+	ElapsedMS int64  `json:"elapsedMs"`
+}
+
+type scriptReply struct {
+	Context map[string]any `json:"context"`
+	Result  map[string]any `json:"result"`
+	Edge    any            `json:"edge"`
+}
+
+func boundedJSON(value any) ([]byte, error) {
+	body, err := json.Marshal(value)
+	if err != nil || len(body) > MaxContextBytes {
+		return nil, failure("context_bound", "script context or result exceeds finite JSON byte bound")
+	}
+	return body, nil
+}
+
+func scriptInput(input any) (map[string]any, error) {
+	if _, err := boundedJSON(input); err != nil {
+		return nil, err
+	}
+	local, ok := jsonValue(input).(map[string]any)
+	if !ok || local == nil {
+		return nil, failure("invalid_binding", "script input must resolve to an object")
+	}
+	if _, exists := local["result"]; exists {
+		return nil, failure("invalid_binding", "result is runtime reserved")
+	}
+	return local, nil
+}
+
+func (p Python) script(ctx context.Context, source, phase string, local map[string]any) (scriptReply, error) {
+	var reply scriptReply
+	if _, err := boundedJSON(local); err != nil {
+		return reply, err
+	}
+	libraries := p.scriptLibraries
+	if libraries == nil {
+		raw, err := os.ReadFile("/opt/processor-python/libraries.json")
+		if err != nil || json.Unmarshal(raw, &libraries) != nil {
+			return reply, failure("script_sandbox_unavailable", "isolated Python runtime unavailable")
+		}
+	}
+	body, err := json.Marshal(map[string]any{"source": source, "phase": phase, "context": local, "libraries": libraries})
+	if err != nil {
+		return reply, failure("invalid_binding", "script input cannot be serialized")
+	}
+	executable := p.scriptExecutable
+	if executable == "" {
+		executable = "/opt/processor-python/bin/python3"
+	}
+	bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(bounded, executable, "-I", "-c", scriptWrapper)
+	cmd.Env = []string{"LD_LIBRARY_PATH=/opt/processor-python/lib"}
+	cmd.Stdin = bytes.NewReader(body)
+	kill := configureChild(cmd)
+	out := &cappedOutput{limit: 64 << 10, kill: kill}
+	diagnostic := &cappedOutput{limit: 8 << 10, kill: kill}
+	cmd.Stdout = out
+	cmd.Stderr = diagnostic
+	cmd.WaitDelay = time.Second
+	err = cmd.Run()
+	kill()
+	if out.exceeded || diagnostic.exceeded {
+		return reply, failure("script_output_bound", "script output exceeded byte bound")
+	}
+	if bounded.Err() != nil {
+		return reply, failure("script_timeout", "script invocation deadline expired")
+	}
+	if err != nil {
+		if !bytes.HasPrefix(out.data.Bytes(), []byte("{\"started\":true}")) {
+			return reply, failure("script_sandbox_unavailable", "isolated Python runtime unavailable")
+		}
+		return reply, failure("script_failed", "script invocation failed")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(out.data.Bytes()))
+	decoder.UseNumber()
+	var started struct {
+		Started bool `json:"started"`
+	}
+	if decoder.Decode(&started) != nil || !started.Started || decoder.Decode(&reply) != nil || decoder.Decode(new(any)) != io.EOF {
+		return reply, failure("script_failed", "invalid script protocol")
+	}
+	if phase == "execute" {
+		if reply.Context == nil {
+			return reply, failure("invalid_execute", "execute context must be an object")
+		}
+		if _, err = boundedJSON(reply.Context); err != nil {
+			return reply, err
+		}
+		mode, _ := reply.Result["mode"].(string)
+		if mode == "continue" && len(reply.Result) == 1 {
+			return reply, nil
+		}
+		if mode != "result" || len(reply.Result) != 2 {
+			return reply, failure("invalid_execute", "execute must return a tagged result or continue")
+		}
+		if _, ok := reply.Result["value"]; !ok {
+			return reply, failure("invalid_execute", "execute result value missing")
+		}
+		if _, err = boundedJSON(reply.Result["value"]); err != nil {
+			return reply, err
+		}
+	} else if reply.Edge != nil {
+		name, ok := reply.Edge.(string)
+		if !ok || !pathKey.MatchString(name) {
+			return reply, failure("invalid_transition", "traversal must return an edge name or null")
+		}
+	}
+	return reply, nil
+}
+
+func namedEdge(edges []Edge, name any) (Edge, error) {
+	for _, edge := range edges {
+		t, _, _ := transition(edge)
+		if name == nil && t.Default || name != nil && t.Name == name {
+			return edge, nil
+		}
+	}
+	if name == nil {
+		return Edge{}, nil
+	}
+	return Edge{}, failure("invalid_transition", "traversal selected an unknown edge")
+}
+
+func (e *Engine) scriptPhase(ctx context.Context, s *Snapshot, step Step, phase string, local map[string]any, trace *Trace) (scriptReply, error) {
+	started := time.Now()
+	reply, err := e.Python.script(ctx, s.Nodes[step.codeID].Content, phase, local)
+	outcome := "completed"
+	if err != nil {
+		outcome = asError(err, "script_failed").Code
+	}
+	trace.Script = append(trace.Script, ScriptPhase{Phase: phase, Hash: s.Hashes[step.codeID], Outcome: outcome, ElapsedMS: time.Since(started).Milliseconds()})
+	return reply, err
+}
+
+func (e *Engine) exception(ctx context.Context, s *Snapshot, request Request, transport *transportRuntime, visits int, last int64, response *Response) {
+	id := s.Definition.Exception
+	step := s.Steps[id]
+	started := time.Now()
+	trace := Trace{Ordinal: visits + 1, StepID: id, Key: step.Key, Kind: step.Kind, Hash: s.Hashes[id], Exception: true, Outcome: "completed", Context: []Admission{}, Offered: []int64{}}
+	transport.exception = map[string]any{"code": "visit_limit", "visits": visits, "maxVisits": visits, "lastStepId": last}
+	var output any
+	var err error
+	if step.Kind == "return" {
+		output, err = transport.resolve(step.Output, request.Arguments)
+	} else {
+		var input any
+		input, err = transport.resolve(step.Input, request.Arguments)
+		trace.InputHash = hashJSON(input)
+		if err == nil {
+			var reply scriptReply
+			var local map[string]any
+			local, err = scriptInput(input)
+			if err == nil {
+				reply, err = e.scriptPhase(ctx, s, step, "execute", local, &trace)
+			}
+			if err == nil {
+				if reply.Result["mode"] != "result" {
+					err = failure("invalid_execute", "exception requires a deterministic result")
+				} else {
+					output = reply.Result["value"]
+				}
+			}
+		}
+	}
+	if err == nil {
+		object, ok := output.(map[string]any)
+		if !ok {
+			err = failure("invalid_output", "exception output must be an object")
+		} else if err = e.arguments(ctx, s.Definition.Outputs, object, true); err == nil {
+			response.Output = object
+		}
+	}
+	if err != nil {
+		trace.Outcome = "failed"
+		trace.Error = asError(err, "invalid_output")
+	}
+	trace.ElapsedMS = time.Since(started).Milliseconds()
+	response.Trace = append(response.Trace, trace)
+}

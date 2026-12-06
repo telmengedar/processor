@@ -17,6 +17,7 @@ type DraftNode struct {
 }
 
 type DraftEdge struct {
+	Name    string     `json:"name,omitempty"`
 	From    string     `json:"from"`
 	To      string     `json:"to"`
 	When    *Predicate `json:"when,omitempty"`
@@ -25,13 +26,15 @@ type DraftEdge struct {
 }
 
 type Blueprint struct {
-	Version int                    `json:"version,omitempty"`
-	Name    string                 `json:"name"`
-	Entry   string                 `json:"entry"`
-	Inputs  map[string]Declaration `json:"inputs"`
-	Outputs map[string]Declaration `json:"outputs"`
-	Nodes   []DraftNode            `json:"nodes"`
-	Edges   []DraftEdge            `json:"edges"`
+	MaxVisits int                    `json:"maxVisits,omitempty"`
+	Exception string                 `json:"exception,omitempty"`
+	Version   int                    `json:"version,omitempty"`
+	Name      string                 `json:"name"`
+	Entry     string                 `json:"entry"`
+	Inputs    map[string]Declaration `json:"inputs"`
+	Outputs   map[string]Declaration `json:"outputs"`
+	Nodes     []DraftNode            `json:"nodes"`
+	Edges     []DraftEdge            `json:"edges"`
 }
 
 type Publisher interface {
@@ -119,7 +122,7 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 		}
 		symbols[node.Symbol] = true
 	}
-	if !symbols[b.Entry] {
+	if !symbols[b.Entry] || b.Exception != "" && !symbols[b.Exception] {
 		return r, failure("invalid_definition", "import entry missing")
 	}
 	pairs := map[[2]string]bool{}
@@ -150,7 +153,7 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 	if version == 0 {
 		version = 1
 	}
-	d := Definition{Version: version, Entry: r.Members[b.Entry], Inputs: b.Inputs, Outputs: b.Outputs, Members: []Member{}}
+	d := Definition{MaxVisits: b.MaxVisits, Exception: r.Members[b.Exception], Version: version, Entry: r.Members[b.Entry], Inputs: b.Inputs, Outputs: b.Outputs, Members: []Member{}}
 	resolved := &draftGraph{nodes: map[int64]loop.Anchor{r.ProcessID: {ID: r.ProcessID, Type: "process", Name: b.Name}}}
 	for _, node := range b.Nodes {
 		var body any
@@ -180,9 +183,9 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 	}
 	edges := make([]Edge, 0, len(b.Edges))
 	for _, draft := range b.Edges {
-		var metadata any = Transition{Kind: "process-transition", When: draft.When, Default: draft.Default}
+		var metadata any = Transition{Name: draft.Name, Kind: "process-transition", When: draft.When, Default: draft.Default}
 		if draft.Role != "" {
-			if version != 2 || draft.When != nil || draft.Default {
+			if version != 2 || draft.When != nil || draft.Default || draft.Name != "" {
 				return r, failure("invalid_definition", "invalid reference import")
 			}
 			metadata = Reference{Kind: "process-reference", Role: draft.Role}

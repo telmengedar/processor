@@ -50,7 +50,17 @@ func transition(edge Edge) (Transition, bool, error) {
 	if err := decode(edge.Context, &t); err != nil {
 		return t, true, err
 	}
-	if edge.LinkType != "Unidirectional" || edge.Source == edge.Target || t.Default == (t.When != nil) {
+	modes := 0
+	if t.Default {
+		modes++
+	}
+	if t.When != nil {
+		modes++
+	}
+	if t.Name != "" {
+		modes++
+	}
+	if edge.LinkType != "Unidirectional" || edge.Source == edge.Target || modes != 1 || t.Name != "" && !pathKey.MatchString(t.Name) {
 		return t, true, fmt.Errorf("invalid directed transition")
 	}
 	if t.When != nil {
@@ -104,6 +114,14 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 		return nil, failure("invalid_definition", "invalid process body")
 	}
 	d := s.Definition
+	var options map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(root.Content), &options)
+	if _, present := options["maxVisits"]; present && d.MaxVisits == 0 {
+		return nil, failure("invalid_definition", "maxVisits must be between 1 and 32")
+	}
+	if d.MaxVisits < 0 || d.MaxVisits > MaxVisits || d.Version != 2 && (d.MaxVisits != 0 || d.Exception != 0) {
+		return nil, failure("invalid_definition", "invalid visit options")
+	}
 	if (d.Version != 1 && d.Version != 2) || len(d.Members) == 0 || len(d.Members) > MaxMembers || len(d.Inputs) == 0 || len(d.Outputs) == 0 {
 		return nil, failure("invalid_definition", "unsupported version or declaration bounds")
 	}
@@ -165,6 +183,10 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 				return nil, failure("invalid_definition", "unknown builtin")
 			}
 			s.Tools[member.ID] = tool
+		case "process-step-code":
+			if d.Version != 2 || strings.TrimSpace(node.Content) == "" {
+				return nil, failure("invalid_definition", "invalid step source")
+			}
 		case "process-prompt-template":
 			if d.Version != 2 {
 				return nil, failure("invalid_definition", "template requires v2")
@@ -216,7 +238,7 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 			if !relevant || edge.Source != id {
 				continue
 			}
-			if _, ok := s.Steps[edge.Target]; !ok {
+			if _, ok := s.Steps[edge.Target]; !ok || edge.Target == d.Exception {
 				return nil, failure("invalid_definition", "transition target outside member steps")
 			}
 			pair := [2]int64{min(edge.Source, edge.Target), max(edge.Source, edge.Target)}
@@ -237,13 +259,23 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 	}
 	for id, step := range s.Steps {
 		defaults := 0
+		names := map[string]bool{}
 		for _, edge := range s.Edges[id] {
 			t, _, _ := transition(edge)
+			if t.Name != "" {
+				if names[t.Name] {
+					return nil, failure("invalid_definition", "duplicate edge name")
+				}
+				names[t.Name] = true
+			}
+			if step.codeID != 0 && t.When != nil || step.codeID == 0 && t.Name != "" {
+				return nil, failure("invalid_definition", "transition incompatible with step logic")
+			}
 			if t.Default {
 				defaults++
 			}
 		}
-		if defaults > 1 || step.Kind == "return" && len(s.Edges[id]) > 0 || step.Kind != "return" && len(s.Edges[id]) == 0 {
+		if defaults > 1 || step.Kind == "return" && len(s.Edges[id]) > 0 || step.Kind != "return" && step.codeID == 0 && len(s.Edges[id]) == 0 {
 			return nil, failure("invalid_definition", "invalid outgoing transitions")
 		}
 	}
@@ -257,6 +289,13 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 		for _, edge := range s.Edges[id] {
 			walk(edge.Target)
 		}
+	}
+	if d.Exception != 0 {
+		handler, ok := s.Steps[d.Exception]
+		if !ok || d.Exception == d.Entry || handler.Kind != "return" && handler.Kind != "code" || len(s.Edges[d.Exception]) != 0 {
+			return nil, failure("invalid_definition", "invalid exception step")
+		}
+		walk(d.Exception)
 	}
 	walk(d.Entry)
 	for id := range s.Steps {
