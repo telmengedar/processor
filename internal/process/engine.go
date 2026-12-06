@@ -103,7 +103,10 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 			}
 		}
 		if bindErr != nil {
-			err = asError(bindErr, "invalid_binding")
+			err = failure("invalid_binding", bindErr.Error())
+			if step.codeID != 0 {
+				err = asError(bindErr, "invalid_binding")
+			}
 		} else if !skipNative {
 			switch step.Kind {
 			case "action":

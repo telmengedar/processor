@@ -554,6 +554,17 @@ def execute(c):
   try:os.fstat(fd);descriptors.append(fd)
   except OSError:pass
  checks['fds_closed']=descriptors==[]
+ libc=ctypes.CDLL(None,use_errno=True)
+ arm=__import__('platform').machine()=='aarch64'
+ syscalls={'direct_socket':198 if arm else 41,'direct_clone':220 if arm else 56,
+ 'direct_exec':221 if arm else 59,'direct_bpf':280 if arm else 321,
+ 'direct_ptrace':117 if arm else 101,'direct_process_vm':270 if arm else 310,
+ 'direct_pidfd':434,'direct_io_uring':425,'direct_ioctl':29 if arm else 16}
+ for key,number in syscalls.items():
+  ctypes.set_errno(0)
+  checks[key]=libc.syscall(number,0,0,0,0,0,0)==-1 and ctypes.get_errno()==1
+ try:bytearray(256*1024*1024);checks['memory_bound']=False
+ except MemoryError:checks['memory_bound']=True
  operations={
   'runtime_write':lambda:open(%q,'w'),
   'runtime_truncate':lambda:os.truncate(%q,0),
@@ -574,7 +585,7 @@ def execute(c):
 		t.Fatal(err)
 	}
 	checks, ok := reply.Result["value"].(map[string]any)
-	if !ok || len(checks) != 12 {
+	if !ok || len(checks) != 22 {
 		t.Fatalf("scenario did not execute: %+v", reply)
 	}
 	for name, value := range checks {
@@ -590,5 +601,49 @@ def execute(c):
 	_, err = p.script(context.Background(), "raise Exception('source must not execute')", "execute", map[string]any{})
 	if err == nil || asError(err, "").Code != "script_sandbox_unavailable" {
 		t.Fatal("setup failed open", err)
+	}
+}
+
+func TestScriptRuntimeSymlinkCannotReadOutsideAndSetupNeverStartsSource(t *testing.T) {
+	p := sandboxPython(t)
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("public-outside-sentinel"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir := t.TempDir()
+	link := filepath.Join(runtimeDir, "escape")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(link); err != nil {
+		t.Fatal("outside symlink control", err)
+	}
+	p.scriptLibraries = append(p.scriptLibraries, runtimeDir)
+	source := fmt.Sprintf("def execute(c):\n try:open(%q).read();denied=False\n except OSError:denied=True\n return {'mode':'result','value':denied}", link)
+	reply, err := p.script(context.Background(), source, "execute", map[string]any{})
+	if err != nil || reply.Result["value"] != true {
+		t.Fatalf("symlink escaped: %+v %v", reply, err)
+	}
+	body, _ := json.Marshal(map[string]any{"source": "print('SOURCE_BEGIN',flush=True)", "phase": "execute", "context": map[string]any{}, "libraries": []string{"/no/such/library"}})
+	cmd := exec.Command(p.scriptExecutable, "-I", "-c", scriptWrapper)
+	cmd.Env = []string{}
+	cmd.Stdin = strings.NewReader(string(body))
+	output, err := cmd.Output()
+	if err == nil || len(output) != 0 {
+		t.Fatalf("failed setup evaluated source: exit=%v stdoutBytes=%d", err, len(output))
+	}
+}
+
+func TestScriptResolvedInputRejectsReservedResult(t *testing.T) {
+	p := sandboxPython(t)
+	b := terminalWorkflow("raise Exception('must not begin')")
+	b.Inputs = map[string]Declaration{"input": {Type: "object"}}
+	step := b.Nodes[0].Body.(Step)
+	step.Input = map[string]any{"source": "argument", "path": "input"}
+	b.Nodes[0].Body = step
+	g, pub := publishWorkflow(t, b)
+	r := (&Engine{Graph: g, Python: p}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"input": map[string]any{"result": 7}}})
+	if r.Error == nil || r.Error.Code != "invalid_binding" || len(r.Trace) != 1 || len(r.Trace[0].Script) != 0 {
+		t.Fatalf("reserved runtime result admitted: %+v", r)
 	}
 }
