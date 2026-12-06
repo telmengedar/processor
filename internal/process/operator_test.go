@@ -134,7 +134,7 @@ func operatorFixture(t *testing.T, override func(completion.Request) (completion
 	catalogueBody, _ := json.Marshal(profile.Catalogue)
 	_ = store.SetProcessContent(context.Background(), toolsDoc, string(catalogueBody))
 	profile.Documentation = append(profile.Documentation, HandbookBinding{Role: "tools", ID: toolsDoc, SHA256: Hash(string(catalogueBody))})
-	manifest := HandbookManifest{ContractVersion: 1, Implementation: "fixture contract1", Sources: []ArtifactOrigin{{Authority: "https://source.example", ID: 800, SHA256: Hash("qualified source")}}, Members: []HandbookMember{{Role: "authoring", Source: ArtifactOrigin{Authority: "https://source.example", ID: 801, SHA256: Hash(store.nodes[doc].Content)}, MaxBytes: 8192}, {Role: "tools", Source: ArtifactOrigin{Authority: "https://source.example", ID: 802, SHA256: Hash(string(catalogueBody))}, MaxBytes: 4096}}}
+	manifest := HandbookManifest{ContractVersion: operatorContractVersion, Implementation: "fixture contract2", Sources: []ArtifactOrigin{{Authority: "https://source.example", ID: 800, SHA256: Hash("qualified source")}}, Members: []HandbookMember{{Role: "authoring", Source: ArtifactOrigin{Authority: "https://source.example", ID: 801, SHA256: Hash(store.nodes[doc].Content)}, MaxBytes: 8192}, {Role: "tools", Source: ArtifactOrigin{Authority: "https://source.example", ID: 802, SHA256: Hash(string(catalogueBody))}, MaxBytes: 4096}}}
 	manifestID, _ := store.CreateTaskNode(context.Background(), "documentation", "Approved release", roots[0], 0)
 	manifestBody, _ := json.Marshal(manifest)
 	_ = store.SetProcessContent(context.Background(), manifestID, string(manifestBody))

@@ -27,7 +27,7 @@ func (e *Engine) operatorTool(ctx context.Context, tool Tool, args map[string]an
 		if repair, ok := value.(map[string]any); ok && repair["repairIds"] != nil {
 			e.scope.repair = repair
 			e.scope.controlError = asError(err, "registry_unavailable")
-		} else if failureValue.Code == "registry_unavailable" || failureValue.Code == "publication_unknown" || failureValue.Code == "task_budget" || failureValue.Code == "process_cancelled" {
+		} else if failureValue.Code == "invalid_argument_shape" || failureValue.Code == "registry_unavailable" || failureValue.Code == "publication_unknown" || failureValue.Code == "task_budget" || failureValue.Code == "process_cancelled" {
 			e.scope.controlError = failureValue
 		}
 		result := map[string]any{"ok": false, "error": failureValue}
@@ -125,8 +125,11 @@ func (s *taskScope) find(ctx context.Context, args map[string]any) (any, error) 
 
 func (o *Operator) capability(n RegistryNode) (Capability, error) {
 	var cap Capability
-	if len(n.Content) > 2048 || decode(n.Content, &cap) != nil || len(cap.Feedback) != 0 || cap.ContractVersion != 1 || cap.DescriptorID != 0 || cap.DescriptorHash != "" || cap.Process.ID <= 0 || len(cap.Process.Hash) != 64 || cap.Generator != o.Profile.Generator || cap.CatalogueHash != hashJSON(o.Profile.Catalogue) || hashJSON(cap.Effects) != hashJSON(effectsForTools(cap.Tools)) {
+	if len(n.Content) > 2048 || decode(n.Content, &cap) != nil || len(cap.Feedback) != 0 || cap.ContractVersion != operatorContractVersion || cap.DescriptorID != 0 || cap.DescriptorHash != "" || cap.Process.ID <= 0 || len(cap.Process.Hash) != 64 || cap.Generator != o.Profile.Generator || cap.CatalogueHash != hashJSON(o.Profile.Catalogue) || hashJSON(cap.Effects) != hashJSON(effectsForTools(cap.Tools)) {
 		return cap, failure("invalid_descriptor", "descriptor contract does not match profile")
+	}
+	if err := requiredPaths(cap.Parameters); err != nil {
+		return cap, failure("invalid_descriptor", "descriptor required paths do not match operator contract")
 	}
 	cap.DescriptorID = n.ID
 	cap.DescriptorHash = Hash(n.Content)
@@ -152,7 +155,7 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		request = Request{ProcessID: o.Profile.Generator.ID, Arguments: map[string]any{"task": s.request.Task, "parameters": s.request.Parameters, "materials": materials, "failure": s.lastFailure}}
+		request = Request{ProcessID: o.Profile.Generator.ID, Arguments: map[string]any{"task": s.arguments()["task"], "parameters": s.arguments()["parameters"], "materials": materials, "failure": s.lastFailure}}
 	} else {
 		if len(args) != 1 {
 			return nil, failure("tool_input", "child target requires only an offered capability")
@@ -174,15 +177,18 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 			return nil, failure("registry_unavailable", "child publication is not currently confirmed")
 		}
 
-		for key := range cap.Parameters {
-			if _, present := s.request.Parameters[key]; !present {
-				return map[string]any{"outcome": "needs_input", "explanation": "Provide required parameter: " + key}, nil
-			}
+		missing, err := requiredInput(cap.Parameters, s.arguments())
+		if err != nil {
+			return nil, err
 		}
+		if missing != "" {
+			return needsInput(missing), nil
+		}
+
 		if err := s.charge(ctx, "execution"); err != nil {
 			return nil, err
 		}
-		request = Request{ProcessID: cap.Process.ID, Arguments: map[string]any{"task": s.request.Task, "parameters": s.request.Parameters}}
+		request = Request{ProcessID: cap.Process.ID, Arguments: s.arguments()}
 	}
 	snapshot, err := Load(ctx, operatorGraph{operator: o}, request)
 	if err != nil {

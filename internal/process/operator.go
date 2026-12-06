@@ -86,8 +86,11 @@ func (o *Operator) acquire(ctx context.Context) bool {
 func (o *Operator) Run(ctx context.Context, request TaskRequest) TaskResponse {
 	started := time.Now()
 	result := TaskResponse{Outcome: "failed", Model: o.Profile.Model, Thinking: o.Profile.Thinking}
+	if request.Parameters == nil {
+		request.Parameters = map[string]any{}
+	}
 	raw, err := json.Marshal(request)
-	if err != nil || len(raw) > 8192 || len(request.Task) > 4096 || !utf8.ValidString(request.Task) || strings.TrimSpace(request.Task) == "" || request.Parameters == nil {
+	if err != nil || len(raw) > 8192 || len(request.Task) > 4096 || !utf8.ValidString(request.Task) || strings.TrimSpace(request.Task) == "" {
 		result.Error = failure("invalid_request", "task and parameters exceed the closed task contract")
 		return result
 	}
@@ -101,7 +104,7 @@ func (o *Operator) Run(ctx context.Context, request TaskRequest) TaskResponse {
 	engine.Graph = operatorGraph{operator: o}
 	engine.scope = scope
 	engine.Model = taskModel{Model: o.Engine.Model, profile: o.Profile}
-	response := engine.Run(ctx, Request{ProcessID: o.Profile.Operator.ID, Arguments: map[string]any{"task": request.Task, "parameters": request.Parameters}})
+	response := engine.Run(ctx, Request{ProcessID: o.Profile.Operator.ID, Arguments: scope.arguments()})
 	if response.Status != "completed" {
 		result.Error = response.Error
 	} else {

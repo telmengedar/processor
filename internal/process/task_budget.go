@@ -15,20 +15,21 @@ type TaskUsage struct {
 }
 
 type taskScope struct {
-	controlError *Error
-	repair       map[string]any
-	request      TaskRequest
-	lastFailure  map[string]any
-	current      Capability
-	generated    bool
-	pin          Member
-	operator     *Operator
-	budget       *TaskUsage
-	depth        int
-	snapshot     *Snapshot
-	offered      map[int64]Capability
-	published    map[int64]Capability
-	drafts       map[string]bool
+	controlError   *Error
+	repair         map[string]any
+	request        TaskRequest
+	childArguments map[string]any
+	lastFailure    map[string]any
+	current        Capability
+	generated      bool
+	pin            Member
+	operator       *Operator
+	budget         *TaskUsage
+	depth          int
+	snapshot       *Snapshot
+	offered        map[int64]Capability
+	published      map[int64]Capability
+	drafts         map[string]bool
 }
 
 func (s *taskScope) charge(ctx context.Context, kind string) error {

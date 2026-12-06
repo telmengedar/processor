@@ -35,6 +35,9 @@ revision. This is not a public multi-tenant identity service or a tool generator
 Activation requires `PROCESSOR_OPERATOR_PROFILE` plus a separate `PROCESSOR_OPERATOR_TOKEN`.
 The profile pins the Graph realm/principal, private roots, operator/generator revisions, model,
 thinking setting, tool catalogue and an approved handbook release materialized in that same realm.
+Operator/handbook contract2 checks required paths such as `task`, `parameters` and `parameters.text`
+against the same `{task, parameters}` object passed to the child. Missing data requests input before
+publication/execution; R1 profiles are not silently reinterpreted. Ordinary process versions remain unchanged.
 Missing configuration leaves the new routes unavailable. Online documentation IDs are not local
 runtime IDs; no cross-realm fetch or built-in handbook fallback occurs. Source review, handbook
 release qualification and runtime activation remain separate delivery stages tracked in DiVoid

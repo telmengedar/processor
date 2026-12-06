@@ -42,7 +42,7 @@ func (o *Operator) materials(ctx context.Context) (map[string]any, error) {
 		return nil, failure("invalid_operator_config", "approved release manifest unavailable or changed in configured realm")
 	}
 	var manifest HandbookManifest
-	if decode(node.Content, &manifest) != nil || manifest.ContractVersion != 1 || strings.TrimSpace(manifest.Implementation) == "" || len(manifest.Members) != 2 || len(p.Documentation) != 2 || len(manifest.Sources) == 0 {
+	if decode(node.Content, &manifest) != nil || manifest.ContractVersion != operatorContractVersion || strings.TrimSpace(manifest.Implementation) == "" || len(manifest.Members) != 2 || len(p.Documentation) != 2 || len(manifest.Sources) == 0 {
 		return nil, failure("invalid_operator_config", "unsupported handbook release contract")
 	}
 	for _, source := range manifest.Sources {

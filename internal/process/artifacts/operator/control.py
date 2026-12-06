@@ -39,7 +39,7 @@ def execute(c):
             if observed.get('outcome') == 'published':
                 c.descriptorId = observed['capability']['descriptorId']
                 c.route = 'call'
-            elif observed.get('outcome') in ('missing_capability', 'needs_authority'):
+            elif observed.get('outcome') in ('missing_capability', 'needs_authority', 'needs_input'):
                 c.outcome = observed['outcome']
                 c.explanation = observed['explanation']
             else:
