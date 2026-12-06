@@ -65,7 +65,7 @@ func operatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 	}
 	judgement := func(key, prompt, submission string, input any, exports any) {
 		node(key, "process-step", Step{Version: 2, Key: key, Kind: "judgement", Thinking: thinking, Input: input, Exports: exports})
-		if caller && (prompt == "query.md" || prompt == "choose.md") {
+		if caller && (prompt == "query.md" || prompt == "choose.md" || prompt == "assess.md") {
 			prompt = prompt[:len(prompt)-3] + "3.md"
 		}
 		node(key+"_prompt", "process-prompt-template", operatorText(prompt))
@@ -124,6 +124,9 @@ func operatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 	callInput["value"] = carried("value")
 	control("child_route", "call", callInput)
 	assessmentInput := map[string]any{"task": argument("task"), "parameters": argument("parameters"), "answer": carried("answer")}
+	if caller {
+		assessmentInput["clarifications"] = argument("clarifications")
+	}
 	assessExports := state(carried)
 	assessExports["selection"] = selectedResult()
 	assessExports["capability"] = observed("capability")

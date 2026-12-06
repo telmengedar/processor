@@ -69,8 +69,21 @@ def main():
         result_usage = final.get("usage", {})
         result_process = final.get("process", {})
         answer = final.get("answer", "")
+        def diagnostic(value, limit):
+            value = value if isinstance(value, str) else ""
+            for private in (config["token"], task_id, question["inputId"]):
+                value = value.replace(private, "[redacted]")
+            return value[:limit]
+
+        error = final.get("error") or {}
+        repair = final.get("repair") or {}
+        repair_ids = {key: [value for value in repair.get(key, []) if isinstance(value, int) and not isinstance(value, bool) and value > 0]
+                      for key in ("repairIds", "unverifiedIds", "taskReceiptRepairIds") if isinstance(repair.get(key), list)}
         print(json.dumps({"stage": "result", "status": status, "outcome": final.get("outcome"),
                           "sameTaskId": final.get("taskId") == task_id, "taskIdHash": digest(task_id),
+                          "explanation": diagnostic(final.get("explanation"), 2048),
+                          "error": {"code": diagnostic(error.get("code"), 128), "message": diagnostic(error.get("message"), 1024)},
+                          "repairIds": repair_ids, "repairPhase": diagnostic(repair.get("phase"), 128),
                           "runId": final.get("runId"), "processId": result_process.get("id"), "processHash": result_process.get("hash"),
                           "answer": answer, "answerHash": digest(answer), "callerAnswerHash": digest("Public visitors"),
                           "usage": result_usage, "elapsedMs": final.get("elapsedMs"),

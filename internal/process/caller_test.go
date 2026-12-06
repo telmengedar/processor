@@ -483,3 +483,48 @@ func TestAskActualR3ReleaseExampleAndRenderedContext(t *testing.T) {
 	}
 	t.Logf("guide=%d tools=%d provider-request=%d calls=%d", len(guide), len(tools), providerBytes, *calls)
 }
+
+func TestAskAssessmentUsesAcceptedClarifications(t *testing.T) {
+	var assessment map[string]any
+	var policy string
+	o, _, calls := callerFixture(t, func(r completion.Request) (completion.Result, bool) {
+		if len(r.Tools) == 0 {
+			return completion.Result{Text: "Public workshop announcement."}, true
+		}
+		if r.Tools[0].Name == "assessment_submission" {
+			var envelope struct {
+				Input map[string]any `json:"input"`
+			}
+			if err := json.Unmarshal([]byte(r.Messages[1].Content), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			assessment = envelope.Input
+			policy = r.Messages[0].Content
+			return taskSubmission("assessment_submission", map[string]any{"accepted": true, "explanation": "Matches the accepted audience."}), true
+		}
+		return completion.Result{}, false
+	})
+	c := NewTaskController(context.Background(), o)
+	waiting, err := c.Start(context.Background(), TaskRequest{Task: "Draft for the audience I select", Parameters: map[string]any{"notes": "Public workshop; staff briefing"}})
+	if err != nil || waiting.Input == nil {
+		t.Fatal("missing ask", err, waiting.Outcome)
+	}
+	final, err := c.Input(context.Background(), waiting.TaskID, CallerAnswer{InputID: waiting.Input.InputID, Answer: "Public visitors"})
+	if err != nil || final.Outcome != "answered" || *calls != 6 || final.Process == nil || *final.Process != *waiting.Process {
+		t.Fatal("continuation failed", err, final)
+	}
+	clarifications, ok := assessment["clarifications"].(map[string]any)
+	if !ok {
+		t.Fatal("assessment omitted accepted caller clarifications", assessment)
+	}
+	turns, ok := clarifications["turns"].([]any)
+	if !ok || len(turns) != 1 || turns[0].(map[string]any)["answer"] != "Public visitors" {
+		t.Fatal("assessment lost accepted answer", clarifications)
+	}
+	if assessment["task"] != "Draft for the audience I select" || assessment["parameters"].(map[string]any)["notes"] != "Public workshop; staff briefing" {
+		t.Fatal("assessment rewrote original request", assessment)
+	}
+	if !strings.Contains(policy, "clarifications") || !strings.Contains(policy, "approval") {
+		t.Fatal("assessment policy omitted clarification data boundary", policy)
+	}
+}
