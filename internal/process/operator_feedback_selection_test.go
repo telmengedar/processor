@@ -174,6 +174,37 @@ func TestPositiveEvidenceIsDeduplicatedAndSampleFlagsCannotConfirm(t *testing.T)
 	}
 }
 
+func TestPositiveExperienceRequiresOriginatingRunIdentity(t *testing.T) {
+	for _, mode := range []string{"omitted", "zero", "null", "negative"} {
+		t.Run(mode, func(t *testing.T) {
+			o, store, _ := positiveFixture(t)
+			node := store.nodes[store.positiveID]
+			var body map[string]any
+			if json.Unmarshal([]byte(node.Content), &body) != nil {
+				t.Fatal("positive fixture")
+			}
+			switch mode {
+			case "omitted":
+				delete(body, "runId")
+			case "zero":
+				body["runId"] = 0
+			case "null":
+				body["runId"] = nil
+			case "negative":
+				body["runId"] = -1
+			}
+			raw, _ := json.Marshal(body)
+			node.Content = string(raw)
+			store.nodes[node.ID] = node
+			before := store.creates
+			active, err := activeCapabilities(t, o)
+			if err == nil || asError(err, "").Code != "registry_unavailable" || len(active) != 0 || store.creates != before {
+				t.Fatalf("positive experience lacks originating run identity: %s active=%+v error=%v", mode, active, err)
+			}
+		})
+	}
+}
+
 func TestNegativeStillWinsAfterPositive(t *testing.T) {
 	o, store, cap := positiveFixture(t)
 	scope := newTaskScope(o)

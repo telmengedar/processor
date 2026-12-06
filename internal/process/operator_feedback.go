@@ -40,7 +40,7 @@ func (o *Operator) positiveExperience(ctx context.Context, cap Capability) (int6
 		return 0, FeedbackEvidence{}, failure("registry_unavailable", "positive experience is incomplete or unreadable")
 	}
 	var evidence processFeedback
-	if decode(row.Content, &evidence) != nil || !o.validFeedback(cap, evidence) || !evidence.Accepted || len(evidence.Comment) > 1024 {
+	if decode(row.Content, &evidence) != nil || !o.validFeedback(cap, evidence) || !evidence.Accepted || evidence.RunID <= 0 || len(evidence.Comment) > 1024 {
 		return 0, FeedbackEvidence{}, failure("registry_unavailable", "positive experience binding mismatch")
 	}
 	links, err := o.Store.Links(ctx, row.ID)
