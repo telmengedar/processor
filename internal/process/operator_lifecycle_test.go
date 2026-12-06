@@ -440,3 +440,41 @@ func TestUnverifiedAllocationNeverGrantsWriteAuthority(t *testing.T) {
 		t.Fatal("unverified repair ID authorized a write")
 	}
 }
+
+type rejectionLookupErrorStore struct{ *operatorFixtureStore }
+
+func (s *rejectionLookupErrorStore) TaskRecords(ctx context.Context, kind string, root, target int64, count int, names ...string) ([]RegistryNode, error) {
+	if kind == "process-feedback" && len(names) == 1 && names[0] == rejectionName {
+		return nil, fmt.Errorf("control evidence envelope is malformed")
+	}
+	return s.operatorFixtureStore.TaskRecords(ctx, kind, root, target, count, names...)
+}
+func TestMalformedEvidenceAdapterErrorCannotHideStickyNegative(t *testing.T) {
+	o, store, calls := operatorFixture(t, nil)
+	result := o.Run(context.Background(), TaskRequest{Task: "Summarize", Parameters: map[string]any{}})
+	if result.Outcome != "answered" {
+		t.Fatal(result)
+	}
+	scope := newTaskScope(o)
+	if _, err := scope.find(context.Background(), map[string]any{"query": "summarize"}); err != nil {
+		t.Fatal("positive offered control missing", err)
+	}
+	var descriptor int64
+	for id := range scope.offered {
+		descriptor = id
+	}
+	store.fail = "status"
+	accepted := false
+	if err := o.Feedback(context.Background(), FeedbackRequest{RunID: result.RunID, Accepted: &accepted, Comment: "Rejected"}); err == nil {
+		t.Fatal("durable rejection/status fault not reached")
+	}
+	store.fail = ""
+	o.Store = &rejectionLookupErrorStore{operatorFixtureStore: store}
+	before := *calls
+	if _, err := newTaskScope(o).find(context.Background(), map[string]any{"query": "summarize"}); err == nil {
+		t.Fatal("malformed adapter evidence became absence")
+	}
+	if _, err := scope.call(context.Background(), map[string]any{"descriptorId": descriptor}); err == nil || *calls != before {
+		t.Fatal("malformed evidence enabled child execution")
+	}
+}

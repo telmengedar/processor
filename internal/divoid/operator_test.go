@@ -73,3 +73,27 @@ func TestControlEvidenceNeverInfersAbsenceFromAnIncompletePage(t *testing.T) {
 		t.Fatal("incomplete exact lookup granted absence")
 	}
 }
+
+func TestControlEvidenceRejectsMissingNullOrMalformedEnvelope(t *testing.T) {
+	for _, body := range []string{`{}`, `{"result":null}`, `{"result":[],"result":[],"total":0}`, `{"result":[],"total":null}`, `{"result":[]}`, `{"result":{},"total":0}`, `{"result":[null],"total":1}`, `{"result":[],"total":-1}`, `{"result":[],"total":0,"continue":-1}`, `{"result":[],"total":1}`} {
+		t.Run(body, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+			defer server.Close()
+			rows, err := NewClient(server.URL, "fixture-nonsecret", nil, nil).TaskRecords(context.Background(), "process-feedback", 9, 22, 1, "Rejected process revision")
+			if err == nil {
+				t.Fatalf("malformed envelope granted absence: %+v", rows)
+			}
+		})
+	}
+}
+func TestControlEvidenceAcceptsExplicitCompleteEmptyAndBoundedFullPage(t *testing.T) {
+	for _, body := range []string{`{"result":[],"total":0}`, `{"result":[],"total":0,"continue":null}`, `{"result":[{"id":22,"type":"process-feedback","name":"Rejected process revision","rootNodeId":9,"ownerId":7,"access":0,"content":"{}"}],"total":3,"continue":1}`} {
+		t.Run(body, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+			defer server.Close()
+			if _, err := NewClient(server.URL, "fixture-nonsecret", nil, nil).TaskRecords(context.Background(), "process-feedback", 9, 22, 1, "Rejected process revision"); err != nil {
+				t.Fatal("valid exact evidence page rejected", err)
+			}
+		})
+	}
+}

@@ -111,18 +111,30 @@ func (c *Client) TaskRecords(ctx context.Context, kind string, root, target int6
 		q.Set("name", names[0])
 	}
 	var page struct {
-		Result   []operatorRow `json:"result"`
-		Continue *int          `json:"continue"`
-		Total    *int          `json:"total"`
+		Result   json.RawMessage `json:"result"`
+		Continue *int            `json:"continue"`
+		Total    *int            `json:"total"`
 	}
-	if err := c.get(ctx, nodesPath, q, &page); err != nil {
+	var raw json.RawMessage
+	if err := c.get(ctx, nodesPath, q, &raw); err != nil {
 		return nil, err
 	}
-	if len(page.Result) < count && (page.Continue != nil || page.Total != nil && *page.Total > len(page.Result)) {
+	if process.DecodeOperatorJSON(raw, &page) != nil {
+		return nil, fmt.Errorf("control evidence envelope is malformed")
+	}
+
+	if len(page.Result) == 0 || string(page.Result) == "null" || page.Total == nil || *page.Total < 0 || page.Continue != nil && *page.Continue < 0 {
+		return nil, fmt.Errorf("control evidence envelope is incomplete")
+	}
+	var results []operatorRow
+	if json.Unmarshal(page.Result, &results) != nil || results == nil || *page.Total < len(results) {
+		return nil, fmt.Errorf("control evidence result is not a valid complete array")
+	}
+	if len(results) < count && (page.Continue != nil || *page.Total > len(results)) {
 		return nil, fmt.Errorf("control evidence lookup was incomplete")
 	}
 	rows := []process.RegistryNode{}
-	for _, row := range page.Result {
+	for _, row := range results {
 		if len(rows) >= count {
 			break
 		}
