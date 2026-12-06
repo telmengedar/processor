@@ -1,47 +1,34 @@
 # Processor
 
-Processor is a harness whose substrate is memory, not history (see `VISION.md`). Three binaries: one
-serves the turn over HTTP, one sweeps a retrieval corpus and scores what retrieval delivered, and one
-derives substance for a named, bounded set of graph nodes offline; the turn itself renders every node as its substance and creates a missing one before it renders, unless the run's config selects the content form (below).
+Processor runs memory-backed turns and explicitly authored graph workflows against a DiVoid graph.
+The original memory-harness direction is in `VISION.md`; current workflow contracts live in DiVoid.
 
 ## Status
 
-<!-- Maintenance: this section is anchored to VISION.md's milestone list, not to the tree. A merge
-     changes nothing here; a finished milestone moves one item from "what is coming" up into "what you
-     get today". Keep counts, package names, file lists and graph node ids out of it — they belong to
-     the sections below that own them, where they are already checked against a real run.
-     What this section is NOT immune to, and what has now falsified it twice: the SHAPE of a turn. A step
-     added, an order changed, or a behaviour that becomes conditional falsifies these sentences while
-     every count in them stays right, so the anchoring above does not catch it. On a merge that changes
-     what a turn does, re-read this against the turn rather than against the numbers. -->
+**Available in source.** `POST /runs` runs the established memory-backed conversation loop.
+`POST /process-runs` executes a published process selected by exact name or ID, with declared inputs,
+outputs, tools and bounded execution traces. Both paths remain available.
 
-**What you get by cloning this today.** Build it, point it at a DiVoid graph and at any
-OpenAI-compatible model endpoint — a local runtime works with no key and no per-token spend — and one
-`POST /runs` gives you a full turn: it asks the model what to search for, pulls context out of the graph
-mechanically, asks the model again to answer — letting it request supplementary lookups of its own —
-hands you the reply and writes the result back to the graph as a node right after the reply has been sent — or, behind `?verbose=true`, writes it first and hands you the whole record of what it retrieved, what it kept, what it cut and why. That
-path has been run end to end against a real model, on both the plain-answer route and the tool-using
-one. There is also a second binary that scores how good the retrieval was — it builds and runs, but the
-hand-labelled answer key it scores against does not exist yet, **so today it can tell you nothing
-meaningful**. Writing that answer key is the work currently in front of the project.
+Version 2 graph workflows support explicit context transport, native tool actions, model judgements
+and return steps. Optional hash-pinned Python `execute(context)` and `traversal(context)` hooks add
+deterministic work, counters and named edge selection without requiring inference. Data reaches the
+next step only through declared exports. A process may lower its visit limit and declare one final
+diagnostic exception step; reaching that limit still returns a failed run.
 
-**What to expect if you come back later.**
+The controlled Linux image includes a private Python runtime for these hooks. It requires working
+Landlock and seccomp support and fails closed when isolation cannot be installed. The runtime is not
+on the service PATH: legacy Python tools retain their existing production unavailability. Standalone
+Go builds need the same private runtime to execute the new hooks.
 
-- **Better context assembly**, which is the next real capability and the one the project is actually
-  about. What is here now is deliberately the simplest thing that is honestly mechanical: one request
-  for the top six rows of all the run's queries together, ranked by the graph by their mean
-  similarity — across the whole graph, or across a span of time when the request asked about one —
-  a byte budget, and no memory of previous turns.
-- **Gates a model cannot talk its way past** — work described in the graph as obligations to meet, and
-  checked mechanically rather than asserted in prose.
-- **A background pass that keeps the memory from silting up** — grouping, re-homing and marking what has
-  been superseded, so recall still works past the first month.
-- Further out: a way to inspect a run visually, and more than one agent sharing the same memory.
+For current behavior, limits and authoring syntax, read DiVoid **#34774** (engine overview),
+**#34997** (authoring guide), **#38921** (tool reference) and **#38922** (process registry). The
+`process-import` CLI includes counted-retry and visit-limit example blueprints. Source availability,
+independent review, image qualification and deployment are separate stages; the running build's
+identity and deployment evidence determine which revision is installed.
 
-**The boundary, plainly.** This is an experiment about whether retrieved memory can stand in for a
-conversation transcript. It is not a product, and its central question — whether the assembled context
-is any good — is exactly the one not answered yet. The list above is `VISION.md`'s roadmap in plain
-words; that document carries the argument.
+**Still ahead.** General task discovery, an operator loop and workflow generation are tracked in
+DiVoid **#38898**. They are not existing service APIs. Retrieval quality still requires measured
+corpora and evaluation; source capability alone does not establish answer quality.
 
 ## What's here
 

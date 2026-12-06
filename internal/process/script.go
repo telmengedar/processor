@@ -35,6 +35,20 @@ func boundedJSON(value any) ([]byte, error) {
 	return body, nil
 }
 
+func scriptInput(input any) (map[string]any, error) {
+	if _, err := boundedJSON(input); err != nil {
+		return nil, err
+	}
+	local, ok := jsonValue(input).(map[string]any)
+	if !ok || local == nil {
+		return nil, failure("invalid_binding", "script input must resolve to an object")
+	}
+	if _, exists := local["result"]; exists {
+		return nil, failure("invalid_binding", "result is runtime reserved")
+	}
+	return local, nil
+}
+
 func (p Python) script(ctx context.Context, source, phase string, local map[string]any) (scriptReply, error) {
 	var reply scriptReply
 	if _, err := boundedJSON(local); err != nil {
@@ -157,7 +171,11 @@ func (e *Engine) exception(ctx context.Context, s *Snapshot, request Request, tr
 		trace.InputHash = hashJSON(input)
 		if err == nil {
 			var reply scriptReply
-			reply, err = e.scriptPhase(ctx, s, step, "execute", jsonValue(input).(map[string]any), &trace)
+			var local map[string]any
+			local, err = scriptInput(input)
+			if err == nil {
+				reply, err = e.scriptPhase(ctx, s, step, "execute", local, &trace)
+			}
 			if err == nil {
 				if reply.Result["mode"] != "result" {
 					err = failure("invalid_execute", "exception requires a deterministic result")

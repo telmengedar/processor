@@ -647,3 +647,38 @@ func TestScriptResolvedInputRejectsReservedResult(t *testing.T) {
 		t.Fatalf("reserved runtime result admitted: %+v", r)
 	}
 }
+
+func TestExceptionScriptInputValidationBeforeSource(t *testing.T) {
+	p := sandboxPython(t)
+	for _, test := range []struct {
+		name        string
+		declaration Declaration
+		value       any
+		code        string
+	}{
+		{"scalar", Declaration{Type: "integer"}, 0, "invalid_binding"},
+		{"reserved result", Declaration{Type: "object"}, map[string]any{"result": 7}, "invalid_binding"},
+		{"oversized", Declaration{Type: "object"}, map[string]any{"large": strings.Repeat("x", MaxContextBytes)}, "context_bound"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			b := WorkflowExceptionExample()
+			b.Inputs["payload"] = test.declaration
+			step := b.Nodes[len(b.Nodes)-1].Body.(Step)
+			step.Kind = "code"
+			step.Output = nil
+			step.Input = map[string]any{"source": "argument", "path": "payload"}
+			b.Nodes[len(b.Nodes)-1].Body = step
+			b.Nodes = append(b.Nodes, DraftNode{Symbol: "handler_code", Type: "process-step-code", Name: "handler code", Body: "raise Exception('source must not begin')"})
+			b.Edges = append(b.Edges, DraftEdge{From: "handler_code", To: "limit", Role: "code"})
+			g, pub := publishWorkflow(t, b)
+			r := (&Engine{Graph: g, Python: p}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"failures": 0, "payload": test.value}})
+			if r.Error == nil || r.Error.Code != "visit_limit" || len(r.Trace) != 4 || r.Output != nil {
+				t.Fatalf("primary limit outcome changed: %+v", r)
+			}
+			handler := r.Trace[3]
+			if handler.Outcome != "failed" || handler.Error == nil || handler.Error.Code != test.code || len(handler.Script) != 0 {
+				t.Fatalf("invalid input reached source: %+v", handler)
+			}
+		})
+	}
+}

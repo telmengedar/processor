@@ -76,17 +76,8 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 		var local map[string]any
 		skipNative := false
 		if bindErr == nil && step.codeID != 0 {
-			if _, bindErr = boundedJSON(input); bindErr == nil {
-				local, _ = jsonValue(input).(map[string]any)
-			}
+			local, bindErr = scriptInput(input)
 			var execution scriptReply
-			if bindErr == nil {
-				if local == nil {
-					bindErr = failure("invalid_binding", "script input must resolve to an object")
-				} else if _, exists := local["result"]; exists {
-					bindErr = failure("invalid_binding", "result is runtime reserved")
-				}
-			}
 			if bindErr == nil {
 				execution, bindErr = e.scriptPhase(ctx, s, step, "execute", local, &trace)
 			}
