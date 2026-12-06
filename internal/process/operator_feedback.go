@@ -7,6 +7,7 @@ import (
 )
 
 const rejectionName = "Rejected process revision"
+const positiveName = "Task feedback"
 
 type processFeedback struct {
 	Version    int      `json:"version"`
@@ -24,6 +25,29 @@ func (o *Operator) feedbackBinding(cap Capability, accepted bool, comment string
 }
 func (o *Operator) validFeedback(cap Capability, feedback processFeedback) bool {
 	return feedback.Version == 1 && feedback.Realm == o.Profile.Realm && feedback.Principal == o.Profile.PrincipalID && feedback.Descriptor == (Member{ID: cap.DescriptorID, SHA256: cap.DescriptorHash}) && feedback.Process == cap.Process
+}
+
+func (o *Operator) positiveExperience(ctx context.Context, cap Capability) (int64, FeedbackEvidence, error) {
+	rows, err := o.Store.TaskRecords(ctx, "process-feedback", o.Profile.ControlRoot, cap.DescriptorID, 1, positiveName)
+	if err != nil || len(rows) > 1 {
+		return 0, FeedbackEvidence{}, failure("registry_unavailable", "positive experience lookup failed")
+	}
+	if len(rows) == 0 {
+		return 0, FeedbackEvidence{}, nil
+	}
+	row, err := o.privateNode(ctx, rows[0].ID, o.Profile.ControlRoot, "process-feedback")
+	if err != nil || row.Name != positiveName || len(row.Content) == 0 || len(row.Content) > 16<<10 {
+		return 0, FeedbackEvidence{}, failure("registry_unavailable", "positive experience is incomplete or unreadable")
+	}
+	var evidence processFeedback
+	if decode(row.Content, &evidence) != nil || !o.validFeedback(cap, evidence) || !evidence.Accepted || evidence.RunID <= 0 || len(evidence.Comment) > 1024 {
+		return 0, FeedbackEvidence{}, failure("registry_unavailable", "positive experience binding mismatch")
+	}
+	links, err := o.Store.Links(ctx, row.ID)
+	if err != nil || !hasRecordLink(links, row.ID, cap.DescriptorID) {
+		return 0, FeedbackEvidence{}, failure("registry_unavailable", "positive experience link unavailable")
+	}
+	return row.ID, FeedbackEvidence{Accepted: true, Comment: evidence.Comment}, nil
 }
 
 func (o *Operator) rejection(ctx context.Context, cap Capability) (bool, error) {

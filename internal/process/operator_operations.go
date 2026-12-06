@@ -94,16 +94,29 @@ func (s *taskScope) find(ctx context.Context, args map[string]any) (any, error) 
 				continue
 			}
 
+			positiveID, positive, err := s.operator.positiveExperience(ctx, cap)
+			if err != nil {
+				return nil, err
+			}
+			seen := map[int64]bool{}
+			if positiveID > 0 {
+				cap.Feedback = append(cap.Feedback, positive)
+				seen[positiveID] = true
+			}
 			feedback, err := s.operator.Store.TaskRecords(ctx, "process-feedback", s.operator.Profile.ControlRoot, cap.DescriptorID, 3)
 			if err != nil {
 				return nil, err
 			}
 			for _, record := range feedback {
+				if seen[record.ID] || len(cap.Feedback) == 3 {
+					continue
+				}
+				seen[record.ID] = true
 				if record.RootNodeID != s.operator.Profile.ControlRoot || record.OwnerID != s.operator.Profile.PrincipalID || record.Access != 0 || record.Type != "process-feedback" {
 					continue
 				}
 				var evidence processFeedback
-				if decode(record.Content, &evidence) == nil && s.operator.validFeedback(cap, evidence) && len(evidence.Comment) <= 1024 {
+				if decode(record.Content, &evidence) == nil && s.operator.validFeedback(cap, evidence) && !evidence.Accepted && len(evidence.Comment) <= 1024 {
 					cap.Feedback = append(cap.Feedback, FeedbackEvidence{Accepted: evidence.Accepted, Comment: evidence.Comment})
 				}
 			}
