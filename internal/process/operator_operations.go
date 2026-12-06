@@ -23,7 +23,14 @@ func (e *Engine) operatorTool(ctx context.Context, tool Tool, args map[string]an
 		value, err = e.scope.call(ctx, args)
 	}
 	if err != nil {
-		result := map[string]any{"ok": false, "error": asError(err, "operator_failed")}
+		failureValue := asError(err, "operator_failed")
+		if repair, ok := value.(map[string]any); ok && repair["repairIds"] != nil {
+			e.scope.repair = repair
+			e.scope.controlError = asError(err, "registry_unavailable")
+		} else if failureValue.Code == "registry_unavailable" || failureValue.Code == "publication_unknown" || failureValue.Code == "task_budget" || failureValue.Code == "process_cancelled" {
+			e.scope.controlError = failureValue
+		}
+		result := map[string]any{"ok": false, "error": failureValue}
 		if value != nil {
 			result["repair"] = value
 		}
@@ -66,6 +73,27 @@ func (s *taskScope) find(ctx context.Context, args map[string]any) (any, error) 
 			if err != nil {
 				continue
 			}
+			destination := group.name
+			rejected, err := s.operator.rejection(ctx, cap)
+			if err != nil {
+				return nil, err
+			}
+			if rejected {
+				destination = "negative"
+			}
+			if destination == "active" {
+				_, confirmed, proofErr := s.operator.publicationProof(ctx, cap)
+				if proofErr != nil {
+					return nil, proofErr
+				}
+				if !confirmed {
+					continue
+				}
+			}
+			if destination == "negative" && len(result["negative"].([]Capability)) >= 3 {
+				continue
+			}
+
 			feedback, err := s.operator.Store.TaskRecords(ctx, "process-feedback", s.operator.Profile.ControlRoot, cap.DescriptorID, 3)
 			if err != nil {
 				return nil, err
@@ -74,24 +102,20 @@ func (s *taskScope) find(ctx context.Context, args map[string]any) (any, error) 
 				if record.RootNodeID != s.operator.Profile.ControlRoot || record.OwnerID != s.operator.Profile.PrincipalID || record.Access != 0 || record.Type != "process-feedback" {
 					continue
 				}
-				var evidence struct {
-					Process  Identity `json:"process"`
-					Accepted *bool    `json:"accepted"`
-					Comment  string   `json:"comment"`
-				}
-				if json.Unmarshal([]byte(record.Content), &evidence) == nil && evidence.Accepted != nil && evidence.Process == cap.Process && len(evidence.Comment) <= 1024 {
-					cap.Feedback = append(cap.Feedback, FeedbackEvidence{Accepted: *evidence.Accepted, Comment: evidence.Comment})
+				var evidence processFeedback
+				if decode(record.Content, &evidence) == nil && s.operator.validFeedback(cap, evidence) && len(evidence.Comment) <= 1024 {
+					cap.Feedback = append(cap.Feedback, FeedbackEvidence{Accepted: evidence.Accepted, Comment: evidence.Comment})
 				}
 			}
-			list := result[group.name].([]Capability)
-			result[group.name] = append(list, cap)
+			list := result[destination].([]Capability)
+			result[destination] = append(list, cap)
 			body, _ := json.Marshal(result)
 			if len(body) > 12<<10 {
-				result[group.name] = list
+				result[destination] = list
 				result["excludedForBytes"] = result["excludedForBytes"].(int) + 1
 				continue
 			}
-			if group.name == "active" {
+			if destination == "active" {
 				s.offered[cap.DescriptorID] = cap
 			}
 		}
@@ -143,21 +167,19 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 			return nil, failure("scope_denied", "child was not offered by this task")
 		}
 
-		n, err := o.privateNode(ctx, cap.DescriptorID, o.Profile.RegistryRoot, "process-capability")
-		if err != nil || n.Status != "active" || Hash(n.Content) != cap.DescriptorHash {
-			return nil, failure("registry_unavailable", "child revision is no longer eligible")
+		if rejected, err := o.rejection(ctx, cap); err != nil || rejected {
+			return nil, failure("registry_unavailable", "child revision has negative feedback or uncertain rejection evidence")
 		}
-		current, err := o.capability(n)
-		current.Feedback = cap.Feedback
-		if err != nil || hashJSON(current) != hashJSON(cap) {
-			return nil, failure("definition_changed", "child descriptor changed")
+		if _, confirmed, err := o.publicationProof(ctx, cap); err != nil || !confirmed {
+			return nil, failure("registry_unavailable", "child publication is not currently confirmed")
 		}
+
 		for key := range cap.Parameters {
 			if _, present := s.request.Parameters[key]; !present {
 				return map[string]any{"outcome": "needs_input", "explanation": "Provide required parameter: " + key}, nil
 			}
 		}
-		if err = s.charge(ctx, "execution"); err != nil {
+		if err := s.charge(ctx, "execution"); err != nil {
 			return nil, err
 		}
 		request = Request{ProcessID: cap.Process.ID, Arguments: map[string]any{"task": s.request.Task, "parameters": s.request.Parameters}}
@@ -199,6 +221,9 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 		s.current = cap
 		_, s.generated = s.published[cap.DescriptorID]
 		if response.Status != "completed" {
+			if _, err = o.recordRejection(ctx, cap, "Observed workflow execution failure", 0); err != nil {
+				return nil, err
+			}
 			if err = o.changeStatus(ctx, cap.DescriptorID, "failed"); err != nil {
 				return nil, err
 			}

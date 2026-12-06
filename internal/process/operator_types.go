@@ -22,7 +22,7 @@ type OperatorStore interface {
 	TextPublisher
 	OperatorNode(context.Context, int64) (RegistryNode, bool, error)
 	FindCapabilities(context.Context, string, int64, []string, int) ([]RegistryNode, error)
-	TaskRecords(context.Context, string, int64, int64, int) ([]RegistryNode, error)
+	TaskRecords(context.Context, string, int64, int64, int, ...string) ([]RegistryNode, error)
 	CreateTaskNode(context.Context, string, string, int64, int) (int64, error)
 	SetTaskStatus(context.Context, int64, string) error
 }
@@ -89,6 +89,7 @@ type TaskRequest struct {
 }
 
 type TaskResponse struct {
+	Repair      map[string]any      `json:"repair,omitempty"`
 	RunID       int64               `json:"runId,omitempty"`
 	Outcome     string              `json:"outcome"`
 	Answer      string              `json:"answer,omitempty"`
@@ -110,17 +111,18 @@ type FeedbackRequest struct {
 }
 
 type taskReceipt struct {
-	RunID          string    `json:"runId"`
-	Principal      int64     `json:"principal"`
-	Process        *Identity `json:"process,omitempty"`
-	DescriptorID   int64     `json:"descriptorId,omitempty"`
-	DescriptorHash string    `json:"descriptorHash,omitempty"`
-	Generated      bool      `json:"generated"`
-	Outcome        string    `json:"outcome"`
-	RequestHash    string    `json:"requestHash"`
-	AnswerHash     string    `json:"answerHash"`
-	Usage          TaskUsage `json:"usage"`
-	ElapsedMS      int64     `json:"elapsedMs"`
+	Repair         map[string]any `json:"repair,omitempty"`
+	RunID          string         `json:"runId"`
+	Principal      int64          `json:"principal"`
+	Process        *Identity      `json:"process,omitempty"`
+	DescriptorID   int64          `json:"descriptorId,omitempty"`
+	DescriptorHash string         `json:"descriptorHash,omitempty"`
+	Generated      bool           `json:"generated"`
+	Outcome        string         `json:"outcome"`
+	RequestHash    string         `json:"requestHash"`
+	AnswerHash     string         `json:"answerHash"`
+	Usage          TaskUsage      `json:"usage"`
+	ElapsedMS      int64          `json:"elapsedMs"`
 }
 
 type Operator struct {

@@ -59,3 +59,17 @@ func TestOperatorPrincipalUsesConfiguredRealmAndReadWriteIdentity(t *testing.T) 
 		t.Fatal(id, err)
 	}
 }
+
+func TestControlEvidenceNeverInfersAbsenceFromAnIncompletePage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("query") != "" || q.Get("name") != "Rejected process revision" || q.Get("linkedto") != "22" || q.Get("rootNodeId") != "9" || q.Get("type") != "process-feedback" {
+			t.Error("rejection lookup was not exact", q)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": []any{}, "continue": 1})
+	}))
+	defer server.Close()
+	if _, err := NewClient(server.URL, "fixture-nonsecret", nil, nil).TaskRecords(context.Background(), "process-feedback", 9, 22, 1, "Rejected process revision"); err == nil {
+		t.Fatal("incomplete exact lookup granted absence")
+	}
+}

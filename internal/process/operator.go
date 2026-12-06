@@ -121,23 +121,26 @@ func (o *Operator) Run(ctx context.Context, request TaskRequest) TaskResponse {
 	if scope.current.Process.ID > 0 {
 		result.Process = &scope.current.Process
 		result.Generated = scope.generated
-		if result.Outcome == "failed" {
+		if result.Outcome == "failed" && scope.controlError == nil {
 			if err = o.changeStatus(ctx, scope.current.DescriptorID, "failed"); err != nil {
 				result.Error = asError(err, "registry_unavailable")
 			}
 		}
 	}
+	result.Repair = scope.repair
 	result.Usage = *scope.budget
 	result.ElapsedMS = time.Since(started).Milliseconds()
 	if result.Outcome == "answered" {
 		result.Feedback = "Was this what you wanted?"
 	}
-	receipt := taskReceipt{RunID: rand.Text(), Principal: o.Profile.PrincipalID, Process: result.Process, DescriptorID: scope.current.DescriptorID, DescriptorHash: scope.current.DescriptorHash, Generated: result.Generated, Outcome: result.Outcome, RequestHash: Hash(string(raw)), AnswerHash: Hash(result.Answer), Usage: result.Usage, ElapsedMS: result.ElapsedMS}
+	receipt := taskReceipt{Repair: result.Repair, RunID: rand.Text(), Principal: o.Profile.PrincipalID, Process: result.Process, DescriptorID: scope.current.DescriptorID, DescriptorHash: scope.current.DescriptorHash, Generated: result.Generated, Outcome: result.Outcome, RequestHash: Hash(string(raw)), AnswerHash: Hash(result.Answer), Usage: result.Usage, ElapsedMS: result.ElapsedMS}
 	id, writeErr := o.writeRecord(ctx, "task-run", "Task run "+receipt.RunID, o.Profile.ControlRoot, receipt, []int64{scope.current.DescriptorID})
 	result.RunID = id
 	if writeErr != nil {
 		result.Outcome = "failed"
-		result.Error = asError(writeErr, "registry_unavailable")
+		if result.Error == nil {
+			result.Error = asError(writeErr, "registry_unavailable")
+		}
 		result.Feedback = ""
 	}
 	return result
@@ -167,11 +170,12 @@ func (o *Operator) Feedback(ctx context.Context, request FeedbackRequest) error 
 	if err != nil || cap.Process != *receipt.Process {
 		return failure("definition_changed", "feedback process changed")
 	}
-	if _, err = o.writeRecord(ctx, "process-feedback", "Task feedback", o.Profile.ControlRoot, map[string]any{"runId": request.RunID, "process": receipt.Process, "descriptorHash": receipt.DescriptorHash, "accepted": *request.Accepted, "comment": request.Comment}, []int64{request.RunID, receipt.DescriptorID}); err != nil {
-		return err
-	}
 	if !*request.Accepted {
+		if _, err = o.recordRejection(ctx, cap, request.Comment, request.RunID); err != nil {
+			return err
+		}
 		return o.changeStatus(ctx, receipt.DescriptorID, "failed")
 	}
-	return nil
+	_, err = o.writeRecord(ctx, "process-feedback", "Task feedback", o.Profile.ControlRoot, o.feedbackBinding(cap, true, request.Comment, request.RunID), []int64{request.RunID, receipt.DescriptorID})
+	return err
 }

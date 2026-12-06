@@ -16,6 +16,9 @@ type taskPublisher struct {
 
 func (p *taskPublisher) CreateProcessNode(ctx context.Context, kind, name string) (int64, error) {
 	id, err := p.operator.Store.CreateTaskNode(ctx, kind, name, p.operator.Profile.DefinitionRoot, 0)
+	if id > 0 {
+		p.allocated[id] = false
+	}
 	if err != nil {
 		return id, err
 	}
@@ -228,12 +231,15 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 		if !ok || !valid || !offered || len(reason) > 2048 || strings.TrimSpace(reason) == "" {
 			return nil, failure("tool_input", "rejection requires this task's exact published revision")
 		}
-		if err := s.operator.changeStatus(ctx, id, "failed"); err != nil {
-			return nil, err
+		evidence, err := s.operator.recordRejection(ctx, cap, reason, 0)
+		if err != nil {
+			return map[string]any{"repairIds": []int64{evidence.ID}, "phase": "negative_feedback"}, err
+		}
+		if err = s.operator.changeStatus(ctx, id, "failed"); err != nil {
+			return map[string]any{"rejection": evidence}, err
 		}
 		s.lastFailure = map[string]any{"code": "assessment_rejected", "reason": reason, "processHash": cap.Process.Hash}
-		_, err := s.operator.writeRecord(ctx, "process-feedback", "Observed process assessment", s.operator.Profile.ControlRoot, map[string]any{"process": cap.Process, "accepted": false, "comment": reason}, []int64{id})
-		return map[string]any{"rejected": id}, err
+		return map[string]any{"rejected": id, "rejection": evidence}, nil
 	}
 	if len(args) != 2 || args["action"] != "publish" {
 		return nil, failure("tool_input", "invalid publication envelope")
@@ -282,42 +288,58 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 	}
 
 	publisher := &taskPublisher{operator: s.operator, allocated: map[int64]bool{}}
+	repair := publicationRepair{publisher: publisher}
 	publication, err := Import(ctx, publisher, b)
+	repair.process.ID = publication.ProcessID
 	if err != nil {
-		ids := []int64{}
-		for id := range publisher.allocated {
-			ids = append(ids, id)
-		}
-		return map[string]any{"repairIds": ids}, err
+		return repair.details("definition_write"), err
 	}
 	for id := range publisher.allocated {
 		if _, err = s.operator.privateNode(ctx, id, s.operator.Profile.DefinitionRoot, ""); err != nil {
-			return map[string]any{"repair": publication}, err
+			return repair.details("definition_readback"), err
 		}
 	}
 	snapshot, err := Load(ctx, operatorGraph{operator: s.operator}, Request{ProcessID: publication.ProcessID})
 	if err != nil {
-		return map[string]any{"repair": publication}, err
+		return repair.details("definition_load"), err
 	}
+	if err = s.operator.recheck(snapshot); err != nil {
+		return repair.details("definition_admission"), err
+	}
+	repair.process.SHA256 = snapshot.Hash
+
 	cap := Capability{Previous: previous, ContractVersion: 1, Process: Identity{ID: snapshot.ID, Name: snapshot.Name, Hash: snapshot.Hash}, TaskClass: proposal.TaskClass, Applicability: proposal.Applicability, Exclusions: proposal.Exclusions, Examples: proposal.Examples, Parameters: proposal.Parameters, Inputs: snapshot.Definition.Inputs, Outputs: snapshot.Definition.Outputs, Tools: tools, Effects: effectsForTools(tools), Generator: s.operator.Profile.Generator, CatalogueHash: hashJSON(s.operator.Profile.Catalogue)}
+
 	body, _ := json.Marshal(cap)
 	if len(body) > 2048 {
-		return map[string]any{"repair": publication}, failure("invalid_proposal", "descriptor exceeds2048bytes")
+		return repair.details("descriptor_size"), failure("invalid_proposal", "descriptor exceeds2048bytes")
 	}
 	id, err := s.operator.writeRecord(ctx, "process-capability", proposal.TaskClass, s.operator.Profile.RegistryRoot, cap, []int64{snapshot.ID})
+	repair.descriptor = Member{ID: id, SHA256: Hash(string(body))}
 	if err != nil {
-		return map[string]any{"repair": publication}, err
+		return repair.details("descriptor_write"), err
 	}
+	repair.descriptorConfirmed = true
+	cap.DescriptorID = id
+	cap.DescriptorHash = repair.descriptor.SHA256
 	if previous > 0 {
 		if err = s.operator.Store.LinkProcessNodes(ctx, Edge{Source: id, Target: previous, LinkType: "Unidirectional", Context: "supersedes"}); err != nil {
-			return nil, err
+			return repair.details("descriptor_links"), err
 		}
 	}
-	if err = s.operator.changeStatus(ctx, id, "active"); err != nil {
-		return nil, err
+	if err = s.operator.descriptorLinks(ctx, cap); err != nil {
+		return repair.details("descriptor_link_readback"), err
 	}
-	cap.DescriptorID = id
-	cap.DescriptorHash = Hash(string(body))
+	if err = s.operator.changeStatus(ctx, id, "active"); err != nil {
+		return repair.details("active_status"), err
+	}
+	if _, err = s.operator.currentCapability(ctx, cap); err != nil {
+		return repair.details("active_readback"), err
+	}
+	marker, err := s.operator.commitPublication(ctx, cap, &repair)
+	if err != nil {
+		return repair.details("publication_marker"), err
+	}
 	s.published[id] = cap
-	return map[string]any{"outcome": "published", "capability": cap}, nil
+	return map[string]any{"outcome": "published", "capability": cap, "publication": marker}, nil
 }

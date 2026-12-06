@@ -80,10 +80,10 @@ func (s *operatorFixtureStore) FindCapabilities(_ context.Context, query string,
 	return rows, nil
 }
 
-func (s *operatorFixtureStore) TaskRecords(_ context.Context, kind string, root, target int64, count int) ([]RegistryNode, error) {
+func (s *operatorFixtureStore) TaskRecords(_ context.Context, kind string, root, target int64, count int, names ...string) ([]RegistryNode, error) {
 	rows := []RegistryNode{}
 	for id, n := range s.owners {
-		if n.Type != kind || n.RootNodeID != root {
+		if n.Type != kind || n.RootNodeID != root || len(names) > 0 && n.Name != names[0] {
 			continue
 		}
 		linked := false

@@ -99,16 +99,27 @@ func (c *Client) SetTaskStatus(ctx context.Context, id int64, status string) err
 	return c.patch(ctx, fmt.Sprintf("/api/nodes/%d", id), "application/json", body)
 }
 
-func (c *Client) TaskRecords(ctx context.Context, kind string, root, target int64, count int) ([]process.RegistryNode, error) {
+func (c *Client) TaskRecords(ctx context.Context, kind string, root, target int64, count int, names ...string) ([]process.RegistryNode, error) {
 	if count < 1 || count > 3 {
 		return nil, fmt.Errorf("invalid control evidence count")
 	}
 	q := url.Values{"type": {kind}, "rootNodeId": {strconv.FormatInt(root, 10)}, "linkedto": {strconv.FormatInt(target, 10)}, "count": {strconv.Itoa(count)}, "fields": {operatorFields}}
+	if len(names) > 1 {
+		return nil, fmt.Errorf("invalid control record name filter")
+	}
+	if len(names) == 1 {
+		q.Set("name", names[0])
+	}
 	var page struct {
-		Result []operatorRow `json:"result"`
+		Result   []operatorRow `json:"result"`
+		Continue *int          `json:"continue"`
+		Total    *int          `json:"total"`
 	}
 	if err := c.get(ctx, nodesPath, q, &page); err != nil {
 		return nil, err
+	}
+	if len(page.Result) < count && (page.Continue != nil || page.Total != nil && *page.Total > len(page.Result)) {
+		return nil, fmt.Errorf("control evidence lookup was incomplete")
 	}
 	rows := []process.RegistryNode{}
 	for _, row := range page.Result {

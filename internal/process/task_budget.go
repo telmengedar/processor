@@ -15,21 +15,26 @@ type TaskUsage struct {
 }
 
 type taskScope struct {
-	request     TaskRequest
-	lastFailure map[string]any
-	current     Capability
-	generated   bool
-	pin         Member
-	operator    *Operator
-	budget      *TaskUsage
-	depth       int
-	snapshot    *Snapshot
-	offered     map[int64]Capability
-	published   map[int64]Capability
-	drafts      map[string]bool
+	controlError *Error
+	repair       map[string]any
+	request      TaskRequest
+	lastFailure  map[string]any
+	current      Capability
+	generated    bool
+	pin          Member
+	operator     *Operator
+	budget       *TaskUsage
+	depth        int
+	snapshot     *Snapshot
+	offered      map[int64]Capability
+	published    map[int64]Capability
+	drafts       map[string]bool
 }
 
 func (s *taskScope) charge(ctx context.Context, kind string) error {
+	if s.controlError != nil {
+		return s.controlError
+	}
 	if ctx.Err() != nil {
 		return failure("process_cancelled", "task deadline reached")
 	}
