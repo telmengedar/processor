@@ -114,10 +114,10 @@ func OperatorBlueprint(thinking completion.Thinking) Blueprint {
 	control("assessment_route", "assessment", assessInput)
 	action("reject_revision", "publish", map[string]any{"action": "reject", "descriptorId": carried("descriptorId"), "reason": carried("explanation")}, state(carried))
 	node("finish", "process-step", Step{Version: 2, Key: "finish", Kind: "return", Output: map[string]any{"outcome": carried("outcome"), "answer": carried("answer"), "explanation": carried("explanation")}})
-	for _, pair := range [][2]string{{"query", "query_dispatch"}, {"query_dispatch", "discover"}, {"discover", "choose"}, {"choose", "choice_dispatch"}, {"choice_dispatch", "choice_route"}, {"generate", "generation_route"}, {"publish_draft", "publication_route"}, {"run_child", "child_route"}, {"assess", "assessment_dispatch"}, {"assessment_dispatch", "assessment_route"}, {"reject_revision", "generate"}, {"retry_generation", "generate"}} {
+	for _, pair := range [][2]string{{"query", "query_dispatch"}, {"query_dispatch", "discover"}, {"discover", "choose"}, {"choose", "choice_dispatch"}, {"choice_dispatch", "choice_route"}, {"generate", "generation_route"}, {"publish_draft", "publication_route"}, {"run_child", "child_route"}, {"assess", "assessment_dispatch"}, {"assessment_dispatch", "assessment_route"}, {"reject_revision", "generate"}} {
 		edge(pair[0], pair[1])
 	}
-	for from, targets := range map[string]map[string]string{"choice_route": {"call": "run_child", "generate": "generate", "finish": "finish"}, "generation_route": {"publish": "publish_draft", "generate": "retry_generation", "finish": "finish"}, "publication_route": {"call": "run_child", "generate": "generate", "finish": "finish"}, "child_route": {"assess": "assess", "generate": "generate", "finish": "finish"}, "assessment_route": {"reject": "reject_revision", "finish": "finish"}} {
+	for from, targets := range map[string]map[string]string{"choice_route": {"call": "run_child", "generate": "generate", "finish": "finish"}, "generation_route": {"publish": "publish_draft", "generate": "retry_generation", "finish": "finish"}, "retry_generation": {"generate": "generate"}, "publication_route": {"call": "run_child", "generate": "generate", "finish": "finish"}, "child_route": {"assess": "assess", "generate": "generate", "finish": "finish"}, "assessment_route": {"reject": "reject_revision", "finish": "finish"}} {
 		for name, to := range targets {
 			b.Edges = append(b.Edges, DraftEdge{From: from, To: to, Name: name})
 		}

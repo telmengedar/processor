@@ -299,8 +299,20 @@ func TestOperatorScopeCannotBeForged(t *testing.T) {
 	operator, store, _ := operatorFixture(t, nil)
 	before := store.creates
 	r := operator.Engine.Run(context.Background(), Request{ProcessID: operator.Profile.Operator.ID, Arguments: map[string]any{"task": "summarize", "parameters": map[string]any{}}})
-	if r.Status == "completed" || store.creates != before {
+	if r.Status != "completed" || r.Output["outcome"] != "failed" || store.creates != before {
 		t.Fatalf("direct selector gained operator privilege: %+v writes=%d", r, store.creates-before)
+	}
+	denied := 0
+	for _, visit := range r.Trace {
+		if visit.Key == "discover" || visit.Key == "generate" {
+			if visit.Error == nil || visit.Error.Code != "tool_not_allowed" {
+				t.Fatalf("ordinary run reached privileged control: %+v", visit)
+			}
+			denied++
+		}
+	}
+	if denied != 3 {
+		t.Fatalf("expected discovery and both bounded generator calls denied, got %d", denied)
 	}
 	scope := &taskScope{pin: operator.Profile.Generator, operator: operator, budget: &TaskUsage{}, depth: 1, snapshot: &Snapshot{ID: operator.Profile.Operator.ID, Hash: operator.Profile.Operator.SHA256}}
 	engine := *operator.Engine
