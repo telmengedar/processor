@@ -175,6 +175,10 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 				if d.Version != 2 {
 					return nil, failure("invalid_definition", "operator tool requires v2")
 				}
+			case "ask":
+				if d.Version != 2 || hashJSON(tool.Schema) != hashJSON(AskTool().Schema) {
+					return nil, failure("invalid_definition", "ask requires the v2 closed question schema")
+				}
 			case "recall_bounded":
 				if d.Version != 2 {
 					return nil, failure("invalid_definition", "bounded recall requires v2")

@@ -18,6 +18,10 @@ import (
 
 // NewHandler builds the routes for GET /health and POST /runs over turn.
 func NewHandler(turn *loop.Turn, engines ...*process.Engine) http.Handler {
+	return NewHandlerWithContext(context.Background(), turn, engines...)
+}
+
+func NewHandlerWithContext(ctx context.Context, turn *loop.Turn, engines ...*process.Engine) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth(turn.Build))
 	mux.HandleFunc("POST /runs", handleRuns(turn))
@@ -30,7 +34,14 @@ func NewHandler(turn *loop.Turn, engines ...*process.Engine) http.Handler {
 	if engine != nil {
 		operator = engine.Operator
 	}
-	mux.HandleFunc("POST /task-runs", handleTaskRuns(operator))
+	var controller taskContinuations
+	if operator != nil && operator.CallerEnabled() {
+		controller = process.NewTaskController(ctx, operator)
+	}
+	mux.HandleFunc("POST /task-runs", handleTaskRunsWithController(operator, controller))
+	mux.HandleFunc("GET /task-runs/{taskId}", handleTaskState(operator, controller))
+	mux.HandleFunc("POST /task-runs/{taskId}/input", handleTaskInput(operator, controller))
+	mux.HandleFunc("DELETE /task-runs/{taskId}", handleTaskCancel(operator, controller))
 	mux.HandleFunc("POST /task-feedback", handleTaskFeedback(operator))
 	return mux
 }

@@ -15,10 +15,12 @@ type TaskUsage struct {
 }
 
 type taskScope struct {
+	caller         *callerTask
 	controlError   *Error
 	repair         map[string]any
 	request        TaskRequest
 	childArguments map[string]any
+	clarifications map[string]any
 	lastFailure    map[string]any
 	current        Capability
 	generated      bool

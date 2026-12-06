@@ -145,7 +145,7 @@ func run(human io.Writer) int {
 			return 1
 		}
 	}
-	if err := server.Serve(ctx, ln, server.NewHandler(turn, engine), logger); err != nil {
+	if err := server.Serve(ctx, ln, server.NewHandlerWithContext(ctx, turn, engine), logger); err != nil {
 		logger.Error("serve", "error", err)
 		return 1
 	}

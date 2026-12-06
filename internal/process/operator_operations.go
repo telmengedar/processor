@@ -138,10 +138,10 @@ func (s *taskScope) find(ctx context.Context, args map[string]any) (any, error) 
 
 func (o *Operator) capability(n RegistryNode) (Capability, error) {
 	var cap Capability
-	if len(n.Content) > 2048 || decode(n.Content, &cap) != nil || len(cap.Feedback) != 0 || cap.ContractVersion != operatorContractVersion || cap.DescriptorID != 0 || cap.DescriptorHash != "" || cap.Process.ID <= 0 || len(cap.Process.Hash) != 64 || cap.Generator != o.Profile.Generator || cap.CatalogueHash != hashJSON(o.Profile.Catalogue) || hashJSON(cap.Effects) != hashJSON(effectsForTools(cap.Tools)) {
+	if len(n.Content) > 2048 || decode(n.Content, &cap) != nil || len(cap.Feedback) != 0 || cap.ContractVersion != o.contract() || cap.DescriptorID != 0 || cap.DescriptorHash != "" || cap.Process.ID <= 0 || len(cap.Process.Hash) != 64 || cap.Generator != o.Profile.Generator || cap.CatalogueHash != hashJSON(o.Profile.Catalogue) || hashJSON(cap.Effects) != hashJSON(effectsForTools(cap.Tools)) {
 		return cap, failure("invalid_descriptor", "descriptor contract does not match profile")
 	}
-	if err := requiredPaths(cap.Parameters); err != nil {
+	if err := requiredPaths(cap.Parameters, o.contract()); err != nil {
 		return cap, failure("invalid_descriptor", "descriptor required paths do not match operator contract")
 	}
 	cap.DescriptorID = n.ID
@@ -169,6 +169,9 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 			return nil, err
 		}
 		request = Request{ProcessID: o.Profile.Generator.ID, Arguments: map[string]any{"task": s.arguments()["task"], "parameters": s.arguments()["parameters"], "materials": materials, "failure": s.lastFailure}}
+		if o.CallerEnabled() {
+			request.Arguments["clarifications"] = s.arguments()["clarifications"]
+		}
 	} else {
 		if len(args) != 1 {
 			return nil, failure("tool_input", "child target requires only an offered capability")
@@ -190,7 +193,7 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 			return nil, failure("registry_unavailable", "child publication is not currently confirmed")
 		}
 
-		missing, err := requiredInput(cap.Parameters, s.arguments())
+		missing, err := requiredInput(cap.Parameters, s.arguments(), o.contract())
 		if err != nil {
 			return nil, err
 		}
@@ -221,8 +224,12 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 		return nil, failure("definition_changed", "child root changed")
 	}
 	child := *o.Engine
+	child.caller = s.caller
 	child.Graph = operatorGraph{operator: o}
-	child.scope = &taskScope{pin: pin, operator: o, budget: s.budget, depth: 1}
+	child.scope = &taskScope{pin: pin, operator: o, budget: s.budget, depth: 1, caller: s.caller, clarifications: s.clarifications}
+	if !generator {
+		_, child.scope.generated = s.published[cap.DescriptorID]
+	}
 	child.Model = taskModel{Model: o.Engine.Model, profile: o.Profile}
 	before := *s.budget
 	response := child.Run(ctx, request)
@@ -239,7 +246,7 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 	if !generator {
 		s.current = cap
 		_, s.generated = s.published[cap.DescriptorID]
-		if response.Status != "completed" {
+		if response.Status != "completed" && ctx.Err() == nil {
 			if _, err = o.recordRejection(ctx, cap, "Observed workflow execution failure", 0); err != nil {
 				return nil, err
 			}
@@ -253,7 +260,7 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 }
 
 func (o *Operator) recheck(s *Snapshot) error {
-	if s.Definition.Version != 2 || hashJSON(s.Definition.Inputs) != hashJSON(map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}}) || hashJSON(s.Definition.Outputs) != hashJSON(map[string]Declaration{"answer": {Type: "string"}}) {
+	if s.Definition.Version != 2 || hashJSON(s.Definition.Inputs) != hashJSON(o.taskDeclarations()) || hashJSON(s.Definition.Outputs) != hashJSON(map[string]Declaration{"answer": {Type: "string"}}) {
 		return failure("scope_denied", "child is not a standard v2 task process")
 	}
 	for _, tool := range s.Tools {

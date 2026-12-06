@@ -13,34 +13,40 @@ func (s *taskScope) arguments() map[string]any {
 			s.request.Parameters = map[string]any{}
 		}
 		s.childArguments = map[string]any{"task": s.request.Task, "parameters": s.request.Parameters}
+		if s.operator != nil && s.operator.CallerEnabled() {
+			if s.clarifications == nil {
+				s.clarifications = map[string]any{"turns": []any{}}
+			}
+			s.childArguments["clarifications"] = s.clarifications
+		}
 	}
 	return s.childArguments
 }
 
-func requiredPath(path string) ([]string, error) {
+func requiredPath(path string, version ...int) ([]string, error) {
 	parts := strings.Split(path, ".")
 	for _, key := range parts {
 		if !pathKey.MatchString(key) {
 			return nil, failure("invalid_proposal", "invalid required argument path: "+path)
 		}
 	}
-	if parts[0] != "parameters" && (parts[0] != "task" || len(parts) != 1) {
+	if parts[0] != "parameters" && !(len(version) > 0 && version[0] == 3 && parts[0] == "clarifications") && (parts[0] != "task" || len(parts) != 1) {
 		return nil, failure("invalid_proposal", "required path must select task or parameters data: "+path)
 	}
 	return parts, nil
 }
 
-func requiredPaths(parameters map[string]string) error {
+func requiredPaths(parameters map[string]string, version ...int) error {
 	for path := range parameters {
-		if _, err := requiredPath(path); err != nil {
+		if _, err := requiredPath(path, version...); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func requiredInput(parameters map[string]string, arguments map[string]any) (string, error) {
-	if err := requiredPaths(parameters); err != nil {
+func requiredInput(parameters map[string]string, arguments map[string]any, version ...int) (string, error) {
+	if err := requiredPaths(parameters, version...); err != nil {
 		return "", err
 	}
 	paths := make([]string, 0, len(parameters))
@@ -49,7 +55,7 @@ func requiredInput(parameters map[string]string, arguments map[string]any) (stri
 	}
 	slices.Sort(paths)
 	for _, path := range paths {
-		parts, err := requiredPath(path)
+		parts, err := requiredPath(path, version...)
 		if err != nil {
 			return "", err
 		}
@@ -72,22 +78,22 @@ func needsInput(path string) map[string]any {
 	return map[string]any{"outcome": "needs_input", "explanation": "Provide required parameter: " + path}
 }
 
-func taskArgumentBindings(value any) error {
+func taskArgumentBindings(value any, version ...int) error {
 	switch x := value.(type) {
 	case map[string]any:
 		if x["source"] == "argument" {
 			path, _ := x["path"].(string)
-			_, err := requiredPath(path)
+			_, err := requiredPath(path, version...)
 			return err
 		}
 		for _, value := range x {
-			if err := taskArgumentBindings(value); err != nil {
+			if err := taskArgumentBindings(value, version...); err != nil {
 				return err
 			}
 		}
 	case []any:
 		for _, value := range x {
-			if err := taskArgumentBindings(value); err != nil {
+			if err := taskArgumentBindings(value, version...); err != nil {
 				return err
 			}
 		}

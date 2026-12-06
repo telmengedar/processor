@@ -210,6 +210,7 @@ func failure(code, message string) *Error {
 }
 
 type Engine struct {
+	caller   *callerTask
 	scope    *taskScope
 	Operator *Operator
 	Graph    Graph

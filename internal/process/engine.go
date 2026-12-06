@@ -38,6 +38,12 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 		}
 		e.scope.snapshot = s
 	}
+	for _, tool := range s.Tools {
+		if tool.Builtin == "ask" && e.caller == nil {
+			response.Error = failure("caller_unavailable", "this invocation has no caller port")
+			return response
+		}
+	}
 	if err = e.arguments(ctx, s.Definition.Inputs, request.Arguments, false); err != nil {
 		response.Error = asError(err, "invalid_arguments")
 		return response

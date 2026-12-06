@@ -40,6 +40,12 @@ thinking setting, tool catalogue and an approved handbook release materialized i
 Operator/handbook contract2 checks required paths such as `task`, `parameters` and `parameters.text`
 against the same `{task, parameters}` object passed to the child. Missing data requests input before
 publication/execution; R1 profiles are not silently reinterpreted. Ordinary process versions remain unchanged.
+An explicitly pinned contract3 profile adds `clarifications:object` and the step-scoped caller tool `ask`.
+Its authenticated task API returns `202/awaiting_input` with a stable `taskId` and single-use input challenge;
+`GET /task-runs/{taskId}`, `POST /task-runs/{taskId}/input` and `DELETE /task-runs/{taskId}` inspect, answer or cancel it.
+The original worker, pins and budgets continue for at most ten minutes including caller wait. Continuations
+are volatile across restart, one task per profile; replies are data, never approval. R2 stays synchronous,
+and contract3 adoption requires fresh private library/profile/release bindings; existing libraries are not migrated.
 Missing configuration leaves the new routes unavailable. Online documentation IDs are not local
 runtime IDs; no cross-realm fetch or built-in handbook fallback occurs. Source review, handbook
 release qualification and runtime activation remain separate delivery stages tracked in DiVoid

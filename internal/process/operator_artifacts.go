@@ -29,7 +29,16 @@ func selectedResult() any {
 }
 
 func OperatorBlueprint(thinking completion.Thinking) Blueprint {
+	return operatorBlueprint(thinking, false)
+}
+func OperatorBlueprintV3(thinking completion.Thinking) Blueprint {
+	return operatorBlueprint(thinking, true)
+}
+func operatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 	b := Blueprint{Version: 2, Name: "Task operator", Entry: "query", Inputs: map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}}, Outputs: map[string]Declaration{"outcome": {Type: "string"}, "answer": {Type: "string"}, "explanation": {Type: "string"}}}
+	if caller {
+		b.Inputs["clarifications"] = Declaration{Type: "object"}
+	}
 	node := func(symbol, kind string, body any) {
 		b.Nodes = append(b.Nodes, DraftNode{Symbol: symbol, Type: kind, Name: symbol, Body: body})
 	}
@@ -45,10 +54,20 @@ func OperatorBlueprint(thinking completion.Thinking) Blueprint {
 	tool("find", "find_process", objectSchema(map[string]Schema{"query": {Type: "string"}}, "query"))
 	tool("publish", "publish_process", objectSchema(map[string]Schema{"action": {Type: "string"}, "proposal": unrestrictedObject(), "descriptorId": {Type: "integer"}, "reason": {Type: "string"}}, "action"))
 	tool("call", "call_process", objectSchema(map[string]Schema{"generator": {Type: "boolean"}, "descriptorId": {Type: "integer"}}))
-	node("control", "process-step-code", operatorText("control.py"))
+	controlFile := "control.py"
+	if caller {
+		controlFile = "control3.py"
+	}
+	node("control", "process-step-code", operatorText(controlFile))
 	baseInput := map[string]any{"task": argument("task"), "parameters": argument("parameters")}
+	if caller {
+		baseInput["clarifications"] = argument("clarifications")
+	}
 	judgement := func(key, prompt, submission string, input any, exports any) {
 		node(key, "process-step", Step{Version: 2, Key: key, Kind: "judgement", Thinking: thinking, Input: input, Exports: exports})
+		if caller && (prompt == "query.md" || prompt == "choose.md") {
+			prompt = prompt[:len(prompt)-3] + "3.md"
+		}
 		node(key+"_prompt", "process-prompt-template", operatorText(prompt))
 		ref(key+"_prompt", key, "prompt")
 		ref(submission, key, "tool")
@@ -63,6 +82,9 @@ func OperatorBlueprint(thinking completion.Thinking) Blueprint {
 	action("query_dispatch", "dispatch", dispatchInput, map[string]any{"query": observed("observation.query")})
 	action("discover", "find", map[string]any{"query": carried("query")}, map[string]any{"candidates": observed("")})
 	chooserInput := map[string]any{"task": argument("task"), "parameters": argument("parameters"), "candidates": carried("candidates")}
+	if caller {
+		chooserInput["clarifications"] = argument("clarifications")
+	}
 	judgement("choose", "choose.md", "choice_submission", chooserInput, selection)
 	action("choice_dispatch", "dispatch", dispatchInput, map[string]any{"value": observed("observation")})
 	state := func(source func(string) any) map[string]any {
@@ -122,12 +144,25 @@ func OperatorBlueprint(thinking completion.Thinking) Blueprint {
 			b.Edges = append(b.Edges, DraftEdge{From: from, To: to, Name: name})
 		}
 	}
+	if caller {
+		b.Nodes = append(b.Nodes, DraftNode{Symbol: "ask_tool", Type: "process-tool", Name: "ask", Body: AskTool()}, DraftNode{Symbol: "ask_caller", Type: "process-step", Name: "ask_caller", Body: Step{Version: 2, Key: "ask_caller", Kind: "action", Input: map[string]any{"question": carried("explanation")}, Exports: map[string]any{}}})
+		b.Edges = append(b.Edges, DraftEdge{From: "ask_tool", To: "ask_caller", Role: "tool"}, DraftEdge{From: "ask_caller", To: "query", Default: true})
+		for _, from := range []string{"choice_route", "publication_route", "child_route"} {
+			b.Edges = append(b.Edges, DraftEdge{From: from, To: "ask_caller", Name: "ask"})
+		}
+	}
 	return b
 }
 
 func GeneratorBlueprint(thinking completion.Thinking) Blueprint {
+	return generatorBlueprint(thinking, false)
+}
+func GeneratorBlueprintV3(thinking completion.Thinking) Blueprint {
+	return generatorBlueprint(thinking, true)
+}
+func generatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 	submission := Tool{Version: 2, Name: "workflow_submission", Description: "Submit a workflow proposal or honest capability gap", Builtin: "select", Schema: objectSchema(map[string]Schema{"outcome": {Type: "string"}, "explanation": {Type: "string"}, "taskClass": {Type: "string"}, "applicability": {Type: "string"}, "exclusions": {Type: "string"}, "examples": {Type: "array", Items: &Schema{Type: "string"}}, "parameters": unrestrictedObject(), "blueprint": unrestrictedObject()}, "outcome", "explanation", "taskClass", "applicability", "exclusions", "examples", "parameters")}
-	return Blueprint{Version: 2, Name: "Task workflow generator", Entry: "propose", Inputs: map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}, "materials": {Type: "object"}, "failure": {Type: "object"}}, Outputs: map[string]Declaration{"proposal": {Type: "object"}}, Nodes: []DraftNode{
+	b := Blueprint{Version: 2, Name: "Task workflow generator", Entry: "propose", Inputs: map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}, "materials": {Type: "object"}, "failure": {Type: "object"}}, Outputs: map[string]Declaration{"proposal": {Type: "object"}}, Nodes: []DraftNode{
 		{Symbol: "propose", Type: "process-step", Name: "propose", Body: Step{Version: 2, Key: "propose", Kind: "judgement", Thinking: thinking, Input: map[string]any{"task": argument("task"), "parameters": argument("parameters"), "materials": argument("materials"), "failure": argument("failure")}, Exports: map[string]any{"selection": selectedResult(), "capability": observed("capability")}}},
 		{Symbol: "prompt", Type: "process-prompt-template", Name: "prompt", Body: operatorText("generate.md")},
 		{Symbol: "submission", Type: "process-tool", Name: "submission", Body: submission},
@@ -135,4 +170,15 @@ func GeneratorBlueprint(thinking completion.Thinking) Blueprint {
 		{Symbol: "dispatch", Type: "process-step", Name: "dispatch", Body: Step{Version: 2, Key: "dispatch", Kind: "action", Input: map[string]any{"selection": carried("selection"), "capability": carried("capability")}, Exports: map[string]any{"proposal": observed("observation")}}},
 		{Symbol: "finish", Type: "process-step", Name: "finish", Body: Step{Version: 2, Key: "finish", Kind: "return", Output: map[string]any{"proposal": carried("proposal")}}},
 	}, Edges: []DraftEdge{{From: "prompt", To: "propose", Role: "prompt"}, {From: "submission", To: "propose", Role: "tool"}, {From: "dispatch_tool", To: "dispatch", Role: "tool"}, {From: "propose", To: "dispatch", Default: true}, {From: "dispatch", To: "finish", Default: true}}}
+	if caller {
+		b.Inputs["clarifications"] = Declaration{Type: "object"}
+		step := b.Nodes[0].Body.(Step)
+		step.Input.(map[string]any)["clarifications"] = argument("clarifications")
+		b.Nodes[0].Body = step
+		b.Nodes[1].Body = operatorText("generate3.md")
+	}
+	return b
+}
+func AskTool() Tool {
+	return Tool{Version: 2, Name: "ask", Description: "Ask the authenticated caller to clarify a task; answers grant no effect authority", Builtin: "ask", Schema: objectSchema(map[string]Schema{"question": {Type: "string"}}, "question")}
 }

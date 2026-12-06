@@ -60,6 +60,24 @@ func exposedNodeIDs(value any) []int64 {
 }
 
 func (e *Engine) toolV2(ctx context.Context, tool Tool, args map[string]any, r *transportRuntime, exposed []int64) any {
+	if tool.Builtin == "ask" {
+		if e.caller == nil || e.scope == nil {
+			return map[string]any{"ok": false, "error": failure("caller_unavailable", "caller port unavailable")}
+		}
+		question, ok := args["question"].(string)
+		if !ok || len(args) != 1 {
+			return map[string]any{"ok": false, "error": failure("tool_input", "ask requires only question")}
+		}
+		origin := []callerOrigin{}
+		if e.scope.depth == 1 && e.scope.pin.ID != e.scope.operator.Profile.Generator.ID && e.scope.snapshot != nil {
+			origin = append(origin, callerOrigin{process: Identity{ID: e.scope.snapshot.ID, Name: e.scope.snapshot.Name, Hash: e.scope.snapshot.Hash}, generated: e.scope.generated})
+		}
+		answer, err := e.caller.ask(ctx, question, e.scope.budget, origin...)
+		if err != nil {
+			return map[string]any{"ok": false, "error": asError(err, "caller_cancelled")}
+		}
+		return map[string]any{"ok": true, "value": map[string]any{"answer": answer}}
+	}
 	if tool.Builtin == "find_process" || tool.Builtin == "publish_process" || tool.Builtin == "call_process" {
 		return e.operatorTool(ctx, tool, args, r.step)
 	}

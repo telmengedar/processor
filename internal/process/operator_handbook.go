@@ -34,16 +34,12 @@ func validOrigin(o ArtifactOrigin) bool {
 }
 func (o *Operator) materials(ctx context.Context) (map[string]any, error) {
 	p := o.Profile
-	if !validOrigin(p.SourceRelease) || p.LocalManifest.SHA256 != p.SourceRelease.SHA256 || p.LocalManifest.ID <= 0 {
-		return nil, failure("invalid_operator_config", "approved release identity is incomplete")
+	manifest, err := o.handbookManifest(ctx)
+	if err != nil {
+		return nil, err
 	}
-	node, err := o.privateNode(ctx, p.LocalManifest.ID, p.DocumentationRoot, "documentation")
-	if err != nil || Hash(node.Content) != p.SourceRelease.SHA256 {
-		return nil, failure("invalid_operator_config", "approved release manifest unavailable or changed in configured realm")
-	}
-	var manifest HandbookManifest
-	if decode(node.Content, &manifest) != nil || manifest.ContractVersion != operatorContractVersion || strings.TrimSpace(manifest.Implementation) == "" || len(manifest.Members) != 2 || len(p.Documentation) != 2 || len(manifest.Sources) == 0 {
-		return nil, failure("invalid_operator_config", "unsupported handbook release contract")
+	if manifest.ContractVersion != o.contract() {
+		return nil, failure("invalid_operator_config", "handbook contract changed")
 	}
 	for _, source := range manifest.Sources {
 		if !validOrigin(source) {
@@ -90,4 +86,34 @@ func (o *Operator) materials(ctx context.Context) (map[string]any, error) {
 		}
 	}
 	return materials, nil
+}
+
+func (o *Operator) handbookManifest(ctx context.Context) (HandbookManifest, error) {
+	p := o.Profile
+	if !validOrigin(p.SourceRelease) || p.LocalManifest.SHA256 != p.SourceRelease.SHA256 || p.LocalManifest.ID <= 0 {
+		return HandbookManifest{}, failure("invalid_operator_config", "approved release identity is incomplete")
+	}
+	node, err := o.privateNode(ctx, p.LocalManifest.ID, p.DocumentationRoot, "documentation")
+	if err != nil || Hash(node.Content) != p.SourceRelease.SHA256 {
+		return HandbookManifest{}, failure("invalid_operator_config", "approved release manifest unavailable or changed in configured realm")
+	}
+	var manifest HandbookManifest
+	if decode(node.Content, &manifest) != nil || manifest.ContractVersion != 2 && manifest.ContractVersion != 3 || strings.TrimSpace(manifest.Implementation) == "" || len(manifest.Members) != 2 || len(p.Documentation) != 2 || len(manifest.Sources) == 0 {
+		return HandbookManifest{}, failure("invalid_operator_config", "unsupported handbook release contract")
+	}
+	return manifest, nil
+}
+func (o *Operator) contract() int {
+	if o.contractVersion == 3 {
+		return 3
+	}
+	return 2
+}
+func (o *Operator) CallerEnabled() bool { return o != nil && o.contractVersion == 3 }
+func (o *Operator) taskDeclarations() map[string]Declaration {
+	m := map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}}
+	if o.CallerEnabled() {
+		m["clarifications"] = Declaration{Type: "object"}
+	}
+	return m
 }
