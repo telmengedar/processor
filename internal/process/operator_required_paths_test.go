@@ -10,8 +10,6 @@ import (
 	"github.com/telmengedar/processor/internal/completion"
 )
 
-// Replays the selected proposal/interface observed in private live151255/151259,
-// not the unretained provider prompt or a claim about the model's useful answer.
 func TestRequiredPathsUseCanonicalChildEnvelope(t *testing.T) {
 	task := "Summarize this supplied release note in one sentence, preserving its dates."
 	parameters := map[string]any{"text": "The Observatory opens on 15 March 2030. Its public launch includes a free telescope workshop. Registration closes on 10 March 2030."}
@@ -193,8 +191,6 @@ func TestR2PinnedReleaseAndOrdinaryProcessCompatibility(t *testing.T) {
 		t.Fatalf("full R2 context failed: %+v calls=%d fullProviderRequestBytes=%d", result, *calls, requestBytes)
 	}
 	t.Logf("approved guide=%dB tools=%dB task=%dB full provider request representation=%dB calls=%d", len(guide), len(tools), len(raw), requestBytes, *calls)
-	// An ordinary process still uses the native argument envelope and definition
-	// version; operator required metadata grants it no additional privileges.
 	ordinary := o.Engine.Run(context.Background(), Request{ProcessID: result.Process.ID, Arguments: map[string]any{"task": "Ordinary caller", "parameters": map[string]any{}}})
 	if ordinary.Status != "completed" || ordinary.Process.Hash != result.Process.Hash {
 		t.Fatal("ordinary process API/identity changed", ordinary)

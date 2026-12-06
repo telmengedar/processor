@@ -7,8 +7,6 @@ import (
 
 const operatorContractVersion = 2
 
-// arguments is the one caller projection shared by preflight and execution.
-// Inner reserved-looking keys remain ordinary data inside parameters.
 func (s *taskScope) arguments() map[string]any {
 	if s.childArguments == nil {
 		if s.request.Parameters == nil {
@@ -74,8 +72,6 @@ func needsInput(path string) map[string]any {
 	return map[string]any{"outcome": "needs_input", "explanation": "Provide required parameter: " + path}
 }
 
-// Native Load validates binding syntax. Operator admission additionally excludes
-// impossible argument roots/suffixes, without demanding optional branch data.
 func taskArgumentBindings(value any) error {
 	switch x := value.(type) {
 	case map[string]any:
