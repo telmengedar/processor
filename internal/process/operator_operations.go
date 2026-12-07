@@ -204,6 +204,9 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 		if err := s.charge(ctx, "execution"); err != nil {
 			return nil, err
 		}
+		if o.grounded {
+			s.grounding = &groundExecution{cap: cap, evidence: groundEvidence{Process: Member{ID: cap.Process.ID, SHA256: cap.Process.Hash}, Execution: s.budget.Executions, Complete: true, Observations: []groundObservation{}}}
+		}
 		request = Request{ProcessID: cap.Process.ID, Arguments: s.arguments()}
 	}
 	snapshot, err := Load(ctx, operatorGraph{operator: o}, request)
@@ -228,17 +231,33 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 	child.Graph = operatorGraph{operator: o}
 	child.scope = &taskScope{pin: pin, operator: o, budget: s.budget, depth: 1, caller: s.caller, clarifications: s.clarifications}
 	if !generator {
+		child.scope.grounding = s.grounding
 		_, child.scope.generated = s.published[cap.DescriptorID]
 	}
 	child.Model = taskModel{Model: o.Engine.Model, profile: o.Profile}
 	before := *s.budget
 	response := child.Run(ctx, request)
+	if !generator && o.grounded && s.grounding != nil && s.grounding.err != nil {
+		s.controlError = s.grounding.err
+		return nil, s.controlError
+	}
 	result := map[string]any{"process": response.Process, "status": response.Status, "output": response.Output, "error": response.Error, "modelCalls": s.budget.ModelCalls - before.ModelCalls}
+	if !generator && o.grounded {
+		answer, _ := response.Output["answer"].(string)
+		s.grounding.answerHash = Hash(answer)
+		s.grounding.evidenceHash = hashJSON(s.grounding.evidence)
+		s.grounding.contextHash = hashJSON(s.arguments())
+		s.grounding.inputHash = hashJSON(jsonValue(s.groundingInput(answer)))
+		result["evidence"] = s.grounding.evidence
+	}
 	resultLimit := 8192
 	if generator {
 		resultLimit = 20 << 10
 	}
 	if body, _ := json.Marshal(result); len(body) > resultLimit {
+		if o.grounded && !generator {
+			return nil, s.groundingFailure("context_bound")
+		}
 		response.Status = "failed"
 		response.Error = failure("context_bound", "child result exceeds bounded operator transport")
 		result = map[string]any{"status": "failed", "error": response.Error, "process": response.Process}
@@ -246,7 +265,7 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 	if !generator {
 		s.current = cap
 		_, s.generated = s.published[cap.DescriptorID]
-		if response.Status != "completed" && ctx.Err() == nil {
+		if response.Status != "completed" && !o.grounded && ctx.Err() == nil {
 			if _, err = o.recordRejection(ctx, cap, "Observed workflow execution failure", 0); err != nil {
 				return nil, err
 			}

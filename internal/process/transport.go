@@ -19,6 +19,7 @@ func (c *capability) MarshalJSON() ([]byte, error) { return json.Marshal(c.token
 type receiptHandle struct{ MemoryReceipt }
 
 type transportRuntime struct {
+	selected  *selectedCall
 	data      map[string]any
 	result    any
 	local     any

@@ -34,7 +34,11 @@ func OperatorBlueprint(thinking completion.Thinking) Blueprint {
 func OperatorBlueprintV3(thinking completion.Thinking) Blueprint {
 	return operatorBlueprint(thinking, true)
 }
-func operatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
+func OperatorBlueprintGrounded(thinking completion.Thinking) Blueprint {
+	return operatorBlueprint(thinking, true, true)
+}
+func operatorBlueprint(thinking completion.Thinking, caller bool, grounding ...bool) Blueprint {
+	grounded := len(grounding) > 0 && grounding[0]
 	b := Blueprint{Version: 2, Name: "Task operator", Entry: "query", Inputs: map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}}, Outputs: map[string]Declaration{"outcome": {Type: "string"}, "answer": {Type: "string"}, "explanation": {Type: "string"}}}
 	if caller {
 		b.Inputs["clarifications"] = Declaration{Type: "object"}
@@ -49,7 +53,11 @@ func operatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 	}
 	tool("query_submission", "select", objectSchema(map[string]Schema{"query": {Type: "string"}}, "query"))
 	tool("choice_submission", "select", objectSchema(map[string]Schema{"decision": {Type: "string"}, "descriptorId": {Type: "integer"}, "question": {Type: "string"}}, "decision", "descriptorId", "question"))
-	tool("assessment_submission", "select", objectSchema(map[string]Schema{"accepted": {Type: "boolean"}, "explanation": {Type: "string"}}, "accepted", "explanation"))
+	assessmentSchema := objectSchema(map[string]Schema{"accepted": {Type: "boolean"}, "explanation": {Type: "string"}}, "accepted", "explanation")
+	if grounded {
+		assessmentSchema = groundingSchema()
+	}
+	tool("assessment_submission", "select", assessmentSchema)
 	tool("dispatch", "execute_selected_tool", objectSchema(map[string]Schema{"selection": unrestrictedObject(), "capability": {Type: "string"}}, "selection", "capability"))
 	tool("find", "find_process", objectSchema(map[string]Schema{"query": {Type: "string"}}, "query"))
 	tool("publish", "publish_process", objectSchema(map[string]Schema{"action": {Type: "string"}, "proposal": unrestrictedObject(), "descriptorId": {Type: "integer"}, "reason": {Type: "string"}}, "action"))
@@ -57,6 +65,9 @@ func operatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 	controlFile := "control.py"
 	if caller {
 		controlFile = "control3.py"
+		if grounded {
+			controlFile = "control_grounded.py"
+		}
 	}
 	node("control", "process-step-code", operatorText(controlFile))
 	baseInput := map[string]any{"task": argument("task"), "parameters": argument("parameters")}
@@ -67,6 +78,9 @@ func operatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 		node(key, "process-step", Step{Version: 2, Key: key, Kind: "judgement", Thinking: thinking, Input: input, Exports: exports})
 		if caller && (prompt == "query.md" || prompt == "choose.md" || prompt == "assess.md") {
 			prompt = prompt[:len(prompt)-3] + "3.md"
+		}
+		if grounded && key == "assess" {
+			prompt = "assess_grounded.md"
 		}
 		node(key+"_prompt", "process-prompt-template", operatorText(prompt))
 		ref(key+"_prompt", key, "prompt")
@@ -91,6 +105,10 @@ func operatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 		m := map[string]any{}
 		for _, key := range []string{"descriptorId", "generated", "attempt", "answer", "outcome", "explanation"} {
 			m[key] = source(key)
+		}
+		if grounded {
+			m["evidence"] = source("evidence")
+			m["execution"] = source("execution")
 		}
 		return m
 	}
@@ -127,6 +145,9 @@ func operatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 	if caller {
 		assessmentInput["clarifications"] = argument("clarifications")
 	}
+	if grounded {
+		assessmentInput["evidence"] = carried("evidence")
+	}
 	assessExports := state(carried)
 	assessExports["selection"] = selectedResult()
 	assessExports["capability"] = observed("capability")
@@ -147,6 +168,17 @@ func operatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 			b.Edges = append(b.Edges, DraftEdge{From: from, To: to, Name: name})
 		}
 	}
+	if grounded {
+		for i, e := range b.Edges {
+			if e.From == "reject_revision" && e.To == "generate" {
+				b.Edges[i].To = "rejection_route"
+			}
+		}
+		rejectionInput := state(carried)
+		rejectionInput["value"] = map[string]any{}
+		control("rejection_route", "rejection", rejectionInput)
+		b.Edges = append(b.Edges, DraftEdge{From: "rejection_route", To: "generate", Name: "generate"}, DraftEdge{From: "rejection_route", To: "finish", Name: "finish"})
+	}
 	if caller {
 		b.Nodes = append(b.Nodes, DraftNode{Symbol: "ask_tool", Type: "process-tool", Name: "ask", Body: AskTool()}, DraftNode{Symbol: "ask_caller", Type: "process-step", Name: "ask_caller", Body: Step{Version: 2, Key: "ask_caller", Kind: "action", Input: map[string]any{"question": carried("explanation")}, Exports: map[string]any{}}})
 		b.Edges = append(b.Edges, DraftEdge{From: "ask_tool", To: "ask_caller", Role: "tool"}, DraftEdge{From: "ask_caller", To: "query", Default: true})
@@ -162,6 +194,11 @@ func GeneratorBlueprint(thinking completion.Thinking) Blueprint {
 }
 func GeneratorBlueprintV3(thinking completion.Thinking) Blueprint {
 	return generatorBlueprint(thinking, true)
+}
+func GeneratorBlueprintGrounded(thinking completion.Thinking) Blueprint {
+	b := generatorBlueprint(thinking, true)
+	b.Nodes[1].Body = operatorText("generate_grounded.md")
+	return b
 }
 func generatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 	submission := Tool{Version: 2, Name: "workflow_submission", Description: "Submit a workflow proposal or honest capability gap", Builtin: "select", Schema: objectSchema(map[string]Schema{"outcome": {Type: "string"}, "explanation": {Type: "string"}, "taskClass": {Type: "string"}, "applicability": {Type: "string"}, "exclusions": {Type: "string"}, "examples": {Type: "array", Items: &Schema{Type: "string"}}, "parameters": unrestrictedObject(), "blueprint": unrestrictedObject()}, "outcome", "explanation", "taskClass", "applicability", "exclusions", "examples", "parameters")}

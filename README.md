@@ -46,6 +46,13 @@ Its authenticated task API returns `202/awaiting_input` with a stable `taskId` a
 The original worker, pins and budgets continue for at most ten minutes including caller wait. Continuations
 are volatile across restart, one task per profile; replies are data, never approval. R2 stays synchronous,
 and contract3 adoption requires fresh private library/profile/release bindings; existing libraries are not migrated.
+A successor contract3 manifest may pin `assessmentContract:"grounding-v1"` with the matching
+`task-operator-grounded` / `task-generator-grounded` assets. This variant checks every new or reused
+answer against caller data, accepted clarifications and a private native tool-evidence bundle before delivery.
+Evidence is capped at4096 bytes within the existing8192-byte child result and32KiB rendered context bounds.
+Unsupported answers exclude that exact revision and may receive a bounded replacement; verification
+uncertainty suppresses the draft without semantic rejection. Existing R2/R3 releases retain their behavior.
+This establishes source provenance and a model judgement, not universal factual truth.
 Missing configuration leaves the new routes unavailable. Online documentation IDs are not local
 runtime IDs; no cross-realm fetch or built-in handbook fallback occurs. Source review, handbook
 release qualification and runtime activation remain separate delivery stages tracked in DiVoid

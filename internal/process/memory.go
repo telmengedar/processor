@@ -60,6 +60,11 @@ func exposedNodeIDs(value any) []int64 {
 }
 
 func (e *Engine) toolV2(ctx context.Context, tool Tool, args map[string]any, r *transportRuntime, exposed []int64) any {
+	if e.scope != nil && e.scope.operator.grounded && tool.Builtin == "select" {
+		if value, handled := e.scope.groundingDispatch(ctx, tool, args, r); handled {
+			return value
+		}
+	}
 	if tool.Builtin == "ask" {
 		if e.caller == nil || e.scope == nil {
 			return map[string]any{"ok": false, "error": failure("caller_unavailable", "caller port unavailable")}
@@ -84,7 +89,11 @@ func (e *Engine) toolV2(ctx context.Context, tool Tool, args map[string]any, r *
 	if e.scope != nil && tool.Builtin != "memorize" {
 		copy := *e
 		copy.Graph = operatorGraph{operator: e.scope.operator, data: true}
-		return copy.tool(ctx, tool, args)
+		value := copy.tool(ctx, tool, args)
+		if err := e.scope.captureGrounding(tool, args, value, r); err != nil {
+			return map[string]any{"ok": false, "error": err}
+		}
+		return value
 	}
 	if tool.Builtin != "memorize" {
 		return e.tool(ctx, tool, args)
