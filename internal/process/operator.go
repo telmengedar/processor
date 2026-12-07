@@ -38,14 +38,27 @@ func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profi
 			return nil, failure("invalid_operator_config", "namespace root is not privately owned by configured principal")
 		}
 	}
+	manifest, err := o.handbookManifest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	o.contractVersion = manifest.ContractVersion
 	for _, pin := range []Member{profile.Operator, profile.Generator} {
 		snapshot, err := Load(ctx, operatorGraph{operator: o}, Request{ProcessID: pin.ID})
 		if err != nil || snapshot.Hash != pin.SHA256 || snapshot.Definition.Version != 2 {
 			return nil, failure("invalid_operator_config", "system process pin does not match realm")
 		}
 
+		inputs := o.taskDeclarations()
+		if pin == profile.Generator {
+			inputs["materials"] = Declaration{Type: "object"}
+			inputs["failure"] = Declaration{Type: "object"}
+		}
+		if hashJSON(snapshot.Definition.Inputs) != hashJSON(inputs) {
+			return nil, failure("invalid_operator_config", "system process signature does not match handbook")
+		}
 		for _, tool := range snapshot.Tools {
-			if tool.Python != "" || tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "execute_selected_tool" && !(pin == profile.Operator && (tool.Builtin == "find_process" || tool.Builtin == "publish_process" || tool.Builtin == "call_process")) {
+			if tool.Python != "" || tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "execute_selected_tool" && !(o.CallerEnabled() && tool.Builtin == "ask") && !(pin == profile.Operator && (tool.Builtin == "find_process" || tool.Builtin == "publish_process" || tool.Builtin == "call_process")) {
 				return nil, failure("invalid_operator_config", "system process exceeds its control-plane role")
 			}
 		}
@@ -57,7 +70,7 @@ func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profi
 	}
 
 	for _, tool := range profile.Catalogue {
-		if tool.Version != 2 || tool.Python != "" || tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "read_node" && tool.Builtin != "recall_bounded" && tool.Builtin != "execute_selected_tool" || tool.Schema.check() != nil {
+		if tool.Version != 2 || tool.Python != "" || tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "read_node" && tool.Builtin != "recall_bounded" && tool.Builtin != "execute_selected_tool" && !(o.CallerEnabled() && tool.Builtin == "ask") || tool.Schema.check() != nil {
 			return nil, failure("invalid_operator_config", "invalid inbound tool catalogue")
 		}
 	}
@@ -84,6 +97,9 @@ func (o *Operator) acquire(ctx context.Context) bool {
 	}
 }
 func (o *Operator) Run(ctx context.Context, request TaskRequest) TaskResponse {
+	return o.run(ctx, request, nil)
+}
+func (o *Operator) run(ctx context.Context, request TaskRequest, caller *callerTask) TaskResponse {
 	started := time.Now()
 	result := TaskResponse{Outcome: "failed", Model: o.Profile.Model, Thinking: o.Profile.Thinking}
 	if request.Parameters == nil {
@@ -101,6 +117,11 @@ func (o *Operator) Run(ctx context.Context, request TaskRequest) TaskResponse {
 	defer func() { <-o.gate }()
 	scope := &taskScope{pin: o.Profile.Operator, operator: o, budget: &TaskUsage{}, request: request, lastFailure: map[string]any{}, offered: map[int64]Capability{}, published: map[int64]Capability{}, drafts: map[string]bool{}}
 	engine := *o.Engine
+	engine.caller = caller
+	scope.caller = caller
+	if caller != nil {
+		scope.clarifications = caller.clarifications
+	}
 	engine.Graph = operatorGraph{operator: o}
 	engine.scope = scope
 	engine.Model = taskModel{Model: o.Engine.Model, profile: o.Profile}
@@ -124,7 +145,7 @@ func (o *Operator) Run(ctx context.Context, request TaskRequest) TaskResponse {
 	if scope.current.Process.ID > 0 {
 		result.Process = &scope.current.Process
 		result.Generated = scope.generated
-		if result.Outcome == "failed" && scope.controlError == nil {
+		if result.Outcome == "failed" && scope.controlError == nil && ctx.Err() == nil {
 			if err = o.changeStatus(ctx, scope.current.DescriptorID, "failed"); err != nil {
 				result.Error = asError(err, "registry_unavailable")
 			}
@@ -136,10 +157,23 @@ func (o *Operator) Run(ctx context.Context, request TaskRequest) TaskResponse {
 	if result.Outcome == "answered" {
 		result.Feedback = "Was this what you wanted?"
 	}
-	receipt := taskReceipt{Repair: result.Repair, RunID: rand.Text(), Principal: o.Profile.PrincipalID, Process: result.Process, DescriptorID: scope.current.DescriptorID, DescriptorHash: scope.current.DescriptorHash, Generated: result.Generated, Outcome: result.Outcome, RequestHash: Hash(string(raw)), AnswerHash: Hash(result.Answer), Usage: result.Usage, ElapsedMS: result.ElapsedMS}
+	logicalID := rand.Text()
+	if caller != nil {
+		logicalID = caller.id
+	}
+	receipt := taskReceipt{Repair: result.Repair, RunID: logicalID, Principal: o.Profile.PrincipalID, Process: result.Process, DescriptorID: scope.current.DescriptorID, DescriptorHash: scope.current.DescriptorHash, Generated: result.Generated, Outcome: result.Outcome, RequestHash: Hash(string(raw)), AnswerHash: Hash(result.Answer), Usage: result.Usage, ElapsedMS: result.ElapsedMS}
 	id, writeErr := o.writeRecord(ctx, "task-run", "Task run "+receipt.RunID, o.Profile.ControlRoot, receipt, []int64{scope.current.DescriptorID})
 	result.RunID = id
 	if writeErr != nil {
+		if caller != nil {
+			result.RunID = 0
+			if id > 0 {
+				if result.Repair == nil {
+					result.Repair = map[string]any{}
+				}
+				result.Repair["taskReceiptRepairIds"] = []int64{id}
+			}
+		}
 		result.Outcome = "failed"
 		if result.Error == nil {
 			result.Error = asError(writeErr, "registry_unavailable")

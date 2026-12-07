@@ -78,7 +78,7 @@ func (o *Operator) admit(ctx context.Context, b Blueprint) (Blueprint, []string,
 	if err != nil || len(body) > 16<<10 || b.Version != 2 || len(b.Nodes) > 16 || len(b.Edges) > 32 {
 		return b, nil, failure("invalid_proposal", "generated blueprint bounds exceeded")
 	}
-	standard := map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}}
+	standard := o.taskDeclarations()
 	if hashJSON(b.Inputs) != hashJSON(standard) || hashJSON(b.Outputs) != hashJSON(map[string]Declaration{"answer": {Type: "string"}}) {
 		return b, nil, failure("invalid_proposal", "generated process contract differs from task contract")
 	}
@@ -103,12 +103,12 @@ func (o *Operator) admit(ctx context.Context, b Blueprint) (Blueprint, []string,
 				return b, nil, failure("invalid_proposal", "invalid generated step")
 			}
 			for _, value := range []any{step.Input, step.Output, step.Exports} {
-				if err := taskArgumentBindings(value); err != nil {
+				if err := taskArgumentBindings(value, o.contract()); err != nil {
 					return b, nil, err
 				}
 			}
 			for _, item := range step.Context {
-				if err := taskArgumentBindings(item.Value); err != nil {
+				if err := taskArgumentBindings(item.Value, o.contract()); err != nil {
 					return b, nil, err
 				}
 			}
@@ -272,7 +272,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 	if proposal.Outcome != "propose" || proposal.Blueprint == nil || len(proposal.TaskClass) > 256 || strings.TrimSpace(proposal.TaskClass) == "" || len(proposal.Applicability) > 512 || len(proposal.Exclusions) > 256 || len(proposal.Examples) > 2 {
 		return nil, failure("invalid_proposal", "invalid generated descriptor")
 	}
-	if err := requiredPaths(proposal.Parameters); err != nil {
+	if err := requiredPaths(proposal.Parameters, s.operator.contract()); err != nil {
 		return nil, err
 	}
 	canonical := hashJSON(proposal.Blueprint)
@@ -291,7 +291,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 		s.lastFailure = map[string]any{"code": code, "proposalHash": canonical}
 		return nil, err
 	}
-	missing, err := requiredInput(proposal.Parameters, s.arguments())
+	missing, err := requiredInput(proposal.Parameters, s.arguments(), s.operator.contract())
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +302,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 	if s.generated && s.current.DescriptorID > 0 {
 		previous = s.current.DescriptorID
 	}
-	draftCap := Capability{Previous: previous, ContractVersion: operatorContractVersion, Process: Identity{ID: math.MaxInt64, Name: b.Name, Hash: strings.Repeat("f", 64)}, TaskClass: proposal.TaskClass, Applicability: proposal.Applicability, Exclusions: proposal.Exclusions, Examples: proposal.Examples, Parameters: proposal.Parameters, Inputs: b.Inputs, Outputs: b.Outputs, Tools: tools, Effects: effectsForTools(tools), Generator: s.operator.Profile.Generator, CatalogueHash: hashJSON(s.operator.Profile.Catalogue)}
+	draftCap := Capability{Previous: previous, ContractVersion: s.operator.contract(), Process: Identity{ID: math.MaxInt64, Name: b.Name, Hash: strings.Repeat("f", 64)}, TaskClass: proposal.TaskClass, Applicability: proposal.Applicability, Exclusions: proposal.Exclusions, Examples: proposal.Examples, Parameters: proposal.Parameters, Inputs: b.Inputs, Outputs: b.Outputs, Tools: tools, Effects: effectsForTools(tools), Generator: s.operator.Profile.Generator, CatalogueHash: hashJSON(s.operator.Profile.Catalogue)}
 	if raw, _ := json.Marshal(draftCap); len(raw) > 2048 {
 		return nil, failure("invalid_proposal", "descriptor exceeds2048bytes before publication")
 	}
@@ -328,7 +328,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 	}
 	repair.process.SHA256 = snapshot.Hash
 
-	cap := Capability{Previous: previous, ContractVersion: operatorContractVersion, Process: Identity{ID: snapshot.ID, Name: snapshot.Name, Hash: snapshot.Hash}, TaskClass: proposal.TaskClass, Applicability: proposal.Applicability, Exclusions: proposal.Exclusions, Examples: proposal.Examples, Parameters: proposal.Parameters, Inputs: snapshot.Definition.Inputs, Outputs: snapshot.Definition.Outputs, Tools: tools, Effects: effectsForTools(tools), Generator: s.operator.Profile.Generator, CatalogueHash: hashJSON(s.operator.Profile.Catalogue)}
+	cap := Capability{Previous: previous, ContractVersion: s.operator.contract(), Process: Identity{ID: snapshot.ID, Name: snapshot.Name, Hash: snapshot.Hash}, TaskClass: proposal.TaskClass, Applicability: proposal.Applicability, Exclusions: proposal.Exclusions, Examples: proposal.Examples, Parameters: proposal.Parameters, Inputs: snapshot.Definition.Inputs, Outputs: snapshot.Definition.Outputs, Tools: tools, Effects: effectsForTools(tools), Generator: s.operator.Profile.Generator, CatalogueHash: hashJSON(s.operator.Profile.Catalogue)}
 
 	body, _ := json.Marshal(cap)
 	if len(body) > 2048 {

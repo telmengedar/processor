@@ -20,7 +20,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 func run(args []string, input io.Reader, output, diagnostic io.Writer) int {
 	flags := flag.NewFlagSet("process-import", flag.ContinueOnError)
 	flags.SetOutput(diagnostic)
-	example := flags.String("example", "", "gangolf-chat, python, workflow-retry, workflow-exception, task-operator or task-generator")
+	example := flags.String("example", "", "gangolf-chat, python, workflow-retry, workflow-exception, task-operator, task-generator, task-operator-ask or task-generator-ask")
 	personaType := flags.String("persona-type", "", "observed persona node type (required for v2 example)")
 	printOnly := flags.Bool("print", false, "print blueprint without publishing")
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
@@ -35,6 +35,10 @@ func run(args []string, input io.Reader, output, diagnostic io.Writer) int {
 			fmt.Fprintln(diagnostic, "explicit persona node type required or example unavailable")
 			return 2
 		}
+	case "task-operator-ask":
+		blueprint = process.OperatorBlueprintV3(completion.NamedThinking("medium"))
+	case "task-generator-ask":
+		blueprint = process.GeneratorBlueprintV3(completion.NamedThinking("medium"))
 	case "task-operator":
 		blueprint = process.OperatorBlueprint(completion.NamedThinking("medium"))
 	case "task-generator":

@@ -126,11 +126,12 @@ type taskReceipt struct {
 }
 
 type Operator struct {
-	Engine      *Engine
-	Store       OperatorStore
-	Profile     OperatorProfile
-	gate        chan struct{}
-	tokenDigest [32]byte
+	contractVersion int
+	Engine          *Engine
+	Store           OperatorStore
+	Profile         OperatorProfile
+	gate            chan struct{}
+	tokenDigest     [32]byte
 }
 
 func DecodeOperatorJSON(body []byte, value any) error { return decode(string(body), value) }

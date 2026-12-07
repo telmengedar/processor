@@ -35,12 +35,32 @@ func taskDecode(w http.ResponseWriter, r *http.Request, target any, max int64) b
 	return true
 }
 func handleTaskRuns(operator *process.Operator) http.HandlerFunc {
+	return handleTaskRunsWithController(operator, nil)
+}
+
+type taskContinuations interface {
+	Start(context.Context, process.TaskRequest) (process.TaskEvent, error)
+	Get(string) (process.TaskEvent, error)
+	Input(context.Context, string, process.CallerAnswer) (process.TaskEvent, error)
+	Cancel(string) (process.TaskEvent, error)
+}
+
+func handleTaskRunsWithController(operator *process.Operator, controller taskContinuations) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !taskAuth(w, r, operator) {
 			return
 		}
 		var request process.TaskRequest
 		if !taskDecode(w, r, &request, 8192) {
+			return
+		}
+		if operator.CallerEnabled() {
+			if controller == nil {
+				writeTaskError(w, 503, "caller_unavailable", "task continuation unavailable")
+				return
+			}
+			event, err := controller.Start(r.Context(), request)
+			writeTaskEvent(w, r, event, err)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), RunBound)
@@ -56,6 +76,89 @@ func handleTaskRuns(operator *process.Operator) http.HandlerFunc {
 		w.Header().Set("Content-Type", jsonContentType)
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(response)
+	}
+}
+
+func writeTaskEvent(w http.ResponseWriter, r *http.Request, event process.TaskEvent, err error) {
+	if r.Context().Err() != nil {
+		return
+	}
+	if err != nil {
+		var code string
+		if typed, ok := err.(*process.Error); ok {
+			code = typed.Code
+		} else {
+			code = "process_cancelled"
+		}
+		status := 422
+		switch code {
+		case "invalid_request":
+			status = 400
+		case "task_busy", "input_consumed":
+			status = 409
+		case "continuation_unavailable":
+			status = 404
+		case "task_expired":
+			status = 410
+		}
+		writeTaskError(w, status, code, "task operation could not complete")
+		return
+	}
+	status := 200
+	if event.Outcome == "running" || event.Outcome == "awaiting_input" {
+		status = 202
+	} else if event.Error != nil {
+		status = 422
+		if event.Error.Code == "task_expired" {
+			status = 410
+		} else if event.Error.Code == "invalid_request" {
+			status = 400
+		}
+	}
+	w.Header().Set("Content-Type", jsonContentType)
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(event)
+}
+
+func taskController(w http.ResponseWriter, r *http.Request, o *process.Operator, c taskContinuations) bool {
+	if !taskAuth(w, r, o) {
+		return false
+	}
+	if c == nil {
+		writeTaskError(w, 404, "continuation_unavailable", "logical task unavailable")
+		return false
+	}
+	return true
+}
+func handleTaskState(o *process.Operator, c taskContinuations) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !taskController(w, r, o, c) {
+			return
+		}
+		event, err := c.Get(r.PathValue("taskId"))
+		writeTaskEvent(w, r, event, err)
+	}
+}
+func handleTaskInput(o *process.Operator, c taskContinuations) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !taskController(w, r, o, c) {
+			return
+		}
+		var input process.CallerAnswer
+		if !taskDecode(w, r, &input, 8192) {
+			return
+		}
+		event, err := c.Input(r.Context(), r.PathValue("taskId"), input)
+		writeTaskEvent(w, r, event, err)
+	}
+}
+func handleTaskCancel(o *process.Operator, c taskContinuations) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !taskController(w, r, o, c) {
+			return
+		}
+		event, err := c.Cancel(r.PathValue("taskId"))
+		writeTaskEvent(w, r, event, err)
 	}
 }
 func handleTaskFeedback(operator *process.Operator) http.HandlerFunc {
