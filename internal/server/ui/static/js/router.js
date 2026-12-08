@@ -1,11 +1,17 @@
 const STATUSES = ["completed", "failed", "unknown"];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
+function validDay(day) {
+  if (!DAY.test(day)) return "";
+  const parsed = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day ? day : "";
+}
+
 function runFilter(params) {
   const status = params.get("status") || "";
   const from = params.get("from") || "";
   const to = params.get("to") || "";
-  return { status: STATUSES.includes(status) ? status : "", from: DAY.test(from) ? from : "", to: DAY.test(to) ? to : "" };
+  return { status: STATUSES.includes(status) ? status : "", from: validDay(from), to: validDay(to) };
 }
 
 /**

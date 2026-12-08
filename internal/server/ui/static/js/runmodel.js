@@ -48,11 +48,14 @@ export function fromBound(day) {
 }
 
 /**
- * Turns a filter day into the last second of that day in UTC as an RFC 3339 time, empty for no day.
+ * Turns a filter day into the start of the next day in UTC as an RFC 3339 time, which the API treats as an exclusive end, so adjacent days partition cleanly; empty for no day.
  * @param day A date as year-month-day, or empty.
  */
 export function toBound(day) {
-  return day ? `${day}T23:59:59Z` : "";
+  if (!day) return "";
+  const start = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(start.getTime()) || start.toISOString().slice(0, 10) !== day) return "";
+  return `${new Date(start.getTime() + 86400000).toISOString().slice(0, 10)}T00:00:00Z`;
 }
 
 /**
@@ -79,4 +82,81 @@ export function stepLabel(trace, stepId) {
  */
 export function usageText(row) {
   return row.usage ? `${row.usage.inTokens} in / ${row.usage.outTokens} out` : "";
+}
+
+/**
+ * Words a visit number such as 1st, 2nd, 3rd or 12th.
+ * @param n The visit number, from 1.
+ */
+export function ordinalWord(n) {
+  const tail = n % 100;
+  if (tail >= 11 && tail <= 13) return `${n}th`;
+  return `${n}${{ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
+}
+
+/**
+ * Derives, for every trace row, which visit of its step it is and where the run went next; a next step visited earlier or in the same row is a loop back.
+ * @param trace The trace rows of a run, in order.
+ */
+export function traceStory(trace) {
+  return trace.map((row, index) => {
+    const seen = trace.slice(0, index + 1).filter((candidate) => candidate.stepId === row.stepId).length;
+    const visits = trace.filter((candidate) => candidate.stepId === row.stepId).length;
+    const following = trace[index + 1] || null;
+    let next = null;
+    if (row.edge) {
+      next = { stepId: row.edge.targetId, label: stepLabel(trace, row.edge.targetId), key: (trace.find((c) => c.stepId === row.edge.targetId) || {}).key || String(row.edge.targetId), loopBack: trace.slice(0, index + 1).some((c) => c.stepId === row.edge.targetId), ordinal: following ? following.ordinal : null };
+    } else if (following) {
+      next = { stepId: following.stepId, label: following.key, key: following.key, loopBack: false, ordinal: following.ordinal };
+    }
+    return { visit: seen, visits, next };
+  });
+}
+
+/**
+ * Maps member node ids to display names from a process revision read: the provenance ids with the blueprint names, or the member list of a revision that cannot be loaded.
+ * @param revision The revision read of the run's process.
+ */
+export function memberNames(revision) {
+  const names = new Map();
+  const blueprintNames = new Map(((revision.blueprint && revision.blueprint.nodes) || []).map((node) => [node.symbol, node.name || node.symbol]));
+  for (const [symbol, entry] of Object.entries(revision.provenance || {})) names.set(entry.node, blueprintNames.get(symbol) || symbol);
+  for (const member of revision.members || []) if (member.name) names.set(member.id, member.name);
+  return names;
+}
+
+/**
+ * Names an offered tool id, with the id after the name; the bare id when the name is unknown.
+ * @param names The id to name map.
+ * @param id The offered tool id.
+ */
+export function toolLabel(names, id) {
+  return names.has(id) ? `${names.get(id)} (${id})` : String(id);
+}
+
+/**
+ * Counts included and cut context admissions of a step and words the summary.
+ * @param context The context admissions of a trace row.
+ */
+export function admissionSummary(context) {
+  const included = context.filter((a) => a.included).length;
+  const cut = context.length - included;
+  return { included, cut, text: `${included} included, ${cut} cut` };
+}
+
+/**
+ * Orders context admissions with the cut ones first, keeping the recorded order within each group.
+ * @param context The context admissions of a trace row.
+ */
+export function cutFirst(context) {
+  return [...context.filter((a) => !a.included), ...context.filter((a) => a.included)];
+}
+
+/**
+ * Words the problem of a day range whose end lies before its start; empty when the range is fine or open.
+ * @param from The first day as year-month-day, or empty.
+ * @param to The last day as year-month-day, or empty.
+ */
+export function rangeError(from, to) {
+  return from && to && to < from ? "The To date is before the From date; pick a To date on or after the From date." : "";
 }

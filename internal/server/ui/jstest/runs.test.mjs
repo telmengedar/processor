@@ -4,7 +4,7 @@ import { ApiError, createClient } from "../static/js/api.js";
 import { edgeText, formatElapsed } from "../static/js/format.js";
 import { createRunPager } from "../static/js/pager.js";
 import { parseRoute, runHash, runsHash } from "../static/js/router.js";
-import { fromBound, incompleteNotice, mayBeIncomplete, runQuery, statusTone, stepLabel, toBound, usageText } from "../static/js/runmodel.js";
+import { fromBound, incompleteNotice, mayBeIncomplete, ordinalWord, rangeError, runQuery, statusTone, stepLabel, toBound, traceStory, usageText } from "../static/js/runmodel.js";
 import { createTokenStore } from "../static/js/token.js";
 import { gangolfRevision } from "./fixtures.mjs";
 import { findAll, installFakeDom } from "./fakedom.mjs";
@@ -27,11 +27,14 @@ function clientOf(handlers) {
       return handlers.runs(query, calls.length);
     },
     run: async (id) => handlers.run(id),
+    process: async (id) => handlers.process(id),
   };
   return { client, calls, fail: (e) => calls.push({ failed: e }) };
 }
 
 const text = (node) => node.textContent;
+const rowOf = (view, ordinal) => findAll(view, (n) => n.tag === "tr" && n.dataset.ordinal === String(ordinal))[0];
+const panelOf = (view) => findAll(view, (n) => n.classes.has("panel"))[0];
 const badges = (root) => findAll(root, (n) => n.classes.has("badge")).map(text);
 
 test("the incomplete notice appears exactly when a failure or drop counter is above zero", () => {
@@ -56,15 +59,19 @@ test("an unknown or unrecognised status never takes the completed tone", () => {
 
 test("day filters become UTC bounds and the query keeps only what is set", () => {
   assert.equal(fromBound("2026-12-01"), "2026-12-01T00:00:00Z");
-  assert.equal(toBound("2026-12-01"), "2026-12-01T23:59:59Z");
+  assert.equal(toBound("2026-12-01"), "2026-12-02T00:00:00Z");
+  assert.equal(toBound("2026-12-31"), "2027-01-01T00:00:00Z");
+  assert.equal(toBound("2028-02-28"), "2028-02-29T00:00:00Z");
+  assert.equal(toBound("2026-02-31"), "");
+  assert.equal(fromBound("2026-12-02"), toBound("2026-12-01"));
   assert.equal(fromBound(""), "");
   assert.deepEqual(runQuery({ id: "7", status: "failed", from: "2026-12-01", to: "" }), { process: "7", status: "failed", from: "2026-12-01T00:00:00Z", to: "" });
-  assert.deepEqual(runQuery({ id: "", status: "", from: "", to: "2026-12-05" }), { process: "", status: "", from: "", to: "2026-12-05T23:59:59Z" });
+  assert.deepEqual(runQuery({ id: "", status: "", from: "", to: "2026-12-05" }), { process: "", status: "", from: "", to: "2026-12-06T00:00:00Z" });
 });
 
 test("run routes carry their filter and step, drop invalid values and round-trip", () => {
   assert.deepEqual(parseRoute("#/processes/7/runs?status=failed&from=2026-12-01&to=2026-12-02"), { name: "runs", id: "7", status: "failed", from: "2026-12-01", to: "2026-12-02" });
-  assert.deepEqual(parseRoute("#/runs?status=bogus&from=yesterday"), { name: "runs", id: "", status: "", from: "", to: "" });
+  assert.deepEqual(parseRoute("#/runs?status=bogus&from=yesterday&to=2026-02-31"), { name: "runs", id: "", status: "", from: "", to: "" });
   assert.deepEqual(parseRoute("#/runs/abc?step=3"), { name: "run", runId: "abc", step: "3" });
   assert.deepEqual(parseRoute("#/runs/abc?step=0"), { name: "run", runId: "abc", step: "" });
   const filter = { status: "unknown", from: "2026-12-01", to: "" };
@@ -200,20 +207,141 @@ test("truncation markers appear exactly when the flags are set", async () => {
   assert.equal(badges(both).filter((b) => b === "truncated").length, 2);
 });
 
-test("selecting a trace row shows each admission as included or cut and the edge taken", async () => {
+test("selecting a trace row shows each admission as included or cut with the cut ones first, and the edge taken", async () => {
   const view = await runView(clientOf({ run: () => record() }), { runId: "abc", step: "" });
   assert.match(text(view), /Select a trace row/);
-  const [first] = findAll(view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Step 1, assess");
-  first.click();
-  const panel = findAll(view, (n) => n.classes.has("panel"))[0];
-  assert.deepEqual(badges(panel), ["included", "cut"]);
+  rowOf(view, 1).click();
+  const panel = panelOf(view);
+  assert.deepEqual(badges(panel), ["cut", "included"]);
+  assert.match(text(panel), /1 included, 1 cut/);
   assert.match(text(panel), /default → finish \(12\)/);
   assert.match(text(panel), /4, 5/);
-  assert.equal(first.getAttribute("aria-pressed"), "true");
-  const [second] = findAll(view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Step 2, finish");
-  second.click();
-  assert.match(text(findAll(view, (n) => n.classes.has("panel"))[0]), /No context admissions were recorded for this step/);
-  assert.equal(first.getAttribute("aria-pressed"), "false");
+  assert.equal(rowOf(view, 1).querySelector("button").getAttribute("aria-pressed"), "true");
+  rowOf(view, 2).click();
+  assert.match(text(panelOf(view)), /No context admissions were recorded for this step/);
+  assert.equal(rowOf(view, 1).querySelector("button").getAttribute("aria-pressed"), "false");
+});
+
+test("offered tools are named from the process revision, falling back to the id", async () => {
+  const revision = { blueprint: { nodes: [{ symbol: "search", name: "Search the web" }] }, provenance: { search: { node: 4 } } };
+  const named = await runView(clientOf({ run: () => record(), process: () => revision }), { runId: "abc", step: "1" });
+  assert.match(text(panelOf(named)), /Search the web \(4\), 5/);
+  const failing = await runView(clientOf({ run: () => record(), process: () => Promise.reject(new ApiError("graph_unavailable", 502, "", "x")) }), { runId: "abc", step: "1" });
+  assert.match(text(panelOf(failing)), /4, 5/);
+  const members = await runView(clientOf({ run: () => record(), process: () => ({ members: [{ id: 5, name: "Persona" }] }) }), { runId: "abc", step: "1" });
+  assert.match(text(panelOf(members)), /4, Persona \(5\)/);
+});
+
+test("the process is fetched only when a step offered something", async () => {
+  let fetched = 0;
+  const quiet = record({ trace: [{ ordinal: 1, stepId: 1, key: "a", kind: "code", outcome: "completed", elapsedMs: 1, context: [], offered: [] }] });
+  await runView(clientOf({ run: () => quiet, process: () => (fetched += 1) }), { runId: "abc", step: "" });
+  assert.equal(fetched, 0);
+});
+
+function looping() {
+  const edge = (to) => ({ sourceId: 0, targetId: to, linkType: "U", context: '{"default":true}' });
+  const row = (ordinal, stepId, key, to) => ({ ordinal, stepId, key, kind: "action", outcome: "completed", elapsedMs: 1, context: [], offered: [], ...(to ? { edge: edge(to) } : {}) });
+  return record({ trace: [row(1, 1, "start", 2), row(2, 2, "act", 3), row(3, 3, "check", 2), row(4, 2, "act", 3), row(5, 3, "check", 4), row(6, 4, "done")] });
+}
+
+test("repeated steps show their visit number and loop-backs say so in words, for every row", async () => {
+  const view = await runView(clientOf({ run: () => looping() }), { runId: "abc", step: "" });
+  assert.match(text(rowOf(view, 1)), /start.*→ act/);
+  assert.match(text(rowOf(view, 2)), /act1st visit/);
+  assert.match(text(rowOf(view, 4)), /act2nd visit/);
+  assert.match(text(rowOf(view, 3)), /↩ loop back to act/);
+  assert.match(text(rowOf(view, 5)), /→ done/);
+  assert.match(text(rowOf(view, 6)), /end of run/);
+  assert.ok(!/visit/.test(text(rowOf(view, 1))));
+  assert.equal(rowOf(view, 3).classes.has("loopback"), true);
+  assert.equal(rowOf(view, 5).classes.has("loopback"), false);
+});
+
+test("a row without an edge names the row that followed", () => {
+  const stories = traceStory([{ stepId: 1, key: "a" }, { stepId: 2, key: "b", ordinal: 2 }]);
+  assert.equal(stories[0].next.key, "b");
+  assert.equal(stories[0].next.loopBack, false);
+  assert.equal(stories[1].next, null);
+});
+
+test("visit words follow English ordinals", () => {
+  assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 112].map(ordinalWord), ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "112th"]);
+});
+
+test("Previous, Next and the edge target move the selection and keep focus on a live control", async () => {
+  const view = await runView(clientOf({ run: () => looping() }), { runId: "abc", step: "2" });
+  const action = (name) => findAll(panelOf(view), (n) => n.getAttribute("data-action") === name)[0];
+  assert.equal(action("prev").disabled, false);
+  action("next").click();
+  assert.match(text(panelOf(view)), /^3\. check/);
+  assert.equal(document.activeElement.getAttribute("data-action"), "next");
+  action("edge").click();
+  assert.match(text(panelOf(view)), /^4\. act/);
+  action("prev").click();
+  action("prev").click();
+  action("prev").click();
+  assert.match(text(panelOf(view)), /^1\. start/);
+  assert.equal(action("prev").disabled, true);
+  assert.equal(document.activeElement.tag, "h2");
+});
+
+test("Down, Up, j, k and Escape walk and clear the selection from the trace", async () => {
+  const view = await runView(clientOf({ run: () => looping() }), { runId: "abc", step: "" });
+  const layout = findAll(view, (n) => n.classes.has("run-layout"))[0];
+  history.calls.length = 0;
+  assert.equal(layout.press("ArrowUp").defaultPrevented, true);
+  assert.equal(rowOf(view, 1).classes.has("selected"), false);
+  layout.press("ArrowDown");
+  assert.equal(rowOf(view, 1).classes.has("selected"), true);
+  assert.equal(document.activeElement, rowOf(view, 1).querySelector("button"));
+  layout.press("j");
+  layout.press("j");
+  assert.equal(rowOf(view, 3).classes.has("selected"), true);
+  layout.press("k");
+  assert.equal(rowOf(view, 2).classes.has("selected"), true);
+  for (let i = 0; i < 10; i += 1) layout.press("ArrowDown");
+  assert.equal(rowOf(view, 6).classes.has("selected"), true);
+  assert.deepEqual(history.calls.at(-1), [null, "", "#/runs/abc?step=6"]);
+  layout.press("Escape");
+  assert.equal(rowOf(view, 6).classes.has("selected"), false);
+  assert.deepEqual(history.calls.at(-1), [null, "", "#/runs/abc"]);
+  assert.match(text(panelOf(view)), /Select a trace row/);
+});
+
+test("Escape from the panel moves focus to the cleared panel's heading", async () => {
+  const view = await runView(clientOf({ run: () => looping() }), { runId: "abc", step: "2" });
+  const layout = findAll(view, (n) => n.classes.has("run-layout"))[0];
+  panelOf(view).querySelector("button").focus();
+  layout.press("Escape");
+  assert.equal(document.activeElement.tag, "h2");
+});
+
+test("a deep link scrolls its row into view after the view is built, and a user selection keeps it in view", async () => {
+  globalThis.scrolled.length = 0;
+  const view = await runView(clientOf({ run: () => looping() }), { runId: "abc", step: "4" });
+  const mine = () => globalThis.scrolled.filter(([element]) => element === rowOf(view, 4));
+  assert.deepEqual(mine(), []);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(mine().length, 1);
+  assert.equal(mine()[0][1].block, "center");
+  rowOf(view, 5).click();
+  assert.equal(globalThis.scrolled.at(-1)[0], rowOf(view, 5));
+});
+
+test("a To date before the From date is refused with a message and nothing is fetched", async () => {
+  assert.match(rangeError("2026-12-05", "2026-12-01"), /To date is before the From date/);
+  assert.equal(rangeError("2026-12-01", "2026-12-01"), "");
+  assert.equal(rangeError("2026-12-01", ""), "");
+  const c = clientOf({ runs: () => ({ runs: [summary(1)], recording: none }) });
+  const view = await runsView(c, { id: "", status: "", from: "2026-12-05", to: "2026-12-01" });
+  assert.equal(c.calls.length, 0);
+  const [problem] = findAll(view, (n) => n.classes.has("field-error"));
+  assert.equal(problem.hidden, false);
+  assert.match(text(problem), /To date is before the From date/);
+  const ok = await runsView(c, { id: "", status: "", from: "2026-12-01", to: "2026-12-01" });
+  assert.equal(c.calls.length, 1);
+  assert.equal(findAll(ok, (n) => n.classes.has("field-error"))[0].hidden, true);
 });
 
 test("the run detail shows the unconfigured-recording notice and lets a missing run propagate", async () => {
@@ -255,9 +383,8 @@ test("building a run view writes nothing to the history, even when its fetch res
   release(record());
   const view = await building;
   assert.deepEqual(history.calls, []);
-  assert.match(text(findAll(view, (n) => n.classes.has("panel"))[0]), /2\. finish/);
-  const [first] = findAll(view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Step 1, assess");
-  first.click();
+  assert.match(text(panelOf(view)), /2\. finish/);
+  rowOf(view, 1).click();
   assert.deepEqual(history.calls, [[null, "", "#/runs/abc?step=1"]]);
 });
 

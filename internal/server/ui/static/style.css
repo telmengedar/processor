@@ -108,7 +108,7 @@ button:disabled { opacity: 0.6; cursor: default; }
 .card form { display: flex; flex-direction: column; gap: 12px; }
 .card label { font-weight: 600; }
 
-.filter { display: flex; gap: 8px; margin: 12px 0; align-items: center; }
+.filter { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; align-items: center; }
 .filter input { min-width: 260px; }
 
 table { border-collapse: collapse; width: 100%; background: var(--surface); border: 1px solid var(--border); }
@@ -217,3 +217,27 @@ td button { padding: 1px 10px; }
 @media (max-width: 1100px) { .run-layout > div:last-child { position: static; max-height: none; } }
 .proc-head .error { margin-top: 10px; }
 .badge.lead { margin-left: 8px; }
+
+.field-error { flex-basis: 100%; margin: 0; color: var(--bad); font-weight: 600; }
+.run-layout { grid-template-columns: minmax(0, 1fr) clamp(440px, 34vw, 720px); }
+@media (max-width: 1100px) { .run-layout { grid-template-columns: minmax(0, 1fr); } }
+table.trace tbody tr[data-ordinal] { cursor: pointer; }
+table.trace tbody tr[data-ordinal]:hover { background: var(--uses); }
+table.trace tbody tr.selected, table.trace tbody tr.selected:hover { background: var(--selected); }
+table.trace td:nth-child(1), table.trace td:nth-child(3), table.trace td:nth-child(4), table.trace td:nth-child(5) { white-space: nowrap; }
+table.trace td:nth-child(2), table.trace td:nth-child(6), table.trace td:nth-child(7) { overflow-wrap: anywhere; }
+table.trace tr.loopback td:nth-child(6) { font-weight: 600; }
+.visit { display: inline-block; margin-left: 8px; padding: 0 6px; border: 1px dashed var(--muted); border-radius: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+code.lead { margin-left: 8px; }
+.step-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.step-head h2 { margin: 0; }
+.step-nav { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.step-nav button { padding: 2px 10px; }
+.panel h3 { margin: 12px 0 4px; }
+.panel p { margin: 4px 0; }
+.panel .summary { margin: 4px 0 6px; }
+.panel details { margin-top: 12px; }
+.panel details summary { cursor: pointer; color: var(--muted); }
+.panel dd code, .panel dd { overflow-wrap: anywhere; }
+.panel td { overflow-wrap: anywhere; }
+button.link { border: 0; background: transparent; color: var(--accent); text-decoration: underline; padding: 0; border-radius: 3px; }

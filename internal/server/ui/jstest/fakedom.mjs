@@ -17,6 +17,7 @@ class FakeNode {
     this.attrs.set(name, value);
     if (name === "class") this.classes = new Set(String(value).split(/\s+/).filter(Boolean));
     if (name === "hidden") this.hidden = true;
+    if (name === "disabled") this.disabled = true;
     if (name.startsWith("data-")) this.dataset[name.slice(5)] = value;
   }
 
@@ -68,15 +69,34 @@ class FakeNode {
     return found;
   }
 
-  querySelectorAll(tag) {
-    return this.all((node) => node.tag === tag);
+  querySelectorAll(selector) {
+    const attribute = /^\[([\w-]+)="(.*)"\]$/.exec(selector);
+    if (attribute) return this.all((node) => node.getAttribute(attribute[1]) === attribute[2]);
+    return this.all((node) => node.tag === selector);
   }
 
   querySelector(tag) {
     return this.querySelectorAll(tag)[0] || null;
   }
 
-  focus() {}
+  focus() {
+    globalThis.document.activeElement = this;
+  }
+
+  scrollIntoView(options) {
+    globalThis.scrolled.push([this, options]);
+  }
+
+  contains(node) {
+    for (let current = node; current; current = current.parent) if (current === this) return true;
+    return false;
+  }
+
+  press(key) {
+    const event = { key, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    this.listeners.get("keydown")?.(event);
+    return event;
+  }
 
   getBoundingClientRect() {
     return { width: 1000, height: 700, left: 0, top: 0 };
@@ -97,7 +117,8 @@ class FakeText {
 /** Installs a minimal document, Node and history so the view modules can build trees under the Node test runner. */
 export function installFakeDom() {
   globalThis.Node = FakeNode;
-  globalThis.document = { createElement: (tag) => new FakeNode(tag), createElementNS: (ns, tag) => new FakeNode(tag), createTextNode: (text) => new FakeText(text) };
+  globalThis.document = { createElement: (tag) => new FakeNode(tag), createElementNS: (ns, tag) => new FakeNode(tag), createTextNode: (text) => new FakeText(text), activeElement: null };
+  globalThis.scrolled = [];
   globalThis.ResizeObserver = class { observe() {} };
   globalThis.history = { calls: [], replaceState(...args) { this.calls.push(args); } };
 }

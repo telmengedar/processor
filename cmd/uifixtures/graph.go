@@ -15,6 +15,8 @@ import (
 
 var errOutage = errors.New("fixture outage")
 
+const runSpacing = 70 * time.Minute
+
 var epoch = time.Date(2026, time.December, 1, 9, 0, 0, 0, time.UTC)
 
 type memGraph struct {
@@ -123,6 +125,7 @@ func (g *memGraph) WriteProcessRun(_ context.Context, run workflow.RunWrite) err
 		return errOutage
 	}
 	id := g.allocate("process-run", run.Name)
+	g.created[id] = epoch.Add(time.Duration(len(g.runs)+1) * runSpacing)
 	g.runs = append(g.runs, workflow.RunRow{Name: run.Name, Content: string(run.Content), Status: run.Status})
 	g.runIDs = append(g.runIDs, id)
 	g.edges = append(g.edges, process.Edge{Source: id, Target: run.Process, LinkType: "Unidirectional"})
@@ -154,6 +157,9 @@ func (g *memGraph) matches(q workflow.RunQuery, id int64, row workflow.RunRow) b
 	if q.Status != "" && (q.Status == workflow.StatusUnknown && row.Status != "" || q.Status != workflow.StatusUnknown && row.Status != q.Status) {
 		return false
 	}
+	if !inWindow(g.created[id], q.From, q.To) {
+		return false
+	}
 	if q.Process == 0 {
 		return true
 	}
@@ -163,4 +169,19 @@ func (g *memGraph) matches(q workflow.RunQuery, id int64, row workflow.RunRow) b
 		}
 	}
 	return false
+}
+
+// inWindow applies the creation window the way the DiVoid store does: from is inclusive, to is exclusive, and an empty bound is open.
+func inWindow(created time.Time, from, to string) bool {
+	if from != "" {
+		if bound, err := time.Parse(time.RFC3339, from); err == nil && created.Before(bound) {
+			return false
+		}
+	}
+	if to != "" {
+		if bound, err := time.Parse(time.RFC3339, to); err == nil && !created.Before(bound) {
+			return false
+		}
+	}
+	return true
 }
