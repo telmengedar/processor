@@ -32,6 +32,16 @@ editable Blueprint with a symbol-to-member map and an integrity verdict from the
 routes require `Authorization: Bearer` with the credential in `PROCESSOR_WORKFLOW_TOKEN` and answer `503` while
 it is unset; they never change a process, and `/process-runs` and `/runs` are unaffected.
 
+With `PROCESSOR_WORKFLOW_ROOT` set to a graph node id, every top-level `POST /process-runs` run is recorded under that
+node as a `process-run` node linked to the process revision that ran, written by one background writer after the
+reply, so recording never delays or changes a run; a full queue or an unreachable graph drops the record, so a
+missing record does not prove that no run happened. A record holds the revision identity and content hash, status,
+error, step trace and the arguments and output, each stored truncated beyond 16 KiB. `POST /workflow/runs` takes
+the same request as `/process-runs` and answers `{runId, response}`; `GET /workflow/runs` lists run summaries
+(filters `process`, `status`, `from`, `to`, `count`, `continue`) and `GET /workflow/runs/{runId}` returns one
+record. Without the root these routes answer `503` and nothing is recorded; operator task runs and `/runs` are
+never recorded.
+
 **Configured task operator.** Optional authenticated `POST /task-runs` and `/task-feedback` routes
 serve one configured principal and private namespace. The graph-authored operator reuses an eligible
 workflow or generates an inbound-only composition of approved tools; feedback can disable an exact

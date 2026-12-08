@@ -5,44 +5,66 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/telmengedar/processor/internal/process"
+	"github.com/telmengedar/processor/internal/workflow"
 )
 
-func handleProcessRuns(engine *process.Engine) http.HandlerFunc {
+func handleProcessRuns(engine *process.Engine, runs *workflow.Runs) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if engine == nil {
-			w.Header().Set("Content-Type", jsonContentType)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(process.Response{Status: "failed", Trace: []process.Trace{}, Error: &process.Error{Code: "process_unavailable", Message: "process engine is not configured"}})
+			writeProcessUnavailable(w)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
-		d := json.NewDecoder(r.Body)
-		d.DisallowUnknownFields()
-		d.UseNumber()
-		var request process.Request
-		if d.Decode(&request) != nil || d.Decode(new(any)) != io.EOF || request.Arguments == nil {
-			writeError(w, http.StatusBadRequest, codeInvalidRequest, "expected process selector and arguments object")
+		request, ok := decodeProcessRequest(w, r)
+		if !ok {
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), RunBound)
-		defer cancel()
-		response := engine.Run(ctx, request)
-		status := http.StatusOK
-		if response.Error != nil {
-			status = http.StatusUnprocessableEntity
-			switch response.Error.Code {
-			case "invalid_model", "invalid_request", "invalid_arguments", "invalid_definition", "definition_changed", "process_not_unique":
-				status = http.StatusBadRequest
-			case "graph_unavailable", "model_unavailable":
-				status = http.StatusBadGateway
-			case "process_cancelled":
-				status = http.StatusGatewayTimeout
-			}
-		}
+		started := time.Now()
+		response := runProcess(r.Context(), engine, request)
+		elapsed := time.Since(started)
 		w.Header().Set("Content-Type", jsonContentType)
-		w.WriteHeader(status)
+		w.WriteHeader(processStatus(response))
 		_ = json.NewEncoder(w).Encode(response)
+		runs.Record(workflow.Finished{RunID: workflow.NewRunID(), Via: workflow.ViaProcessRuns, Started: started, Elapsed: elapsed, Request: request, Response: response})
 	}
+}
+
+func writeProcessUnavailable(w http.ResponseWriter) {
+	writeJSON(w, http.StatusServiceUnavailable, process.Response{Status: "failed", Trace: []process.Trace{}, Error: &process.Error{Code: "process_unavailable", Message: "process engine is not configured"}})
+}
+
+func decodeProcessRequest(w http.ResponseWriter, r *http.Request) (process.Request, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	d.UseNumber()
+	var request process.Request
+	if d.Decode(&request) != nil || d.Decode(new(any)) != io.EOF || request.Arguments == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, "expected process selector and arguments object")
+		return process.Request{}, false
+	}
+	return request, true
+}
+
+func runProcess(parent context.Context, engine *process.Engine, request process.Request) process.Response {
+	ctx, cancel := context.WithTimeout(parent, RunBound)
+	defer cancel()
+	return engine.Run(ctx, request)
+}
+
+func processStatus(response process.Response) int {
+	if response.Error == nil {
+		return http.StatusOK
+	}
+	switch response.Error.Code {
+	case "invalid_model", "invalid_request", "invalid_arguments", "invalid_definition", "definition_changed", "process_not_unique":
+		return http.StatusBadRequest
+	case "graph_unavailable", "model_unavailable":
+		return http.StatusBadGateway
+	case "process_cancelled":
+		return http.StatusGatewayTimeout
+	}
+	return http.StatusUnprocessableEntity
 }

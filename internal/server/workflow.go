@@ -22,11 +22,19 @@ type Workflow struct {
 	configured bool
 	digest     [32]byte
 	reader     *workflow.Reader
+	runs       *workflow.Runs
 }
 
-// NewWorkflow configures the workflow API behind token; an empty token leaves every route unavailable.
-func NewWorkflow(token string, reader *workflow.Reader) *Workflow {
-	return &Workflow{configured: token != "", digest: sha256.Sum256([]byte(token)), reader: reader}
+// NewWorkflow configures the workflow API behind token, recording runs through runs when it is not nil; an empty token leaves every route unavailable.
+func NewWorkflow(token string, reader *workflow.Reader, runs *workflow.Runs) *Workflow {
+	return &Workflow{configured: token != "", digest: sha256.Sum256([]byte(token)), reader: reader, runs: runs}
+}
+
+func (wf *Workflow) recorder() *workflow.Runs {
+	if wf == nil {
+		return nil
+	}
+	return wf.runs
 }
 
 func (wf *Workflow) gate(next http.HandlerFunc) http.HandlerFunc {

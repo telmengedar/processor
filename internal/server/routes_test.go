@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -987,9 +988,9 @@ func envelopeCodes(t *testing.T, surface func(file string) bool) []string {
 	return slices.Compact(codes)
 }
 
-func legacySurface(file string) bool { return file != "workflow.go" }
+func legacySurface(file string) bool { return !workflowSurface(file) }
 
-func workflowSurface(file string) bool { return file == "workflow.go" }
+func workflowSurface(file string) bool { return strings.HasPrefix(file, "workflow") }
 
 func TestTheErrorEnvelopeCanEmitExactlySevenCodes(t *testing.T) {
 	t.Parallel()
@@ -1004,39 +1005,281 @@ func TestTheErrorEnvelopeCanEmitExactlySevenCodes(t *testing.T) {
 func TestTheWorkflowEnvelopeEmitsExactlyItsListedCodes(t *testing.T) {
 	t.Parallel()
 
-	want := []string{"export_failed", "graph_unavailable", "invalid_request", "not_found", "unauthorized", "workflow_api_unavailable"}
+	want := []string{"export_failed", "graph_unavailable", "invalid_request", "not_found", "runs_unavailable", "unauthorized", "workflow_api_unavailable"}
 
 	if got := envelopeCodes(t, workflowSurface); !slices.Equal(got, want) {
 		t.Fatalf("the workflow envelope can emit %v, want exactly %v — a new code belongs in the design's error section and in this list", got, want)
 	}
 }
 
-func TestOnlyWriteErrorConstructsTheEnvelope(t *testing.T) {
-	t.Parallel()
-
-	fset := token.NewFileSet()
-	constructed := 0
-	for name, file := range parsePackageSources(t, fset) {
+func envelopeLeaks(files map[string]*ast.File) (leaks []string, inside int) {
+	owned := map[string]bool{"errorEnvelope": true, "errorBody": true}
+	for name, file := range files {
 		for _, decl := range file.Decls {
+			if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.TYPE && len(gen.Specs) == 1 && owned[gen.Specs[0].(*ast.TypeSpec).Name.Name] {
+				continue
+			}
 			fn, isFunc := decl.(*ast.FuncDecl)
-			inside := isFunc && fn.Name.Name == "writeError"
+			writer := isFunc && fn.Name.Name == "writeError"
 			ast.Inspect(decl, func(node ast.Node) bool {
-				literal, ok := node.(*ast.CompositeLit)
-				if !ok {
-					return true
-				}
-				if typeName, ok := literal.Type.(*ast.Ident); ok && (typeName.Name == "errorEnvelope" || typeName.Name == "errorBody") {
-					constructed++
-					if !inside {
-						t.Errorf("%s builds the error envelope outside writeError", name)
+				switch n := node.(type) {
+				case *ast.Ident:
+					if owned[n.Name] {
+						if writer {
+							inside++
+						} else {
+							leaks = append(leaks, name+" names the error envelope type "+n.Name+" outside writeError")
+						}
+					}
+				case *ast.Field:
+					if !writer && fieldKey(n) == "error" {
+						leaks = append(leaks, name+" declares a field that encodes as \"error\"")
+					}
+				case *ast.KeyValueExpr:
+					if key, ok := stringValueOf(n.Key); ok && !writer && strings.EqualFold(key, "error") {
+						leaks = append(leaks, name+" builds a map entry keyed \"error\"")
+					}
+				case *ast.IndexExpr:
+					if key, ok := stringValueOf(n.Index); ok && !writer && strings.EqualFold(key, "error") {
+						leaks = append(leaks, name+" assigns a map entry keyed \"error\"")
 					}
 				}
 				return true
 			})
 		}
 	}
-	if constructed == 0 {
-		t.Fatal("scenario broken: writeError no longer builds the envelope literal")
+	slices.Sort(leaks)
+	return leaks, inside
+}
+
+func fieldKey(field *ast.Field) string {
+	if field.Tag != nil {
+		if tag, err := strconv.Unquote(field.Tag.Value); err == nil {
+			if key, ok := reflect.StructTag(tag).Lookup("json"); ok {
+				return strings.ToLower(strings.Split(key, ",")[0])
+			}
+		}
+	}
+	if len(field.Names) == 1 {
+		return strings.ToLower(field.Names[0].Name)
+	}
+	return ""
+}
+
+func TestNoErrorEnvelopeLeavesTheServerOtherThanThroughWriteError(t *testing.T) {
+	t.Parallel()
+
+	leaks, inside := envelopeLeaks(parsePackageSources(t, token.NewFileSet()))
+	if inside == 0 {
+		t.Fatal("scenario broken: writeError no longer names the envelope types")
+	}
+	if len(leaks) != 0 {
+		t.Fatalf("an error body can reach the wire without writeError, so the code inventories no longer describe the wire: %v", leaks)
+	}
+}
+
+func TestTheEnvelopeGuardCatchesEveryWayAroundWriteError(t *testing.T) {
+	t.Parallel()
+
+	const clean = `package server
+type errorEnvelope struct{ Error errorBody ` + "`json:\"error\"`" + ` }
+type errorBody struct{ Code string ` + "`json:\"code\"`" + ` }
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, errorEnvelope{Error: errorBody{Code: code}})
+}
+`
+	cases := map[string]string{
+		"literal":           `func handle(w http.ResponseWriter) { writeJSON(w, 400, errorEnvelope{}) }`,
+		"filled field wise": `func handle(w http.ResponseWriter) { var e errorEnvelope; e.Error.Code = "x"; writeJSON(w, 400, e) }`,
+		"map literal":       `func handle(w http.ResponseWriter) { writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "x"}}) }`,
+		"map assignment":    `func handle(w http.ResponseWriter) { m := map[string]any{}; m["error"] = "x"; writeJSON(w, 400, m) }`,
+		"tagged struct":     `type other struct { Fail string ` + "`json:\"error\"`" + ` }`,
+		"untagged struct":   `type other struct { Error string }`,
+		"alias":             `type mine = errorBody`,
+	}
+	fset := token.NewFileSet()
+	base, err := parser.ParseFile(fset, "routes.go", clean, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leaks, inside := envelopeLeaks(map[string]*ast.File{"routes.go": base}); len(leaks) != 0 || inside == 0 {
+		t.Fatalf("the clean source is reported as leaking: %v inside=%d", leaks, inside)
+	}
+	for name, source := range cases {
+		file, err := parser.ParseFile(fset, "workflow_mutant.go", "package server\n"+source, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if leaks, _ := envelopeLeaks(map[string]*ast.File{"routes.go": base, "workflow_mutant.go": file}); len(leaks) == 0 {
+			t.Errorf("%s: an error body leaves the server outside writeError and the guard does not notice", name)
+		}
+	}
+}
+
+func rootIdent(expr ast.Expr) string {
+	for {
+		switch n := expr.(type) {
+		case *ast.SelectorExpr:
+			expr = n.X
+		case *ast.CallExpr:
+			expr = n.Fun
+		case *ast.Ident:
+			return n.Name
+		default:
+			return ""
+		}
+	}
+}
+
+func isCall(expr ast.Expr, pkg, name string) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	ident, ok := selector.X.(*ast.Ident)
+	return ok && ident.Name == pkg && selector.Sel.Name == name
+}
+
+func readerResult(fn *ast.FuncDecl, name string) bool {
+	found := false
+	ast.Inspect(fn, func(node ast.Node) bool {
+		assign, ok := node.(*ast.AssignStmt)
+		if !ok || len(assign.Rhs) != 1 {
+			return true
+		}
+		for _, left := range assign.Lhs {
+			if ident, ok := left.(*ast.Ident); ok && ident.Name == name {
+				call, isCall := assign.Rhs[0].(*ast.CallExpr)
+				found = isCall && rootIdent(call) == "wf"
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func writeJSONLeaks(files map[string]*ast.File) (leaks []string, workflowBodies int) {
+	for name, file := range files {
+		for _, decl := range file.Decls {
+			fn, isFunc := decl.(*ast.FuncDecl)
+			if !isFunc {
+				continue
+			}
+			ast.Inspect(fn, func(node ast.Node) bool {
+				call, ok := node.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				callee := ""
+				switch f := call.Fun.(type) {
+				case *ast.Ident:
+					callee = f.Name
+				case *ast.SelectorExpr:
+					callee = f.Sel.Name
+				}
+				switch {
+				case workflowSurface(name) && slices.Contains([]string{"Encode", "NewEncoder", "Write", "WriteHeader", "WriteString"}, callee):
+					leaks = append(leaks, name+" writes a response body without writeJSON or writeError")
+				case callee == "writeJSON" && len(call.Args) == 3 && !workflowSurface(name):
+					if name != "process.go" && fn.Name.Name != "writeError" {
+						leaks = append(leaks, name+" hands a body to writeJSON outside the process handler file and writeError")
+					}
+				case callee == "writeJSON" && len(call.Args) == 3:
+					workflowBodies++
+					body := call.Args[2]
+					literal, isLiteral := body.(*ast.CompositeLit)
+					ident, isIdent := body.(*ast.Ident)
+					switch {
+					case isLiteral && fmt.Sprint(literal.Type) == fmt.Sprint(ast.NewIdent("runStarted")):
+					case isCall(body, "workflow", "NewCatalogue"):
+					case isIdent && readerResult(fn, ident.Name):
+					default:
+						leaks = append(leaks, fmt.Sprintf("%s hands a body to writeJSON that is not a declared workflow response (%s)", name, fn.Name.Name))
+					}
+				}
+				return true
+			})
+		}
+	}
+	slices.Sort(leaks)
+	return leaks, workflowBodies
+}
+
+func TestWorkflowFilesHandOnlyDeclaredResponseTypesToWriteJSON(t *testing.T) {
+	t.Parallel()
+
+	leaks, bodies := writeJSONLeaks(parsePackageSources(t, token.NewFileSet()))
+	if bodies == 0 {
+		t.Fatal("scenario broken: no workflow handler hands a body to writeJSON")
+	}
+	if len(leaks) != 0 {
+		t.Fatalf("a body can leave the workflow surface that is neither an error envelope nor a declared response: %v", leaks)
+	}
+}
+
+func TestTheResponseBodyGuardCatchesEveryUndeclaredBody(t *testing.T) {
+	t.Parallel()
+
+	const errorKey = `const key = "err" + "or"`
+	cases := map[string]string{
+		"engine response literal":  `func handle(w http.ResponseWriter) { writeJSON(w, 400, process.Response{Error: &process.Error{Code: "unlisted"}}) }`,
+		"engine response variable": `func (wf *Workflow) handle(w http.ResponseWriter, e *process.Engine) { response := e.Run(nil, process.Request{}); writeJSON(w, 400, response) }`,
+		"constant keyed map":       errorKey + "\nfunc handle(w http.ResponseWriter) { writeJSON(w, 400, map[string]any{key: 1}) }",
+		"plain map":                `func handle(w http.ResponseWriter) { writeJSON(w, 200, map[string]any{}) }`,
+		"filled envelope":          `func handle(w http.ResponseWriter) { var e errorEnvelope; writeJSON(w, 400, e) }`,
+		"variable from a helper":   `func handle(w http.ResponseWriter) { body := build(); writeJSON(w, 200, body) }`,
+		"direct encoder":           `func handle(w http.ResponseWriter) { _ = json.NewEncoder(w).Encode(1) }`,
+		"direct write":             `func handle(w http.ResponseWriter) { _, _ = w.Write(nil) }`,
+	}
+	fset := token.NewFileSet()
+	clean, err := parser.ParseFile(fset, "workflow_clean.go", `package server
+func (wf *Workflow) handle(w http.ResponseWriter) { list, _ := wf.reader.List(nil, nil); writeJSON(w, 200, list); writeJSON(w, 200, workflow.NewCatalogue()); writeJSON(w, 200, runStarted{}) }
+`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leaks, bodies := writeJSONLeaks(map[string]*ast.File{"workflow_clean.go": clean}); len(leaks) != 0 || bodies != 3 {
+		t.Fatalf("the declared bodies are reported as leaks or not seen: %v bodies=%d", leaks, bodies)
+	}
+	for name, source := range cases {
+		file, err := parser.ParseFile(fset, "workflow_mutant.go", "package server\n"+source, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if leaks, _ := writeJSONLeaks(map[string]*ast.File{"workflow_mutant.go": file}); len(leaks) == 0 {
+			t.Errorf("%s: a body leaves the workflow surface and the guard does not notice", name)
+		}
+	}
+	legacy, err := parser.ParseFile(fset, "other.go", `package server
+func handle(w http.ResponseWriter) { writeJSON(w, 200, process.Response{}) }
+`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leaks, _ := writeJSONLeaks(map[string]*ast.File{"other.go": legacy}); len(leaks) == 0 {
+		t.Error("the engine response left the server from a file other than the process handler")
+	}
+}
+
+func TestOnlyTheRunHandlersHandFinishedRunsToTheRecorder(t *testing.T) {
+	t.Parallel()
+
+	var users []string
+	for name, file := range parsePackageSources(t, token.NewFileSet()) {
+		ast.Inspect(file, func(node ast.Node) bool {
+			if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "Finished" {
+				users = append(users, name)
+			}
+			return true
+		})
+	}
+	slices.Sort(users)
+	if want := []string{"process.go", "workflow_runs.go"}; !slices.Equal(users, want) {
+		t.Fatalf("run records are built in %v, want exactly %v: recording belongs to the two top-level run handlers, never to the engine, the task operator or the legacy route", users, want)
 	}
 }
 
