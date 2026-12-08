@@ -1189,6 +1189,7 @@ func TestLoadLANAddrRefusesWhatCannotBeASeparateSpecificListener(t *testing.T) {
 		"wildcard v6":  {"[::]:8080", "wildcard"},
 		"long v6 any":  {"[0:0:0:0:0:0:0:0]:8080", "wildcard"},
 		"no host":      {":8080", "wildcard"},
+		"zoned v6 any": {"[::%1]:8080", "wildcard"},
 		"no port":      {"192.168.178.21", "not host:port"},
 	} {
 		_, enabled, err := loadLANAddr(fixedLookup(validEnv(map[string]string{"PROCESSOR_LAN_ADDR": c.value})), "127.0.0.1:8080")

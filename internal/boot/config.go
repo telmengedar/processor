@@ -175,7 +175,8 @@ func loadLANAddr(lookup lookupFunc, httpAddr string) (string, bool, error) {
 	if err != nil {
 		return "", false, fmt.Errorf("%s is %q, which is not host:port: %w", envLANAddr, addr, err)
 	}
-	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+	unzoned, _, _ := strings.Cut(host, "%")
+	if ip := net.ParseIP(unzoned); host == "" || (ip != nil && ip.IsUnspecified()) {
 		return "", false, fmt.Errorf("%s is %q, a wildcard address; a wildcard bind conflicts with the loopback listener and exposes every interface, so name the one LAN address to serve", envLANAddr, addr)
 	}
 	return addr, true, nil

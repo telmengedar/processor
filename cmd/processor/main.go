@@ -177,16 +177,21 @@ func run(human io.Writer) int {
 		reader.OperatorRoot = operatorProfile.DefinitionRoot
 	}
 	workflowRoutes := workflowapi.New(workflowToken, reader, runs, engine)
-	var lan *endpoint
-	if lanEnabled {
-		lan = listenLAN(lanAddr, composeLANMux(workflowRoutes), logger)
-	}
-	if serveErr := serveAndDrain(ctx, endpoint{ln, composeMux(workflowRoutes, server.NewHandlerWithRuns(ctx, turn, runs, engine))}, lan, runs, logger); serveErr != nil {
+	main, lan := wireEndpoints(ln, lanAddr, lanEnabled, workflowRoutes, server.NewHandlerWithRuns(ctx, turn, runs, engine), logger)
+	if serveErr := serveAndDrain(ctx, main, lan, runs, logger); serveErr != nil {
 		logger.Error("serve", "error", serveErr)
 		return 1
 	}
 
 	return 0
+}
+
+func wireEndpoints(ln net.Listener, lanAddr string, lanEnabled bool, workflowRoutes, legacy http.Handler, logger *slog.Logger) (endpoint, *endpoint) {
+	var lan *endpoint
+	if lanEnabled {
+		lan = listenLAN(lanAddr, composeLANMux(workflowRoutes), logger)
+	}
+	return endpoint{ln, composeMux(workflowRoutes, legacy)}, lan
 }
 
 func composeMux(workflowRoutes, legacy http.Handler) http.Handler {

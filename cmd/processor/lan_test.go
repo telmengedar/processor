@@ -38,6 +38,8 @@ func settle(handler http.Handler, method, path string) int {
 	return response.Code
 }
 
+var bounded = &http.Client{Timeout: 3 * time.Second}
+
 func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
@@ -138,7 +140,7 @@ func TestALANBindFailureIsLoggedAndLoopbackKeepsServing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serveAndDrain(ctx, endpoint{main, mux}, nil, nil, logger) }()
-	response, err := http.Get("http://" + main.Addr().String() + "/health")
+	response, err := bounded.Get("http://" + main.Addr().String() + "/health")
 	if err != nil || response.StatusCode != http.StatusOK {
 		t.Fatalf("loopback /health: %v %v", response, err)
 	}
@@ -160,9 +162,9 @@ func TestBothListenersServeAndOneSignalStopsBoth(t *testing.T) {
 		done <- serveAndDrain(ctx, endpoint{main, answer("main")}, &endpoint{lan, answer("lan")}, nil, quietLogger())
 	}()
 	for listener, want := range map[net.Listener]string{main: "main", lan: "lan"} {
-		response, err := http.Get("http://" + listener.Addr().String() + "/")
+		response, err := bounded.Get("http://" + listener.Addr().String() + "/")
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("the %s listener did not answer: %v", want, err)
 		}
 		body, _ := io.ReadAll(response.Body)
 		response.Body.Close()
@@ -202,7 +204,7 @@ func TestARunInFlightOnTheLANListenerIsDrainedAndRecordedAtShutdown(t *testing.T
 
 	answered := make(chan int, 1)
 	go func() {
-		response, err := http.Get("http://" + lan.Addr().String() + "/")
+		response, err := bounded.Get("http://" + lan.Addr().String() + "/")
 		if err != nil {
 			answered <- -1
 			return
@@ -210,12 +212,22 @@ func TestARunInFlightOnTheLANListenerIsDrainedAndRecordedAtShutdown(t *testing.T
 		response.Body.Close()
 		answered <- response.StatusCode
 	}()
-	<-started
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the LAN handler was never reached")
+	}
 	cancel()
 	time.Sleep(100 * time.Millisecond)
 	close(release)
 
-	if code := <-answered; code != http.StatusOK {
+	var code int
+	select {
+	case code = <-answered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the in-flight LAN request never answered")
+	}
+	if code != http.StatusOK {
 		t.Fatalf("the in-flight LAN request answered %d", code)
 	}
 	if err := <-done; err != nil {
@@ -225,5 +237,40 @@ func TestARunInFlightOnTheLANListenerIsDrainedAndRecordedAtShutdown(t *testing.T
 	defer store.mu.Unlock()
 	if store.written != 1 {
 		t.Fatalf("%d of 1 in-flight LAN run records were written when the service returned", store.written)
+	}
+}
+
+func TestRunFeedsTheLANListenerFromTheLANCompositionOnly(t *testing.T) {
+	var legacyHits, workflowHits []string
+	legacy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		legacyHits = append(legacyHits, r.URL.Path)
+		w.WriteHeader(http.StatusOK)
+	})
+	workflowRoutes := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		workflowHits = append(workflowHits, r.URL.Path)
+		w.WriteHeader(http.StatusTeapot)
+	})
+	main, lan := wireEndpoints(listenLoopback(t), "127.0.0.1:0", true, workflowRoutes, legacy, quietLogger())
+	if lan == nil {
+		t.Fatal("scenario broken: no LAN endpoint was wired")
+	}
+	t.Cleanup(func() { lan.ln.Close() })
+
+	if got := settle(main.handler, http.MethodGet, "/process-runs"); got != http.StatusOK || len(legacyHits) != 1 {
+		t.Fatalf("scenario broken: the main endpoint answered %d with legacy hits %v", got, legacyHits)
+	}
+	if got := settle(lan.handler, http.MethodGet, "/process-runs"); got != http.StatusNotFound {
+		t.Errorf("/process-runs answered %d on the LAN endpoint, want 404", got)
+	}
+	if got := settle(lan.handler, http.MethodGet, "/workflow/x"); got != http.StatusTeapot || len(workflowHits) != 1 {
+		t.Errorf("/workflow/x answered %d on the LAN endpoint with workflow hits %v", got, workflowHits)
+	}
+	if len(legacyHits) != 1 {
+		t.Errorf("the legacy handler was reached from the LAN endpoint: %v", legacyHits)
+	}
+
+	_, disabled := wireEndpoints(listenLoopback(t), "127.0.0.1:0", false, workflowRoutes, legacy, quietLogger())
+	if disabled != nil {
+		t.Error("a LAN endpoint was wired although the LAN listener is disabled")
 	}
 }
