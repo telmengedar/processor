@@ -66,3 +66,29 @@ export function bodyText(body) {
 export function ellipsize(text, length) {
   return text.length > length ? `${text.slice(0, Math.max(0, length - 1))}…` : text;
 }
+
+/**
+ * Formats a duration in milliseconds as milliseconds, seconds or minutes and seconds.
+ * @param ms The duration in milliseconds.
+ */
+export function formatElapsed(ms) {
+  if (typeof ms !== "number" || Number.isNaN(ms)) return "";
+  if (ms < 1000) return `${ms} ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`;
+  return `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
+}
+
+/**
+ * Describes the edge a trace row took: the transition name, predicate and default flag from its context, else the raw context.
+ * @param edge The edge of a trace row, with its context as the JSON text the graph stores.
+ */
+export function edgeText(edge) {
+  let context;
+  try {
+    context = JSON.parse(edge.context);
+  } catch {
+    return edge.context || "unconditional";
+  }
+  if (context === null || typeof context !== "object") return edge.context || "unconditional";
+  return transitionDetail({ name: context.name, when: context.when, default: context.default });
+}

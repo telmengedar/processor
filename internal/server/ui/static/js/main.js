@@ -2,7 +2,8 @@ import { ApiError, createClient } from "./api.js";
 import { mount } from "./dom.js";
 import { parseRoute } from "./router.js";
 import { createTokenStore } from "./token.js";
-import { errorView, laterView, processListView, processView, tokenView, unknownView } from "./views.js";
+import { runsView, runView } from "./runs.js";
+import { errorView, processListView, processView, tokenView, unknownView } from "./views.js";
 
 const app = document.getElementById("app");
 const forget = document.getElementById("forget");
@@ -47,7 +48,7 @@ async function render() {
   const fail = (error) => {
     if (!current()) return;
     if (error instanceof ApiError && error.kind === "unauthorized") showToken("The token was rejected.");
-    else mount(app, errorView(error, route.name === "process" ? "process" : "item", render));
+    else mount(app, errorView(error, route.name === "process" ? "process" : route.name === "run" ? "run" : "item", render));
   };
   const context = { client, fail };
 
@@ -64,8 +65,12 @@ async function render() {
         view = await processView(context, route);
         break;
       case "runs":
+        document.title = `${route.id ? `Runs of process ${route.id}` : "Runs"} · Processor`;
+        view = await runsView(context, route);
+        break;
       case "run":
-        view = laterView();
+        document.title = `Run ${route.runId} · Processor`;
+        view = await runView(context, route);
         break;
       default:
         view = unknownView();

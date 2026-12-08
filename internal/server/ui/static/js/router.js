@@ -1,3 +1,13 @@
+const STATUSES = ["completed", "failed", "unknown"];
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function runFilter(params) {
+  const status = params.get("status") || "";
+  const from = params.get("from") || "";
+  const to = params.get("to") || "";
+  return { status: STATUSES.includes(status) ? status : "", from: DAY.test(from) ? from : "", to: DAY.test(to) ? to : "" };
+}
+
 /**
  * Parses a location hash into a route; the hash never carries the token.
  * @param hash The location hash, with or without the leading number sign.
@@ -11,10 +21,10 @@ export function parseRoute(hash) {
   if (parts.length === 0 || (parts.length === 1 && parts[0] === "processes")) return { name: "processes" };
   if (parts[0] === "processes" && /^[1-9]\d*$/.test(parts[1] || "")) {
     if (parts.length === 2) return { name: "process", id: parts[1], select };
-    if (parts.length === 3 && parts[2] === "runs") return { name: "runs", id: parts[1] };
+    if (parts.length === 3 && parts[2] === "runs") return { name: "runs", id: parts[1], ...runFilter(params) };
   }
-  if (parts.length === 1 && parts[0] === "runs") return { name: "runs", id: "" };
-  if (parts.length === 2 && parts[0] === "runs") return { name: "run", runId: parts[1] };
+  if (parts.length === 1 && parts[0] === "runs") return { name: "runs", id: "", ...runFilter(params) };
+  if (parts.length === 2 && parts[0] === "runs") return { name: "run", runId: parts[1], step: /^[1-9]\d*$/.test(params.get("step") || "") ? params.get("step") : "" };
   return { name: "unknown" };
 }
 
@@ -26,4 +36,27 @@ export function parseRoute(hash) {
 export function processHash(id, select = "") {
   const base = `#/processes/${id}`;
   return select ? `${base}?select=${encodeURIComponent(select)}` : base;
+}
+
+/**
+ * Builds the hash for a runs list, optionally narrowed to a process and filtered.
+ * @param id The process id, empty for all runs.
+ * @param filter The status and the from and to days; empty values are left out.
+ */
+export function runsHash(id, filter = {}) {
+  const base = id ? `#/processes/${id}/runs` : "#/runs";
+  const params = new URLSearchParams();
+  for (const key of ["status", "from", "to"]) if (filter[key]) params.set(key, filter[key]);
+  const query = params.toString();
+  return query ? `${base}?${query}` : base;
+}
+
+/**
+ * Builds the hash for a run, optionally with a selected trace ordinal.
+ * @param runId The run id.
+ * @param step The trace ordinal to select, empty for none.
+ */
+export function runHash(runId, step = "") {
+  const base = `#/runs/${encodeURIComponent(runId)}`;
+  return step ? `${base}?step=${step}` : base;
 }

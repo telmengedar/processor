@@ -119,5 +119,11 @@ export function createClient({ fetch, tokenStore }) {
     process(id) {
       return request(`processes/${encodeURIComponent(id)}`, {}, tokenStore.get());
     },
+    runs({ count = 20, cursor, process, status, from, to } = {}) {
+      return request("runs", { count, continue: cursor, process, status, from, to }, tokenStore.get());
+    },
+    run(runId) {
+      return request(`runs/${encodeURIComponent(runId)}`, {}, tokenStore.get());
+    },
   };
 }

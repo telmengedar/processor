@@ -334,11 +334,6 @@ export async function processView({ client }, route) {
   return h("section", {}, head, layoutRoot);
 }
 
-/** The placeholder for the run screens, which a later unit delivers. */
-export function laterView() {
-  return h("section", { class: "notice" }, h("h2", {}, "Runs are not available in this version"), h("p", {}, "The run screens arrive in a later release."), h("p", {}, h("a", { href: "#/processes" }, "Back to the processes")));
-}
-
 /** The view for an unknown route. */
 export function unknownView() {
   return h("section", { class: "notice" }, h("h2", {}, "Page not found"), h("p", {}, h("a", { href: "#/processes" }, "Go to the processes")));
