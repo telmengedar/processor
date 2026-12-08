@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1373,21 +1374,28 @@ func TestARunWithTooLittleTimeLeftForAJudgementCallIsNotFiledAsAModelFailure(t *
 	}
 }
 
-func workflowRegistrations(files map[string]*ast.File) []string {
+var workflowPrefix = regexp.MustCompile(`(^|\s)/workflow`)
+
+func workflowMentions(files map[string]*ast.File) []string {
 	var found []string
 	for name, file := range files {
+		for _, spec := range file.Imports {
+			if path, _ := strconv.Unquote(spec.Path.Value); strings.Contains(path, "workflowapi") {
+				found = append(found, name+" imports "+path)
+			}
+		}
 		ast.Inspect(file, func(node ast.Node) bool {
-			call, ok := node.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
+			if call, ok := node.(*ast.CallExpr); ok && len(call.Args) > 0 {
+				if method, ok := call.Fun.(*ast.SelectorExpr); ok && (method.Sel.Name == "Handle" || method.Sel.Name == "HandleFunc") {
+					if _, readable := stringValueOf(call.Args[0]); !readable {
+						found = append(found, fmt.Sprintf("%s registers a pattern the guard cannot read", name))
+					}
+				}
 			}
-			method, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || method.Sel.Name != "Handle" && method.Sel.Name != "HandleFunc" {
-				return true
-			}
-			pattern, literal := stringValueOf(call.Args[0])
-			if !literal || strings.Contains(pattern, "workflow") {
-				found = append(found, fmt.Sprintf("%s %s(%q)", name, method.Sel.Name, pattern))
+			if literal, ok := node.(*ast.BasicLit); ok && literal.Kind == token.STRING {
+				if value, err := strconv.Unquote(literal.Value); err == nil && workflowPrefix.MatchString(value) {
+					found = append(found, fmt.Sprintf("%s has the literal %q", name, value))
+				}
 			}
 			return true
 		})
@@ -1396,23 +1404,107 @@ func workflowRegistrations(files map[string]*ast.File) []string {
 	return found
 }
 
-func TestTheServerRegistersExactlyOneWorkflowMount(t *testing.T) {
+func requestURIReads(files map[string]*ast.File) []string {
+	var found []string
+	for name, file := range files {
+		var stack []ast.Node
+		ast.Inspect(file, func(node ast.Node) bool {
+			if node == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			stack = append(stack, node)
+			selector, ok := node.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			switch selector.Sel.Name {
+			case "RequestURI":
+				found = append(found, name+" reads RequestURI")
+			case "URL":
+				queried := false
+				if len(stack) >= 3 {
+					outer, isSelector := stack[len(stack)-2].(*ast.SelectorExpr)
+					call, isCall := stack[len(stack)-3].(*ast.CallExpr)
+					queried = isSelector && isCall && outer.X == selector && outer.Sel.Name == "Query" && call.Fun == outer
+				}
+				if !queried {
+					found = append(found, name+" reads the request URL other than through Query")
+				}
+			}
+			return true
+		})
+	}
+	slices.Sort(found)
+	return found
+}
+
+func TestTheServerDecidesNothingFromTheRequestPathOutsideItsPatterns(t *testing.T) {
 	t.Parallel()
 
-	got := workflowRegistrations(parsePackageSources(t, token.NewFileSet()))
-	if want := []string{`routes.go Handle("/workflow/")`}; !slices.Equal(got, want) {
-		t.Fatalf("routes under /workflow/ or with a pattern the guard cannot read: %v, want exactly %v", got, want)
+	files := parsePackageSources(t, token.NewFileSet())
+	queries := 0
+	ast.Inspect(files["routes.go"], func(node ast.Node) bool {
+		if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "Query" {
+			queries++
+		}
+		return true
+	})
+	if queries == 0 {
+		t.Fatal("scenario broken: the verbose query is no longer read in routes.go")
+	}
+	if got := requestURIReads(files); len(got) != 0 {
+		t.Fatalf("the server reads the request path, a second routing view: %v", got)
 	}
 	for name, source := range map[string]string{
-		"a legacy route beside the mount": `mux.HandleFunc("GET /workflow/teapot", h)`,
-		"a pattern built at run time":     `mux.HandleFunc(prefix+name, h)`,
-		"a second mount":                  `mux.Handle("/workflow/extra/", h)`,
+		"decoded path against a split literal": `func f(r *http.Request) bool { return r.URL.Path == "/work"+"flow/teapot" }`,
+		"raw path":                             `func f(r *http.Request) string { return r.URL.RawPath }`,
+		"escaped path":                         `func f(r *http.Request) string { return r.URL.EscapedPath() }`,
+		"url string":                           `func f(r *http.Request) string { return r.URL.String() }`,
+		"request uri":                          `func f(r *http.Request) string { return r.RequestURI }`,
+		"url bound to a name":                  `func f(r *http.Request) { u := r.URL; _ = u.Path }`,
+		"url passed on":                        `func f(r *http.Request) { g(r.URL) }`,
+		"query result discarded of a copy":     `func f(r *http.Request) { _ = r.URL.Query }`,
 	} {
-		file, err := parser.ParseFile(token.NewFileSet(), "mutant.go", "package server\nfunc f() { "+source+" }", 0)
+		file, err := parser.ParseFile(token.NewFileSet(), "mutant.go", "package server\n"+source, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(requestURIReads(map[string]*ast.File{"mutant.go": file})) == 0 {
+			t.Errorf("%s: not noticed", name)
+		}
+	}
+	clean, err := parser.ParseFile(token.NewFileSet(), "clean.go", "package server\nfunc f(r *http.Request) { _ = r.URL.Query()[0] }", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := requestURIReads(map[string]*ast.File{"clean.go": clean}); len(got) != 0 {
+		t.Fatalf("a query read is reported: %v", got)
+	}
+}
+
+func TestTheServerNeitherImportsNorMentionsTheWorkflowAPI(t *testing.T) {
+	t.Parallel()
+
+	files := parsePackageSources(t, token.NewFileSet())
+	if _, ok := files["routes.go"]; !ok {
+		t.Fatal("scenario broken: routes.go was not read")
+	}
+	if got := workflowMentions(files); len(got) != 0 {
+		t.Fatalf("the server reaches the workflow API or its prefix: %v", got)
+	}
+	for name, source := range map[string]string{
+		"a mount":                     `func f(mux *http.ServeMux) { mux.Handle("/workflow/", nil) }`,
+		"a method pattern":            `func f(mux *http.ServeMux) { mux.HandleFunc("GET /workflow/teapot", nil) }`,
+		"a pattern built at run time": `func f(mux *http.ServeMux) { mux.Handle(strings.Join([]string{"", "workflow", ""}, "/"), nil) }`,
+		"an interception":             `func f(r *http.Request) bool { return r.URL.Path == "/workflow/teapot" }`,
+		"an import of the package":    "import _ \"github.com/telmengedar/processor/internal/server/workflowapi\"",
+	} {
+		file, err := parser.ParseFile(token.NewFileSet(), "mutant.go", "package server\n"+source, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(workflowRegistrations(map[string]*ast.File{"mutant.go": file})) == 0 {
+		if len(workflowMentions(map[string]*ast.File{"mutant.go": file})) == 0 {
 			t.Errorf("%s: not noticed", name)
 		}
 	}

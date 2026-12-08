@@ -171,24 +171,39 @@ func TestTheCodeListIsTheDeclaredInventory(t *testing.T) {
 		want string
 	}{
 		{APIUnavailable, "workflow_api_unavailable"}, {Unauthorized, "unauthorized"}, {NotFound, "not_found"}, {InvalidRequest, "invalid_request"},
-		{GraphUnavailable, "graph_unavailable"}, {ExportFailed, "export_failed"}, {RunsUnavailable, "runs_unavailable"},
+		{GraphUnavailable, "graph_unavailable"}, {ExportFailed, "export_failed"}, {RunsUnavailable, "runs_unavailable"}, {internalError, "internal_error"},
 	}
-	if declared != len(cases) || len(codeNames) != len(cases) {
-		t.Fatalf("%d codes declared and %d names for %d expected: a new code belongs in the design's error section and in this list", declared, len(codeNames), len(cases))
+	if declared != len(cases) || len(codeNames) != len(cases)+1 {
+		t.Fatalf("%d codes declared and %d names for %d expected plus the unset slot: a new code belongs in the design's error section and in this list", declared, len(codeNames), len(cases))
 	}
 	for _, c := range cases {
+		if c.code.index == 0 {
+			t.Errorf("%q is declared with the unset index", c.want)
+		}
 		if got := codeNames[c.code.index]; got != c.want {
 			t.Errorf("code %d names %q, want %q", c.code.index, got, c.want)
 		}
 	}
+	if codeNames[0] != "" {
+		t.Errorf("the unset index names %q", codeNames[0])
+	}
 }
 
-func TestTheZeroCodeIsAListedCode(t *testing.T) {
+func TestAnUnsetCodeAnswers500InternalErrorWhateverStatusTheHandlerChose(t *testing.T) {
 	t.Parallel()
 
-	body := string(Fail(http.StatusTeapot, Code{}, "x").Body())
-	if want := `{"error":{"code":"workflow_api_unavailable","message":"x"}}` + "\n"; body != want {
-		t.Fatalf("zero code answered %q, want %q", body, want)
+	const want = `{"error":{"code":"internal_error","message":"a handler produced no error code"}}` + "\n"
+	for _, status := range []int{http.StatusTeapot, http.StatusNotFound, http.StatusOK, http.StatusBadGateway, http.StatusInternalServerError} {
+		var unset Code
+		for name, code := range map[string]Code{"zero literal": {}, "zero variable": unset} {
+			reply := Fail(status, code, "handler text")
+			if reply.Status() != http.StatusInternalServerError || string(reply.Body()) != want {
+				t.Errorf("%s with status %d answered %d %q, want 500 %q", name, status, reply.Status(), reply.Body(), want)
+			}
+		}
+	}
+	if reply := Fail(http.StatusNotFound, NotFound, "x"); reply.Status() != http.StatusNotFound || strings.Contains(string(reply.Body()), "internal_error") {
+		t.Fatalf("a set code is answered as unset: %d %q", reply.Status(), reply.Body())
 	}
 }
 

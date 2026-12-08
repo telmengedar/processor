@@ -19,6 +19,7 @@ import (
 	"github.com/telmengedar/processor/internal/ports"
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/server"
+	"github.com/telmengedar/processor/internal/server/workflowapi"
 	"github.com/telmengedar/processor/internal/systemtext"
 	"github.com/telmengedar/processor/internal/workflow"
 	"github.com/telmengedar/processor/internal/workspace"
@@ -168,12 +169,19 @@ func run(human io.Writer) int {
 	if operatorEnabled {
 		reader.OperatorRoot = operatorProfile.DefinitionRoot
 	}
-	if serveErr := serveAndDrain(ctx, ln, server.NewHandlerWithWorkflow(ctx, turn, server.NewWorkflow(workflowToken, reader, runs), engine), runs, logger); serveErr != nil {
+	if serveErr := serveAndDrain(ctx, ln, composeMux(workflowapi.New(workflowToken, reader, runs, engine), server.NewHandlerWithRuns(ctx, turn, runs, engine)), runs, logger); serveErr != nil {
 		logger.Error("serve", "error", serveErr)
 		return 1
 	}
 
 	return 0
+}
+
+func composeMux(workflowRoutes, legacy http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/workflow/", workflowRoutes)
+	mux.Handle("/", legacy)
+	return mux
 }
 
 func serveAndDrain(ctx context.Context, ln net.Listener, handler http.Handler, runs *workflow.Runs, logger *slog.Logger) error {

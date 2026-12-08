@@ -37,7 +37,7 @@ func argumentNames(t *testing.T, fn *ast.FuncDecl, pkg, callee string) []string 
 	return names
 }
 
-func TestRunDrainsTheSameRunStoreTheWorkflowRoutesRecordInto(t *testing.T) {
+func TestRunDrainsTheSameRunStoreBothRunRoutesRecordInto(t *testing.T) {
 	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -51,12 +51,13 @@ func TestRunDrainsTheSameRunStoreTheWorkflowRoutesRecordInto(t *testing.T) {
 	if run == nil {
 		t.Fatal("scenario broken: main.go has no run function")
 	}
-	workflow := argumentNames(t, run, "server", "NewWorkflow")
+	api := argumentNames(t, run, "workflowapi", "New")
+	legacy := argumentNames(t, run, "server", "NewHandlerWithRuns")
 	drain := argumentNames(t, run, "", "serveAndDrain")
-	if len(workflow) != 3 || len(drain) != 5 {
-		t.Fatalf("scenario broken: NewWorkflow takes %v and serveAndDrain takes %v", workflow, drain)
+	if len(api) != 4 || len(legacy) < 3 || len(drain) != 5 {
+		t.Fatalf("scenario broken: workflowapi.New takes %v, NewHandlerWithRuns takes %v and serveAndDrain takes %v", api, legacy, drain)
 	}
-	if workflow[2] == "" || drain[3] != workflow[2] {
-		t.Fatalf("serveAndDrain drains %q while the workflow routes record into %q: records queued at shutdown would be lost", drain[3], workflow[2])
+	if api[2] == "" || drain[3] != api[2] || legacy[2] != api[2] {
+		t.Fatalf("serveAndDrain drains %q, the workflow routes record into %q and /process-runs into %q: records queued at shutdown would be lost", drain[3], api[2], legacy[2])
 	}
 }

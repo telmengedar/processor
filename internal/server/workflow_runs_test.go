@@ -120,8 +120,7 @@ func spinProcess(t *testing.T, g *workflowGraph) int64 {
 }
 
 func runsHandler(g *workflowGraph, runs *workflow.Runs) http.Handler {
-	wf := NewWorkflow(workflowToken, &workflow.Reader{Graph: g, Lister: g}, runs)
-	return NewHandlerWithWorkflow(context.Background(), &loop.Turn{}, wf, &process.Engine{Graph: g})
+	return composed(g, workflowToken, runs, &loop.Turn{}, &process.Engine{Graph: g})
 }
 
 var elapsedField = regexp.MustCompile(`"elapsedMs":\d+`)
@@ -341,9 +340,8 @@ func TestALegacyRunLeavesNoRunRecord(t *testing.T) {
 	g := newWorkflowGraph()
 	store := &runStore{}
 	runs := workflow.NewRuns(store, 77, nil)
-	wf := NewWorkflow(workflowToken, &workflow.Reader{Graph: g, Lister: g}, runs)
 	turn := newTestTurn(stubGraph{anchor: loop.Anchor{ID: 42, Type: "documentation", Name: "Subject", Substance: "anchor body"}, found: true})
-	h := NewHandlerWithWorkflow(context.Background(), turn, wf, &process.Engine{Graph: g})
+	h := composed(g, workflowToken, runs, turn, &process.Engine{Graph: g})
 	if got := post(h, "/runs", "", `{"input":"hello","subject":42}`); got.Code != http.StatusOK {
 		t.Fatalf("scenario broken: /runs answered %d %s", got.Code, got.Body.String())
 	}
