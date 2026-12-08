@@ -37,8 +37,14 @@ func (g *memGraph) Node(_ context.Context, id int64, _ loop.Filter) (loop.Anchor
 func (g *memGraph) Recall(context.Context, loop.RecallRequest) ([]loop.Candidate, error) {
 	return nil, nil
 }
-func (g *memGraph) FindNodes(context.Context, string, string) ([]loop.Anchor, error) {
-	return nil, nil
+func (g *memGraph) FindNodes(_ context.Context, name, nodeType string) ([]loop.Anchor, error) {
+	var found []loop.Anchor
+	for _, n := range g.nodes {
+		if n.Name == name && n.Type == nodeType {
+			found = append(found, n)
+		}
+	}
+	return found, nil
 }
 func (g *memGraph) Links(_ context.Context, id int64) ([]process.Edge, error) {
 	if g.failLinks {

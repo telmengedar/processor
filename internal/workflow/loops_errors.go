@@ -24,14 +24,25 @@ func (e *RevisionConflict) Error() string {
 // PublicationFailure reports a publication that stopped before it was acknowledged, with the node ids it left behind; the loop's pointer has not moved unless the final write landed and its answer was lost.
 type PublicationFailure struct {
 	Unverified bool
+	NoFreeName bool
 	Allocated  []int64
 }
 
 func (e *PublicationFailure) Error() string {
+	if e.NoFreeName {
+		return "no free revision name was found"
+	}
 	if e.Unverified {
 		return "the published revision did not load"
 	}
 	return "the publication stopped before it was complete"
+}
+
+// RevisionInLoop reports an adoption of a revision that another loop's history already lists.
+type RevisionInLoop struct{ Loop int64 }
+
+func (e *RevisionInLoop) Error() string {
+	return fmt.Sprintf("the revision is already a member of loop %d", e.Loop)
 }
 
 // Invalid reports a Blueprint that validation refused.

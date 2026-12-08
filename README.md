@@ -44,7 +44,7 @@ read one with its history and the loader's verdict on its current revision, and 
 `PUT /workflow/loops/{id}/current` points the loop back at an earlier revision. Both writes carry the `baseRevision` they were made from
 and answer `409 revision_conflict` with the loop's actual current revision when it has moved; a Blueprint that does not validate answers `422`
 with the validation result, and a publication that stops part-way answers `502` naming the nodes it left behind; the loop stays unchanged unless its final write landed unanswered, which a retry on the old base reveals as `409 revision_conflict`.
-Publishing never changes a revision a caller already runs by `processId`, revisions of the task operator cannot be adopted, and without the root these routes answer `503`.
+Publishing never changes a revision a caller already runs by `processId`, revisions of the task operator cannot be adopted, a revision another loop already lists answers `409 revision_in_loop`, and without the root these routes answer `503`.
 
 With `PROCESSOR_WORKFLOW_ROOT` set to a graph node id, every top-level `POST /process-runs` run is recorded under that
 node as a `process-run` node linked to the process revision that ran, written by one background writer after the

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -37,8 +38,26 @@ func allocated(p process.Publication) []int64 {
 	return ids
 }
 
+func (l *Loops) freeRevisionName(ctx context.Context, loopName string, from int) (string, error) {
+	for k := from; k < from+maxRevisionNames; k++ {
+		name := fmt.Sprintf("%s \u00b7 r%d", loopName, k)
+		taken, err := l.Store.FindNodes(ctx, name, "process")
+		if err != nil {
+			return "", ErrGraphUnavailable
+		}
+		if len(taken) == 0 {
+			return name, nil
+		}
+	}
+	return "", &PublicationFailure{NoFreeName: true}
+}
+
 func (l *Loops) publishRevision(ctx context.Context, loopName string, number int, b process.Blueprint, base int64, note string) (revision, error) {
-	b.Name = fmt.Sprintf("%s \u00b7 r%d", loopName, number)
+	name, err := l.freeRevisionName(ctx, loopName, number)
+	if err != nil {
+		return revision{}, err
+	}
+	b.Name = name
 	validation := Validate(ctx, b)
 	if !validation.Valid {
 		return revision{}, &Invalid{Validation: validation}
@@ -65,7 +84,33 @@ func (l *Loops) adopt(ctx context.Context, id int64, note string) (revision, err
 	if checked.Integrity.Status != statusLoadable {
 		return revision{}, &Rejected{Message: "the revision does not load now"}
 	}
+	if err := l.ensureUnowned(ctx, id); err != nil {
+		return revision{}, err
+	}
 	return revision{identity: checked.Process, record: HistoryRecord{Revision: id, Name: checked.Process.Name, CreatedAt: now(), Note: note}, warnings: []Finding{}}, nil
+}
+
+func (l *Loops) ensureUnowned(ctx context.Context, revisionID int64) error {
+	edges, err := l.Store.Links(ctx, revisionID)
+	if err != nil {
+		return ErrGraphUnavailable
+	}
+	for _, edge := range edges {
+		if edge.Target != revisionID || edge.Context != "revision" {
+			continue
+		}
+		body, _, err := l.read(ctx, edge.Source)
+		if errors.Is(err, ErrLoopNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if hasRevision(body, revisionID) {
+			return &RevisionInLoop{Loop: edge.Source}
+		}
+	}
+	return nil
 }
 
 func (l *Loops) link(ctx context.Context, source, target int64, verb string) error {

@@ -3,11 +3,13 @@ package workflow_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/workflow"
 )
@@ -717,5 +719,186 @@ func TestRenamingALoopWhileCreatingOneWithThatNameAdmitsExactlyOne(t *testing.T)
 	}
 	if renameErr != nil || !errors.Is(createErr, workflow.ErrNameTaken) || named != 1 {
 		t.Fatalf("rename %v create %v: %d loops named %q", renameErr, createErr, named, taken)
+	}
+}
+
+func plantProcess(g *loopGraph, id int64, name string) {
+	g.nodes[id] = loop.Anchor{ID: id, Type: "process", Name: name}
+}
+
+func requireLoadByName(t *testing.T, g *loopGraph, name string, want int64) {
+	t.Helper()
+	snapshot, err := process.Load(context.Background(), g, process.Request{Process: name})
+	if err != nil || snapshot.ID != want {
+		t.Fatalf("loading %q: %v, want revision %d", name, err, want)
+	}
+}
+
+func TestPublishingAfterAFailedPublicationMintsANameLoadResolvesToTheNewRevision(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	created := createLoop(t, loops, "Chat", retryBlueprint(t))
+	g.calls = map[string]int{}
+	g.failAt["link"] = 1
+	var failure *workflow.PublicationFailure
+	_, err := loops.Publish(context.Background(), created.Loop.ID, workflow.NewRevision{BaseRevision: created.Revision.ID, Blueprint: retryBlueprint(t)})
+	if !errors.As(err, &failure) || len(failure.Allocated) == 0 {
+		t.Fatalf("scenario broken: %v", err)
+	}
+	orphan := "Chat \u00b7 r2"
+	if found, _ := g.FindNodes(context.Background(), orphan, "process"); len(found) != 1 {
+		t.Fatalf("scenario broken: %d nodes named %q", len(found), orphan)
+	}
+	next, err := loops.Publish(context.Background(), created.Loop.ID, workflow.NewRevision{BaseRevision: created.Revision.ID, Blueprint: retryBlueprint(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name := g.nodes[next.Revision.ID].Name; name == orphan {
+		t.Fatalf("the minted name %q repeats the orphan's", name)
+	}
+	requireLoadByName(t, g, g.nodes[next.Revision.ID].Name, next.Revision.ID)
+}
+
+func TestCreatingALoopWhoseNameAnOldRevisionStillCarriesMintsAFreshRevisionName(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	old := createLoop(t, loops, "Chat", retryBlueprint(t))
+	renamed := "Renamed"
+	if _, err := loops.Patch(context.Background(), old.Loop.ID, workflow.LoopPatch{Name: &renamed}); err != nil {
+		t.Fatal(err)
+	}
+	if g.nodes[old.Revision.ID].Name != "Chat \u00b7 r1" {
+		t.Fatal("scenario broken: the old revision lost its name")
+	}
+	fresh := createLoop(t, loops, "Chat", retryBlueprint(t))
+	name := g.nodes[fresh.Revision.ID].Name
+	if name == "Chat \u00b7 r1" {
+		t.Fatalf("the minted name %q repeats the old revision's", name)
+	}
+	requireLoadByName(t, g, name, fresh.Revision.ID)
+}
+
+func TestCreatingALoopAgainAfterAFailedCreationMintsANameLoadResolvesToTheNewRevision(t *testing.T) {
+	t.Parallel()
+	probe := newLoopGraph()
+	createLoop(t, newLoops(probe, nil, nil), "Chat", retryBlueprint(t))
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	g.failAt["link"] = probe.calls["link"]
+	b := retryBlueprint(t)
+	if _, err := loops.Create(context.Background(), workflow.NewLoop{Name: "Chat", Blueprint: &b}); err == nil {
+		t.Fatal("scenario broken: the creation succeeded")
+	}
+	if found, _ := g.FindNodes(context.Background(), "Chat \u00b7 r1", "process"); len(found) != 1 {
+		t.Fatalf("scenario broken: %d orphans named r1", len(found))
+	}
+	again := createLoop(t, loops, "Chat", retryBlueprint(t))
+	name := g.nodes[again.Revision.ID].Name
+	if name == "Chat \u00b7 r1" {
+		t.Fatalf("the minted name %q repeats the orphan's", name)
+	}
+	requireLoadByName(t, g, name, again.Revision.ID)
+}
+
+func TestCreatingALoopSkipsRevisionNamesAForeignProcessAlreadyCarries(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	plantProcess(g, 7, "Chat \u00b7 r1")
+	created := createLoop(t, newLoops(g, nil, nil), "Chat", retryBlueprint(t))
+	if name := g.nodes[created.Revision.ID].Name; name != "Chat \u00b7 r2" {
+		t.Fatalf("minted %q", name)
+	}
+	requireLoadByName(t, g, "Chat \u00b7 r2", created.Revision.ID)
+}
+
+func TestCreatingALoopWithAllRevisionNamesTakenWritesNothingAndReportsAnIncompletePublication(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	for k := range 32 {
+		plantProcess(g, int64(k+1), fmt.Sprintf("Chat \u00b7 r%d", k+1))
+	}
+	before, _ := g.snapshot()
+	g.calls = map[string]int{}
+	b := retryBlueprint(t)
+	_, err := newLoops(g, nil, nil).Create(context.Background(), workflow.NewLoop{Name: "Chat", Blueprint: &b})
+	var failure *workflow.PublicationFailure
+	after, _ := g.snapshot()
+	if !errors.As(err, &failure) || failure.Unverified || len(failure.Allocated) != 0 || len(after) != len(before) || g.calls["create"] != 0 || g.calls["content"] != 0 || g.calls["link"] != 0 {
+		t.Fatalf("%v %+v: %d nodes became %d, calls %v", err, failure, len(before), len(after), g.calls)
+	}
+}
+
+func TestCreatingALoopWithTheLastOfThirtyTwoRevisionNamesFreeUsesIt(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	for k := range 31 {
+		plantProcess(g, int64(k+1), fmt.Sprintf("Chat \u00b7 r%d", k+1))
+	}
+	created := createLoop(t, newLoops(g, nil, nil), "Chat", retryBlueprint(t))
+	if name := g.nodes[created.Revision.ID].Name; name != "Chat \u00b7 r32" {
+		t.Fatalf("minted %q", name)
+	}
+}
+
+func TestAnOutageWhileLookingUpARevisionNameIsAGraphOutageAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	created := createLoop(t, loops, "Chat", retryBlueprint(t))
+	g.failFind = true
+	before, _ := g.snapshot()
+	_, err := loops.Publish(context.Background(), created.Loop.ID, workflow.NewRevision{BaseRevision: created.Revision.ID, Blueprint: retryBlueprint(t)})
+	after, _ := g.snapshot()
+	if !errors.Is(err, workflow.ErrGraphUnavailable) || len(after) != len(before) {
+		t.Fatalf("%v, %d nodes became %d", err, len(before), len(after))
+	}
+}
+
+func TestAdoptingARevisionAnotherLoopListsIsRefusedAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	owner := createLoop(t, loops, "Chat", retryBlueprint(t))
+	before, beforeEdges := g.snapshot()
+	adopt := owner.Revision.ID
+	_, err := loops.Create(context.Background(), workflow.NewLoop{Name: "Other", Adopt: &adopt})
+	var owned *workflow.RevisionInLoop
+	after, afterEdges := g.snapshot()
+	if !errors.As(err, &owned) || owned.Loop != owner.Loop.ID || len(after) != len(before) || len(afterEdges) != len(beforeEdges) {
+		t.Fatalf("%v: %d nodes became %d, %d edges became %d", err, len(before), len(after), len(beforeEdges), len(afterEdges))
+	}
+	view, err := loops.Get(context.Background(), owner.Loop.ID)
+	if err != nil || view.Current.ID != owner.Revision.ID || len(view.History) != 1 {
+		t.Fatalf("%+v %v", view, err)
+	}
+}
+
+func TestAdoptingARevisionOnlyAnOrphanedRevisionEdgePointsAtSucceeds(t *testing.T) {
+	t.Parallel()
+	probe := newLoopGraph()
+	probeLoops := newLoops(probe, nil, nil)
+	first := createLoop(t, probeLoops, "Chat", retryBlueprint(t))
+	probe.calls = map[string]int{}
+	if _, err := probeLoops.Publish(context.Background(), first.Loop.ID, workflow.NewRevision{BaseRevision: first.Revision.ID, Blueprint: retryBlueprint(t)}); err != nil {
+		t.Fatal(err)
+	}
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	created := createLoop(t, loops, "Chat", retryBlueprint(t))
+	g.calls = map[string]int{}
+	g.failAt["content"] = probe.calls["content"]
+	if _, err := loops.Publish(context.Background(), created.Loop.ID, workflow.NewRevision{BaseRevision: created.Revision.ID, Blueprint: retryBlueprint(t)}); err == nil {
+		t.Fatal("scenario broken: the publication succeeded")
+	}
+	_, edges := g.snapshot()
+	orphan := g.nodesNamed("Chat \u00b7 r2")
+	if len(orphan) != 1 || !hasEdge(edges, created.Loop.ID, orphan[0], "revision") {
+		t.Fatalf("scenario broken: orphan %v, edges %+v", orphan, edges)
+	}
+	adopted, err := loops.Create(context.Background(), workflow.NewLoop{Name: "Other", Adopt: &orphan[0]})
+	if err != nil || adopted.Loop.Current.ID != orphan[0] {
+		t.Fatalf("%+v %v", adopted, err)
 	}
 }

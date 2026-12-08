@@ -173,7 +173,7 @@ func TestTheCodeListIsTheDeclaredInventory(t *testing.T) {
 		{APIUnavailable, "workflow_api_unavailable"}, {Unauthorized, "unauthorized"}, {NotFound, "not_found"}, {InvalidRequest, "invalid_request"},
 		{GraphUnavailable, "graph_unavailable"}, {ExportFailed, "export_failed"}, {RunsUnavailable, "runs_unavailable"}, {LoopsUnavailable, "loops_unavailable"},
 		{LoopNameTaken, "loop_name_taken"}, {RevisionConflict, "revision_conflict"}, {OperatorManaged, "operator_managed"}, {PublicationIncomplete, "publication_incomplete"},
-		{PublicationUnverified, "publication_unverified"}, {internalError, "internal_error"},
+		{PublicationUnverified, "publication_unverified"}, {RevisionInLoop, "revision_in_loop"}, {internalError, "internal_error"},
 	}
 	if declared != len(cases) || len(codeNames) != len(cases)+1 {
 		t.Fatalf("%d codes declared and %d names for %d expected plus the unset slot: a new code belongs in the design's error section and in this list", declared, len(codeNames), len(cases))

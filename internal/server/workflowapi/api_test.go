@@ -194,6 +194,7 @@ func TestFailuresCarryTheirOwnStatusCodeAndMessage(t *testing.T) {
 		{"adoption target not found", func() (int, []byte) { r := loopFailure(workflow.ErrNotFound); return r.Status(), r.Body() }, 404, "not_found", "the process was not found"},
 		{"loop name taken", func() (int, []byte) { r := loopFailure(workflow.ErrNameTaken); return r.Status(), r.Body() }, 409, "loop_name_taken", "another loop carries this name"},
 		{"operator revision", func() (int, []byte) { r := loopFailure(workflow.ErrOperatorManaged); return r.Status(), r.Body() }, 409, "operator_managed", "the revision belongs to the task operator"},
+		{"revision owned by a loop", func() (int, []byte) { r := loopFailure(&workflow.RevisionInLoop{Loop: 5}); return r.Status(), r.Body() }, 409, "revision_in_loop", "the revision is already a member of loop 5"},
 		{"stale base", func() (int, []byte) {
 			r := loopFailure(&workflow.RevisionConflict{Current: 9})
 			return r.Status(), r.Body()

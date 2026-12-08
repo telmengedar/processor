@@ -14,7 +14,10 @@ import (
 // LoopNodeType is the graph node type every loop is filed as.
 const LoopNodeType = "process-loop"
 
-const namePageSize = 100
+const (
+	namePageSize     = 100
+	maxRevisionNames = 32
+)
 
 // LoopQuery selects one page of loop nodes under a root by exact name.
 type LoopQuery struct {

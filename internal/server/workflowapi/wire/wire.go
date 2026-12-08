@@ -12,7 +12,7 @@ import (
 // Code is one of the closed list of error codes; its zero value is unset and answers as an internal error.
 type Code struct{ index uint8 }
 
-var codeNames = [...]string{"", "workflow_api_unavailable", "unauthorized", "not_found", "invalid_request", "graph_unavailable", "export_failed", "runs_unavailable", "loops_unavailable", "loop_name_taken", "revision_conflict", "operator_managed", "publication_incomplete", "publication_unverified", "internal_error"}
+var codeNames = [...]string{"", "workflow_api_unavailable", "unauthorized", "not_found", "invalid_request", "graph_unavailable", "export_failed", "runs_unavailable", "loops_unavailable", "loop_name_taken", "revision_conflict", "operator_managed", "publication_incomplete", "publication_unverified", "revision_in_loop", "internal_error"}
 
 var (
 	// APIUnavailable answers every route while no credential is configured.
@@ -42,7 +42,10 @@ var (
 	// PublicationUnverified answers a published revision the loader did not accept; the loop is unchanged.
 	PublicationUnverified = Code{13}
 
-	internalError = Code{14}
+	// RevisionInLoop answers an attempt to adopt a revision that another loop already lists in its history.
+	RevisionInLoop = Code{14}
+
+	internalError = Code{15}
 )
 
 // RunStarted is the body of a started run.

@@ -25,6 +25,7 @@ type loopGraph struct {
 	silentAt  map[string]int
 	discarded []int64
 	fuzzy     bool
+	failFind  bool
 	pageCap   int
 	hold      func(op string, id int64)
 }
@@ -131,6 +132,33 @@ func (g *loopGraph) ListLoops(_ context.Context, q workflow.LoopQuery) (workflow
 		page.Continue = &end
 	}
 	return page, nil
+}
+
+func (g *loopGraph) FindNodes(ctx context.Context, name, nodeType string) ([]loop.Anchor, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failFind {
+		return nil, errors.New("outage")
+	}
+	return g.memGraph.FindNodes(ctx, name, nodeType)
+}
+
+func (g *loopGraph) nodesNamed(name string) []int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var ids []int64
+	for id, n := range g.nodes {
+		if n.Name == name {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func (g *loopGraph) Links(ctx context.Context, id int64) ([]process.Edge, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.memGraph.Links(ctx, id)
 }
 
 func (g *loopGraph) Node(ctx context.Context, id int64, f loop.Filter) (loop.Anchor, bool, error) {

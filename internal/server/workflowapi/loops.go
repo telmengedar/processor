@@ -19,6 +19,7 @@ func loopFailure(err error) wire.Reply {
 	var incomplete *workflow.PublicationFailure
 	var invalid *workflow.Invalid
 	var rejected *workflow.Rejected
+	var owned *workflow.RevisionInLoop
 	switch {
 	case errors.Is(err, workflow.ErrLoopNotFound):
 		return wire.Fail(http.StatusNotFound, wire.NotFound, "the loop was not found")
@@ -28,6 +29,8 @@ func loopFailure(err error) wire.Reply {
 		return wire.Fail(http.StatusConflict, wire.LoopNameTaken, "another loop carries this name")
 	case errors.Is(err, workflow.ErrOperatorManaged):
 		return wire.Fail(http.StatusConflict, wire.OperatorManaged, "the revision belongs to the task operator")
+	case errors.As(err, &owned):
+		return wire.Fail(http.StatusConflict, wire.RevisionInLoop, err.Error())
 	case errors.As(err, &conflict):
 		return wire.FailWith(http.StatusConflict, wire.RevisionConflict, err.Error(), wire.Details{Current: conflict.Current})
 	case errors.As(err, &incomplete) && incomplete.Unverified:
