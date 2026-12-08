@@ -14,6 +14,7 @@ import (
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/runconfig"
+	"github.com/telmengedar/processor/internal/server/runhttp"
 )
 
 // NewHandler builds the routes for GET /health and POST /runs over turn.
@@ -48,14 +49,7 @@ func NewHandlerWithWorkflow(ctx context.Context, turn *loop.Turn, wf *Workflow, 
 	mux.HandleFunc("POST /task-runs/{taskId}/input", handleTaskInput(operator, controller))
 	mux.HandleFunc("DELETE /task-runs/{taskId}", handleTaskCancel(operator, controller))
 	mux.HandleFunc("POST /task-feedback", handleTaskFeedback(operator))
-	mux.HandleFunc("GET /workflow/catalogue", wf.route(handleWorkflowCatalogue))
-	mux.HandleFunc("GET /workflow/processes", wf.route(wf.handleProcesses))
-	mux.HandleFunc("GET /workflow/processes/{id}", wf.route(wf.handleProcess))
-	mux.HandleFunc("POST /workflow/validate", wf.route(handleWorkflowValidate))
-	mux.HandleFunc("POST /workflow/runs", wf.route(wf.handleRunStart(engine)))
-	mux.HandleFunc("GET /workflow/runs", wf.route(wf.handleRunList))
-	mux.HandleFunc("GET /workflow/runs/{runId}", wf.route(wf.handleRun))
-	mux.HandleFunc("/workflow/", wf.route(handleWorkflowNotFound))
+	mux.Handle("/workflow/", wf.handler(engine))
 	return mux
 }
 
@@ -82,7 +76,7 @@ type runRequest struct {
 	Model  *string `json:"model"`
 }
 
-const jsonContentType = "application/json; charset=utf-8"
+const jsonContentType = runhttp.ContentType
 
 const (
 	codeInvalidRequest      = "invalid_request"
@@ -130,7 +124,7 @@ func verboseRequested(r *http.Request) (bool, error) {
 	return strconv.ParseBool(values[0])
 }
 
-const maxRequestBodyBytes = 1 << 20
+const maxRequestBodyBytes = runhttp.MaxBodyBytes
 
 func handleRuns(turn *loop.Turn) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

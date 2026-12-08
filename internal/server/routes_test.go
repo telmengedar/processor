@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -878,7 +879,13 @@ func TestRunsReports502NotTheDeadlineCodeWhenTheCallerMerelyDisconnects(t *testi
 func parsePackageSources(t *testing.T, fset *token.FileSet) map[string]*ast.File {
 	t.Helper()
 
-	entries, err := os.ReadDir(".")
+	return parseDirSources(t, fset, ".")
+}
+
+func parseDirSources(t *testing.T, fset *token.FileSet, dir string) map[string]*ast.File {
+	t.Helper()
+
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("read package directory: %v", err)
 	}
@@ -889,7 +896,7 @@ func parsePackageSources(t *testing.T, fset *token.FileSet) map[string]*ast.File
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		file, err := parser.ParseFile(fset, name, nil, 0)
+		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
 		if err != nil {
 			t.Fatalf("parse %s: %v", name, err)
 		}
@@ -944,7 +951,7 @@ func stringValueOf(expr ast.Expr) (string, bool) {
 	return "", false
 }
 
-func envelopeCodes(t *testing.T, surface func(file string) bool) []string {
+func envelopeCodes(t *testing.T) []string {
 	t.Helper()
 
 	fset := token.NewFileSet()
@@ -953,43 +960,25 @@ func envelopeCodes(t *testing.T, surface func(file string) bool) []string {
 
 	var codes []string
 	for name, file := range files {
-		if !surface(name) {
-			continue
-		}
 		for _, decl := range file.Decls {
-			forwarder := false
-			if fn, isFunc := decl.(*ast.FuncDecl); isFunc {
-				forwarder = fn.Name.Name == "route"
-			}
 			ast.Inspect(decl, func(node ast.Node) bool {
 				call, ok := node.(*ast.CallExpr)
 				if !ok {
 					return true
 				}
 				callee, ok := call.Fun.(*ast.Ident)
-				if !ok {
-					return true
-				}
-				position := 2
-				switch {
-				case callee.Name == "writeError" && len(call.Args) >= 3:
-				case callee.Name == "failWith" && len(call.Args) >= 3:
-					position = 1
-				default:
+				if !ok || callee.Name != "writeError" || len(call.Args) < 3 {
 					return true
 				}
 
-				where := fmt.Sprintf("%s:%d", name, fset.Position(call.Args[position].Pos()).Line)
-				if literal, ok := stringValueOf(call.Args[position]); ok {
+				where := fmt.Sprintf("%s:%d", name, fset.Position(call.Args[2].Pos()).Line)
+				if literal, ok := stringValueOf(call.Args[2]); ok {
 					codes = append(codes, literal)
 					return true
 				}
-				if forwarded, isSelector := call.Args[position].(*ast.SelectorExpr); isSelector && forwarder && callee.Name == "writeError" && fmt.Sprint(forwarded.X) == "reply" && forwarded.Sel.Name == "code" {
-					return true
-				}
-				named, ok := call.Args[position].(*ast.Ident)
+				named, ok := call.Args[2].(*ast.Ident)
 				if !ok {
-					t.Fatalf("%s: the code handed to %s is neither a name nor a string, so what this endpoint can emit is unreadable here", where, callee.Name)
+					t.Fatalf("%s: the code handed to writeError is neither a name nor a string, so what this endpoint can emit is unreadable here", where)
 				}
 				literal, resolved := values[named.Name]
 				if !resolved {
@@ -1005,27 +994,13 @@ func envelopeCodes(t *testing.T, surface func(file string) bool) []string {
 	return slices.Compact(codes)
 }
 
-func legacySurface(file string) bool { return !workflowSurface(file) }
-
-func workflowSurface(file string) bool { return strings.HasPrefix(file, "workflow") }
-
 func TestTheErrorEnvelopeCanEmitExactlySevenCodes(t *testing.T) {
 	t.Parallel()
 
 	want := []string{"config_not_found", "graph_unavailable", "invalid_config", "invalid_request", "model_unavailable", "run_deadline_exceeded", "subject_not_found"}
 
-	if got := envelopeCodes(t, legacySurface); !slices.Equal(got, want) {
-		t.Fatalf("the legacy envelope can emit %v, want exactly %v — an eighth code is a design decision, not an addition", got, want)
-	}
-}
-
-func TestTheWorkflowEnvelopeEmitsExactlyItsListedCodes(t *testing.T) {
-	t.Parallel()
-
-	want := []string{"export_failed", "graph_unavailable", "invalid_request", "not_found", "runs_unavailable", "unauthorized", "workflow_api_unavailable"}
-
-	if got := envelopeCodes(t, workflowSurface); !slices.Equal(got, want) {
-		t.Fatalf("the workflow envelope can emit %v, want exactly %v — a new code belongs in the design's error section and in this list", got, want)
+	if got := envelopeCodes(t); !slices.Equal(got, want) {
+		t.Fatalf("the envelope can emit %v, want exactly %v — an eighth code is a design decision, not an addition", got, want)
 	}
 }
 
@@ -1133,86 +1108,43 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	}
 }
 
-var bodyWriters = []string{"writeError", "route", "writeProcessResponse"}
+var bodyWriters = []string{"writeError", "writeProcessResponse"}
 
-var directWrites = map[string][]string{
-	"http": {"Error", "NotFound", "Redirect", "ServeContent", "ServeFile"},
-	"fmt":  {"Fprint", "Fprintf", "Fprintln"},
-	"io":   {"WriteString", "Copy"},
-}
-
-var writerMethods = []string{"Encode", "NewEncoder", "Write", "WriteHeader", "WriteString"}
-
-func mentionsResponseWriter(node ast.Node) bool {
-	found := false
-	ast.Inspect(node, func(n ast.Node) bool {
-		if selector, ok := n.(*ast.SelectorExpr); ok && fmt.Sprint(selector.X) == "http" && selector.Sel.Name == "ResponseWriter" {
-			found = true
-		}
-		return true
-	})
-	return found
-}
-
-func responseBodyLeaks(files map[string]*ast.File) (reach, workflowHolds []string, lowLevelCalls int) {
+func responseBodyLeaks(files map[string]*ast.File) (reach []string, lowLevelCalls int) {
 	for name, file := range files {
 		for _, decl := range file.Decls {
 			fn, isFunc := decl.(*ast.FuncDecl)
 			if !isFunc {
-				if workflowSurface(name) && mentionsResponseWriter(decl) {
-					workflowHolds = append(workflowHolds, name+" declares a response writer outside the route adapter")
-				}
 				continue
 			}
 			typed := slices.Contains(bodyWriters, fn.Name.Name)
 			ast.Inspect(fn, func(node ast.Node) bool {
-				switch n := node.(type) {
-				case *ast.Ident:
-					if n.Name == "writeBody" && fn.Name.Name != "writeBody" {
-						if typed {
-							lowLevelCalls++
-						} else {
-							reach = append(reach, name+" names writeBody in "+fn.Name.Name+", which is not one of the typed writers")
-						}
+				ident, ok := node.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				if ident.Name == "writeBody" && fn.Name.Name != "writeBody" {
+					if typed {
+						lowLevelCalls++
+					} else {
+						reach = append(reach, name+" names writeBody in "+fn.Name.Name+", which is not one of the typed writers")
 					}
-					if n.Name == "writeProcessResponse" && name != "process.go" && fn.Name.Name != "writeProcessResponse" {
-						reach = append(reach, name+" names the engine run response writer outside the process handler file")
-					}
-				case *ast.CompositeLit:
-					if workflowSurface(name) && fmt.Sprint(n.Type) == "workflowReply" && fn.Name.Name != "replyWith" && fn.Name.Name != "failWith" {
-						workflowHolds = append(workflowHolds, name+" builds a workflowReply in "+fn.Name.Name+" instead of through replyWith or failWith")
-					}
-				case *ast.CallExpr:
-					if !workflowSurface(name) {
-						break
-					}
-					callee, pkg := "", ""
-					switch f := n.Fun.(type) {
-					case *ast.Ident:
-						callee = f.Name
-					case *ast.SelectorExpr:
-						callee, pkg = f.Sel.Name, fmt.Sprint(f.X)
-					}
-					if slices.Contains(directWrites[pkg], callee) || pkg != "" && slices.Contains(writerMethods, callee) {
-						workflowHolds = append(workflowHolds, fmt.Sprintf("%s writes a response body with %s.%s (%s)", name, pkg, callee, fn.Name.Name))
-					}
+				}
+				if ident.Name == "writeProcessResponse" && name != "process.go" && fn.Name.Name != "writeProcessResponse" {
+					reach = append(reach, name+" names the engine run response writer outside the process handler file")
 				}
 				return true
 			})
-			if workflowSurface(name) && fn.Name.Name != "route" && mentionsResponseWriter(fn) {
-				workflowHolds = append(workflowHolds, name+" holds a response writer in "+fn.Name.Name+", which is not the route adapter")
-			}
 		}
 	}
 	slices.Sort(reach)
-	slices.Sort(workflowHolds)
-	return reach, workflowHolds, lowLevelCalls
+	return reach, lowLevelCalls
 }
 
 func TestTheGenericBodyWriterIsReachedOnlyFromTheTypedWriters(t *testing.T) {
 	t.Parallel()
 
-	reach, _, calls := responseBodyLeaks(parsePackageSources(t, token.NewFileSet()))
+	reach, calls := responseBodyLeaks(parsePackageSources(t, token.NewFileSet()))
 	if len(reach) != 0 {
 		t.Fatalf("the writer that takes any body is reachable beyond the typed writers: %v", reach)
 	}
@@ -1221,92 +1153,13 @@ func TestTheGenericBodyWriterIsReachedOnlyFromTheTypedWriters(t *testing.T) {
 	}
 }
 
-func TestWorkflowHandlersNeverHoldAResponseWriter(t *testing.T) {
-	t.Parallel()
-
-	_, holds, _ := responseBodyLeaks(parsePackageSources(t, token.NewFileSet()))
-	if len(holds) != 0 {
-		t.Fatalf("a workflow handler can write a body other than by returning a typed reply: %v", holds)
-	}
-}
-
-func TestTheWorkflowBodySetIsTheDeclaredList(t *testing.T) {
-	t.Parallel()
-
-	var got []string
-	file := parsePackageSources(t, token.NewFileSet())["workflow.go"]
-	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.TYPE {
-			continue
-		}
-		spec := gen.Specs[0].(*ast.TypeSpec)
-		if spec.Name.Name != "workflowBody" {
-			continue
-		}
-		var collect func(expr ast.Expr)
-		collect = func(expr ast.Expr) {
-			if union, ok := expr.(*ast.BinaryExpr); ok {
-				collect(union.X)
-				collect(union.Y)
-				return
-			}
-			got = append(got, fmt.Sprint(expr))
-		}
-		for _, element := range spec.Type.(*ast.InterfaceType).Methods.List {
-			collect(element.Type)
-		}
-	}
-	slices.Sort(got)
-	want := []string{"&{workflow Catalogue}", "&{workflow ProcessList}", "&{workflow Revision}", "&{workflow RunList}", "&{workflow RunRecord}", "&{workflow Validation}", "runStarted"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("the types that may leave through a workflow route are %v, want exactly %v: widening the set is a reviewed edit of the type set and of this list together", got, want)
-	}
-}
-
-func TestWorkflowReplyIsPlainData(t *testing.T) {
-	t.Parallel()
-
-	var fields int
-	for _, decl := range parsePackageSources(t, token.NewFileSet())["workflow.go"].Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.TYPE || gen.Specs[0].(*ast.TypeSpec).Name.Name != "workflowReply" {
-			continue
-		}
-		ast.Inspect(gen, func(node ast.Node) bool {
-			switch n := node.(type) {
-			case *ast.Field:
-				fields++
-			case *ast.FuncType, *ast.InterfaceType, *ast.ChanType:
-				t.Errorf("workflowReply carries %T, so a reply could hold behaviour", n)
-			}
-			return true
-		})
-	}
-	if fields == 0 {
-		t.Fatal("scenario broken: workflowReply was not found")
-	}
-}
-
 func TestTheResponseBodyGuardCatchesEveryWayAroundTheTypedWriters(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]struct{ file, source string }{
-		"generic writer from a workflow handler":    {"workflow_mutant.go", `func handle(r *http.Request) workflowReply { writeBody(nil, 400, process.Response{}) }`},
-		"generic writer aliased in a legacy file":   {"process.go", `func handle() { send := writeBody; send(nil, 200, 1) }`},
-		"generic writer from a legacy file":         {"other.go", `func handle(w http.ResponseWriter) { writeBody(w, 200, 1) }`},
-		"untyped helper in a handler closure":       {"workflow_mutant.go", `func (wf *Workflow) handle() func(http.ResponseWriter) { return func(w http.ResponseWriter) { sendComplete(w, 1) } }`},
-		"untyped helper in a gate closure":          {"workflow_mutant.go", `func (wf *Workflow) gate(next http.HandlerFunc) http.HandlerFunc { return func(w http.ResponseWriter, r *http.Request) { sendComplete(w, process.Response{}) } }`},
-		"writer parameter on a handler":             {"workflow_mutant.go", `func handle(w http.ResponseWriter, r *http.Request) {}`},
-		"writer behind a type alias":                {"workflow_mutant.go", `type sink = http.ResponseWriter`},
-		"reply built outside its constructors":      {"workflow_mutant.go", `func handle(r *http.Request) workflowReply { return workflowReply{} }`},
-		"http.Error with an envelope shaped body":   {"workflow_mutant.go", `func handle() { http.Error(nil, "{}", 400) }`},
-		"fmt.Fprintf on a writer":                   {"workflow_mutant.go", `func handle() { fmt.Fprintf(nil, "{}") }`},
-		"io.WriteString on a writer":                {"workflow_mutant.go", `func handle() { io.WriteString(nil, "{}") }`},
-		"direct encoder":                            {"workflow_mutant.go", `func handle() { _ = json.NewEncoder(nil).Encode(1) }`},
-		"direct write":                              {"workflow_mutant.go", `func handle() { _, _ = rw.Write(nil) }`},
-		"engine response writer in a workflow file": {"workflow_mutant.go", `func handle() { writeProcessResponse(nil, 200, process.Response{}) }`},
-		"engine response writer in a legacy file":   {"other.go", `func handle() { writeProcessResponse(nil, 200, process.Response{}) }`},
+		"generic writer aliased in the process file": {"process.go", `func handle() { send := writeBody; send(nil, 200, 1) }`},
+		"generic writer from another file":           {"other.go", `func handle(w http.ResponseWriter) { writeBody(w, 200, 1) }`},
+		"engine response writer in another file":     {"other.go", `func handle() { writeProcessResponse(nil, 200, process.Response{}) }`},
 	}
 	fset := token.NewFileSet()
 	parse := func(name, source string) *ast.File {
@@ -1319,16 +1172,11 @@ func TestTheResponseBodyGuardCatchesEveryWayAroundTheTypedWriters(t *testing.T) 
 	clean := map[string]*ast.File{
 		"routes.go": parse("routes.go", `func writeError(w http.ResponseWriter) { writeBody(w, 400, errorEnvelope{}) }
 func writeBody(w http.ResponseWriter, status int, body any) {}`),
-		"workflow.go": parse("workflow.go", `type workflowReply struct{ status int; body sealedBody }
-func replyWith[B any](status int, body B) workflowReply { return workflowReply{status: status} }
-func failWith(status int) workflowReply { return workflowReply{status: status} }
-func (wf *Workflow) route(next workflowAction) http.HandlerFunc { return func(w http.ResponseWriter, r *http.Request) { w.Header().Set("A", "b"); writeBody(w, 200, next(r).body) } }
-func handle(r *http.Request) workflowReply { return replyWith(200, 1) }`),
 		"process.go": parse("process.go", `func writeProcessResponse(w http.ResponseWriter) { writeBody(w, 200, 1) }
 func handle(w http.ResponseWriter) { writeProcessResponse(w, 200, process.Response{}) }`),
 	}
-	if reach, holds, calls := responseBodyLeaks(clean); len(reach) != 0 || len(holds) != 0 || calls != 3 {
-		t.Fatalf("the typed writers are reported as leaks or not seen: %v %v calls=%d", reach, holds, calls)
+	if reach, calls := responseBodyLeaks(clean); len(reach) != 0 || calls != 2 {
+		t.Fatalf("the typed writers are reported as leaks or not seen: %v calls=%d", reach, calls)
 	}
 	for name, mutant := range cases {
 		files := map[string]*ast.File{mutant.file: parse(mutant.file, mutant.source)}
@@ -1337,7 +1185,7 @@ func handle(w http.ResponseWriter) { writeProcessResponse(w, 200, process.Respon
 				files[key] = file
 			}
 		}
-		if reach, holds, _ := responseBodyLeaks(files); len(reach)+len(holds) == 0 {
+		if reach, _ := responseBodyLeaks(files); len(reach) == 0 {
 			t.Errorf("%s: a body can reach the wire and the guard does not notice", name)
 		}
 	}
@@ -1347,16 +1195,18 @@ func TestOnlyTheRunHandlersHandFinishedRunsToTheRecorder(t *testing.T) {
 	t.Parallel()
 
 	var users []string
-	for name, file := range parsePackageSources(t, token.NewFileSet()) {
-		ast.Inspect(file, func(node ast.Node) bool {
-			if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "Finished" {
-				users = append(users, name)
-			}
-			return true
-		})
+	for dir, prefix := range map[string]string{".": "", "workflowapi": "workflowapi/"} {
+		for name, file := range parseDirSources(t, token.NewFileSet(), dir) {
+			ast.Inspect(file, func(node ast.Node) bool {
+				if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "Finished" {
+					users = append(users, prefix+name)
+				}
+				return true
+			})
+		}
 	}
 	slices.Sort(users)
-	if want := []string{"process.go", "workflow_runs.go"}; !slices.Equal(users, want) {
+	if want := []string{"process.go", "workflowapi/runs.go"}; !slices.Equal(users, want) {
 		t.Fatalf("run records are built in %v, want exactly %v: recording belongs to the two top-level run handlers, never to the engine, the task operator or the legacy route", users, want)
 	}
 }
@@ -1520,5 +1370,50 @@ func TestARunWithTooLittleTimeLeftForAJudgementCallIsNotFiledAsAModelFailure(t *
 	}
 	if !strings.Contains(message, "80000 prompt bytes") {
 		t.Fatalf("error.message = %q drops the arithmetic the guard computed, leaving the reader with a bound and no way to recompute it", message)
+	}
+}
+
+func workflowRegistrations(files map[string]*ast.File) []string {
+	var found []string
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			method, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || method.Sel.Name != "Handle" && method.Sel.Name != "HandleFunc" {
+				return true
+			}
+			pattern, literal := stringValueOf(call.Args[0])
+			if !literal || strings.Contains(pattern, "workflow") {
+				found = append(found, fmt.Sprintf("%s %s(%q)", name, method.Sel.Name, pattern))
+			}
+			return true
+		})
+	}
+	slices.Sort(found)
+	return found
+}
+
+func TestTheServerRegistersExactlyOneWorkflowMount(t *testing.T) {
+	t.Parallel()
+
+	got := workflowRegistrations(parsePackageSources(t, token.NewFileSet()))
+	if want := []string{`routes.go Handle("/workflow/")`}; !slices.Equal(got, want) {
+		t.Fatalf("routes under /workflow/ or with a pattern the guard cannot read: %v, want exactly %v", got, want)
+	}
+	for name, source := range map[string]string{
+		"a legacy route beside the mount": `mux.HandleFunc("GET /workflow/teapot", h)`,
+		"a pattern built at run time":     `mux.HandleFunc(prefix+name, h)`,
+		"a second mount":                  `mux.Handle("/workflow/extra/", h)`,
+	} {
+		file, err := parser.ParseFile(token.NewFileSet(), "mutant.go", "package server\nfunc f() { "+source+" }", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(workflowRegistrations(map[string]*ast.File{"mutant.go": file})) == 0 {
+			t.Errorf("%s: not noticed", name)
+		}
 	}
 }

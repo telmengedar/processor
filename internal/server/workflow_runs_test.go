@@ -470,7 +470,7 @@ func TestWorkflowRunListFiltersPagesAndSummarisesWithoutTheTrace(t *testing.T) {
 	if first.RunID != idA || first.Process.ID != 5 || first.Via != workflow.ViaWorkflow || first.Status != "failed" || first.ErrorCode != "visit_limit" || first.ElapsedMS != 12 || first.StartedAt == "" || strings.Contains(got.Body.String(), `"trace"`) || strings.Contains(got.Body.String(), `"arguments"`) {
 		t.Fatalf("summary %+v in %s", first, got.Body.String())
 	}
-	if q := store.lastQuery(); q.Root != 77 || q.Name != "" || q.Status != "" || q.Count != defaultRunPage || q.Process != 0 || q.Continue != 0 {
+	if q := store.lastQuery(); q.Root != 77 || q.Name != "" || q.Status != "" || q.Count != 20 || q.Process != 0 || q.Continue != 0 {
 		t.Fatalf("default query %+v", q)
 	}
 	workflowGet(h, "GET", "/workflow/runs?process=5&status=failed&from=2026-12-01T00:00:00Z&to=2026-12-09T00:00:00Z&count=7&continue=14", bearer, "")
