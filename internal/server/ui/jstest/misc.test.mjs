@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseRoute, processHash } from "../static/js/router.js";
+import { loopHash, parseRoute, processHash } from "../static/js/router.js";
 import { bodyText, ellipsize, formatTime, predicateText, shortHash, transitionDetail, transitionLabel } from "../static/js/format.js";
 
 test("routes parse to their views", () => {
-  assert.deepEqual(parseRoute(""), { name: "processes" });
+  assert.deepEqual(parseRoute(""), { name: "loops" });
+  assert.deepEqual(parseRoute("#"), { name: "loops" });
+  assert.deepEqual(parseRoute("#/loops"), { name: "loops" });
+  assert.deepEqual(parseRoute("#/loops/12"), { name: "loop", id: "12" });
   assert.deepEqual(parseRoute("#/processes"), { name: "processes" });
   assert.deepEqual(parseRoute("#/processes/12"), { name: "process", id: "12", select: "", run: "" });
   assert.deepEqual(parseRoute("#/processes/12?select=read"), { name: "process", id: "12", select: "read", run: "" });
@@ -14,9 +17,13 @@ test("routes parse to their views", () => {
 });
 
 test("malformed routes are unknown", () => {
-  for (const hash of ["#/nope", "#/processes/0", "#/processes/x", "#/processes/1/2/3", "#/processes/1/other"]) {
+  for (const hash of ["#/nope", "#/loops/0", "#/loops/x", "#/loops/1/edit", "#/processes/0", "#/processes/x", "#/processes/1/2/3", "#/processes/1/other"]) {
     assert.deepEqual(parseRoute(hash), { name: "unknown" }, hash);
   }
+});
+
+test("loop hashes round-trip", () => {
+  assert.deepEqual(parseRoute(loopHash(9)), { name: "loop", id: "9" });
 });
 
 test("process hashes round-trip", () => {

@@ -1,5 +1,6 @@
 import { ApiError, createClient } from "./api.js";
 import { mount } from "./dom.js";
+import { loopView, loopsView } from "./loops.js";
 import { parseRoute } from "./router.js";
 import { createTokenStore } from "./token.js";
 import { runsView, runView } from "./runs.js";
@@ -48,7 +49,7 @@ async function render() {
   const fail = (error) => {
     if (!current()) return;
     if (error instanceof ApiError && error.kind === "unauthorized") showToken("The token was rejected.");
-    else mount(app, errorView(error, route.name === "process" ? "process" : route.name === "run" ? "run" : "item", render));
+    else mount(app, errorView(error, ({ process: "process", run: "run", loop: "loop" })[route.name] || "item", render));
   };
   const context = { client, fail, live: current };
 
@@ -56,6 +57,14 @@ async function render() {
   try {
     let view;
     switch (route.name) {
+      case "loops":
+        document.title = "Loops · Processor";
+        view = await loopsView(context);
+        break;
+      case "loop":
+        document.title = `Loop ${route.id} · Processor`;
+        view = await loopView(context, route);
+        break;
       case "processes":
         document.title = "Processes · Processor";
         view = await processListView(context);

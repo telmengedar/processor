@@ -46,3 +46,12 @@ export function createPager(fetchPage) {
 export function createRunPager(fetchPage) {
   return cursorPager(fetchPage, (page, query, hasMore) => ({ runs: page.runs, hasMore, recording: page.recording }));
 }
+
+/**
+ * Creates the cursor pager behind the loops list; a response is delivered only while its generation is still current.
+ * @param fetchPage Loads one page for an optional cursor.
+ */
+export function createLoopPager(fetchPage) {
+  const pager = cursorPager(fetchPage, (page, query, hasMore) => ({ loops: page.loops, hasMore }));
+  return { reset: () => pager.reset({}), more: pager.more };
+}
