@@ -336,7 +336,7 @@ func TestLoadGraphReportsPaddingBeforeTheAPITrapOnAPaddedAPINodesURL(t *testing.
 
 	const credential = "s3cr3t"
 	const base = "https://alice:" + credential + "@graph.example/api/nodes"
-	for _, padded := range []string{base + " ", base + " ", base + "　"} {
+	for _, padded := range []string{base + " ", base + "\u00a0", base + "\u3000"} {
 		if rejectAPIBase(padded) == nil {
 			t.Fatalf("%q does not trip the /api trap on its own, so this case cannot tell the two checks apart", padded)
 		}
