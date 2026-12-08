@@ -1,0 +1,45 @@
+package workflow
+
+import (
+	"errors"
+	"fmt"
+)
+
+// ErrLoopNotFound reports that the requested node does not exist or is not a loop.
+var ErrLoopNotFound = errors.New("loop not found")
+
+// ErrNameTaken reports that another loop already carries the requested name.
+var ErrNameTaken = errors.New("loop name taken")
+
+// ErrOperatorManaged reports that the revision belongs to the task operator and may not join a loop.
+var ErrOperatorManaged = errors.New("operator managed revision")
+
+// RevisionConflict reports that a write was based on a revision that is no longer the loop's current one.
+type RevisionConflict struct{ Current int64 }
+
+func (e *RevisionConflict) Error() string {
+	return fmt.Sprintf("the loop's current revision is %d", e.Current)
+}
+
+// PublicationFailure reports a publication that stopped before the loop's pointer moved, with the node ids it left behind.
+type PublicationFailure struct {
+	Unverified bool
+	Allocated  []int64
+}
+
+func (e *PublicationFailure) Error() string {
+	if e.Unverified {
+		return "the published revision did not load"
+	}
+	return "the publication stopped before it was complete"
+}
+
+// Invalid reports a Blueprint that validation refused.
+type Invalid struct{ Validation Validation }
+
+func (e *Invalid) Error() string { return "the blueprint is not valid" }
+
+// Rejected reports a well-formed request the loop cannot honour.
+type Rejected struct{ Message string }
+
+func (e *Rejected) Error() string { return e.Message }
