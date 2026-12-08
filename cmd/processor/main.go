@@ -18,6 +18,7 @@ import (
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/server"
 	"github.com/telmengedar/processor/internal/systemtext"
+	"github.com/telmengedar/processor/internal/workflow"
 	"github.com/telmengedar/processor/internal/workspace"
 )
 
@@ -145,7 +146,16 @@ func run(human io.Writer) int {
 			return 1
 		}
 	}
-	if err := server.Serve(ctx, ln, server.NewHandlerWithContext(ctx, turn, engine), logger); err != nil {
+	workflowToken, workflowErr := boot.LoadWorkflow()
+	if workflowErr != nil {
+		logger.Error("boot configuration", "error", workflowErr)
+		return 1
+	}
+	reader := &workflow.Reader{Graph: graph, Lister: graph}
+	if operatorEnabled {
+		reader.OperatorRoot = operatorProfile.DefinitionRoot
+	}
+	if err := server.Serve(ctx, ln, server.NewHandlerWithWorkflow(ctx, turn, server.NewWorkflow(workflowToken, reader), engine), logger); err != nil {
 		logger.Error("serve", "error", err)
 		return 1
 	}

@@ -221,6 +221,7 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 		if err != nil {
 			return nil, err
 		}
+		s.References = refs
 		edges = append(edges, refs...)
 		for _, edge := range refs {
 			pairs[[2]int64{min(edge.Source, edge.Target), max(edge.Source, edge.Target)}] = true

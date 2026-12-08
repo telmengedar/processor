@@ -26,6 +26,12 @@ For current behavior, limits and authoring syntax, read DiVoid **#34774** (engin
 independent review, image qualification and deployment are separate stages; the running build's
 identity and deployment evidence determine which revision is installed.
 
+**Workflow API.** Optional authenticated `GET /workflow/catalogue`, `GET /workflow/processes` and
+`GET /workflow/processes/{id}` expose the engine's facts and let a client read any process revision as an
+editable Blueprint with a symbol-to-member map and an integrity verdict from the executor's own loader. The
+routes require `Authorization: Bearer` with the credential in `PROCESSOR_WORKFLOW_TOKEN` and answer `503` while
+it is unset; they never change a process, and `/process-runs` and `/runs` are unaffected.
+
 **Configured task operator.** Optional authenticated `POST /task-runs` and `/task-feedback` routes
 serve one configured principal and private namespace. The graph-authored operator reuses an eligible
 workflow or generates an inbound-only composition of approved tools; feedback can disable an exact
