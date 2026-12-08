@@ -53,9 +53,11 @@ export function adoptionState(revision) {
 export function adoptionFailure(error) {
   switch (error.kind) {
     case "name_taken":
-      return { field: "name", text: "Another loop already carries this name. Choose a different name." };
-    case "revision_in_loop":
-      return { field: "", text: error.message || "This revision already belongs to a loop." };
+      return { field: "name", loop: 0, text: "Another loop already carries this name. Choose a different name." };
+    case "revision_in_loop": {
+      const loop = owningLoop(error);
+      return { field: "", loop, text: loop ? `This revision is already part of loop ${loop}, so it cannot become another loop.` : "This revision is already part of another loop, so it cannot become a loop." };
+    }
     case "operator_managed":
       return { field: "", text: "This revision belongs to the task operator and cannot become a loop." };
     case "rejected":
@@ -71,4 +73,29 @@ export function adoptionFailure(error) {
     default:
       return { field: "", text: error.message || `The request failed (HTTP ${error.status}).` };
   }
+}
+
+function owningLoop(error) {
+  if (error.details && error.details.loop) return error.details.loop;
+  const found = /loop (\d+)/.exec(error.message || "");
+  return found ? Number(found[1]) : 0;
+}
+
+/**
+ * Finds the listed loop whose current revision is a process.
+ * @param loops The loop rows of the list read.
+ * @param id The process id.
+ */
+export function ownerOf(loops, id) {
+  return (loops || []).find((loop) => loop.current && loop.current.id === id) || null;
+}
+
+/**
+ * Names the revisions that were created after the current one without being current, newest first.
+ * @param loop The loop read.
+ */
+export function newerThanCurrent(loop) {
+  const rows = historyRows(loop);
+  const at = rows.findIndex((row) => row.current);
+  return at <= 0 ? [] : rows.slice(0, at).map((row) => row.name);
 }

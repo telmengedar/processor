@@ -329,6 +329,18 @@ table.trace.compact .row-failed { display: inline-block; }
 .adopt-form input[type="text"] { width: 100%; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .loop-current { max-width: 720px; }
-tr.confirm td { background: var(--selected); }
-tr.confirm .confirm-text { margin: 0 0 4px; }
+tbody tr.confirm td { background: var(--uses); border-top: 2px solid var(--accent); border-bottom: 2px solid var(--accent); }
+.confirm-box { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.confirm-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.confirm-question { margin: 0; font-weight: 600; }
+.confirm-note { margin: 0; max-width: 90ch; text-align: right; }
+.confirm-box .field-error { flex-basis: auto; }
+.notice.success[role="status"] { border-color: var(--ok); }
+.notice.caution[role="status"] { border-color: var(--warn); }
+.notice.success strong { color: var(--ok); }
+.notice.caution strong { color: var(--warn); }
+.notice[tabindex="-1"]:focus, .notice[tabindex="-1"]:focus-visible { outline: none; }
+.newer { color: var(--warn); font-weight: 600; }
+button.compact { padding: 0 10px; font-size: 13px; line-height: 1.5; }
+[hidden] { display: none !important; }
 tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--ok); }

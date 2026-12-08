@@ -1,7 +1,7 @@
 import { ApiError, describe } from "./api.js";
 import { h, mount } from "./dom.js";
 import { formatTime, shortHash } from "./format.js";
-import { conflictText, historyRows, revisionLabel } from "./loopmodel.js";
+import { conflictText, historyRows, newerThanCurrent, revisionLabel } from "./loopmodel.js";
 import { createLoopPager } from "./pager.js";
 import { badge, definition } from "./parts.js";
 import { loopHash, processHash } from "./router.js";
@@ -91,9 +91,10 @@ function integrityBadge(integrity) {
  * @param context The view dependencies.
  * @param context.client The API client.
  * @param context.fail Called with a failure that ends the view, such as a rejected token.
+ * @param context.title Sets the document title while this view is the one on screen; absent means none.
  * @param route The parsed route with the loop id.
  */
-export async function loopView({ client, fail }, route) {
+export async function loopView({ client, fail, title }, route) {
   let first;
   try {
     first = await client.loop(route.id);
@@ -102,9 +103,11 @@ export async function loopView({ client, fail }, route) {
     throw error;
   }
   const root = h("section");
-  const state = { loop: first, pending: null, busy: false, error: "", notice: "" };
+  const state = { loop: first, pending: null, busy: false, error: "", notice: null };
+  const setTitle = title || (() => {});
 
   function currentBlock(loop) {
+    const newer = newerThanCurrent(loop);
     return h(
       "div",
       { class: "panel loop-current" },
@@ -116,6 +119,7 @@ export async function loopView({ client, fail }, route) {
         ["Integrity", h("span", {}, integrityBadge(loop.integrity), loop.integrity.message ? ` ${loop.integrity.message}` : "")],
         ["Last change", formatTime(loop.changedAt)],
       ),
+      newer.length > 0 ? h("p", { class: "newer" }, `${newer.join(", ")} ${newer.length === 1 ? "is" : "are"} newer than the current revision and ${newer.length === 1 ? "is" : "are"} not current.`) : null,
       h("p", {}, h("a", { href: processHash(loop.current.id) }, "View the current revision as a graph")),
     );
   }
@@ -123,21 +127,22 @@ export async function loopView({ client, fail }, route) {
   function confirmRow(loop, pending) {
     const to = revisionLabel(loop, pending.to);
     const from = revisionLabel(loop, pending.from);
-    const question = h("p", { tabindex: "-1", class: "confirm-text", "data-confirm": String(pending.to) }, `Make ${to} current instead of ${from}? ${CALLERS}`);
+    const confirm = h("button", { type: "button", class: "primary", disabled: state.busy, onclick: () => commit(pending) }, `Make ${to} current`);
+    const cancelButton = h("button", { type: "button", disabled: state.busy, onclick: () => cancel(pending.to) }, "Cancel");
     return {
-      question,
+      cancelButton,
       row: h(
         "tr",
         { class: "confirm" },
         h(
           "td",
           { colspan: "7" },
-          h("div", { role: "group", "aria-label": `Confirm making ${to} current` }, question, state.error ? h("p", { class: "field-error", role: "alert" }, state.error) : null),
           h(
             "div",
-            { class: "actions" },
-            h("button", { type: "button", class: "primary", disabled: state.busy, onclick: () => commit(pending) }, `Make ${to} current`),
-            h("button", { type: "button", disabled: state.busy, onclick: () => cancel(pending.to) }, "Cancel"),
+            { class: "confirm-box", role: "group", "aria-label": `Confirm making ${to} current` },
+            h("div", { class: "confirm-line" }, h("p", { class: "confirm-question" }, `Make ${to} current instead of ${from}?`), confirm, cancelButton),
+            h("p", { class: "confirm-note muted" }, CALLERS),
+            state.error ? h("p", { class: "field-error", role: "alert" }, state.error) : null,
           ),
         ),
       ),
@@ -145,14 +150,14 @@ export async function loopView({ client, fail }, route) {
   }
 
   function historyTable(loop) {
-    let question = null;
+    let focusTarget = null;
     const rows = [];
     for (const row of historyRows(loop)) {
       rows.push(
         h(
           "tr",
           { class: row.current ? "selected" : "" },
-          h("td", {}, h("a", { href: processHash(row.revision) }, row.name), row.current ? badge("current", "ok") : null),
+          h("td", {}, h("a", { href: processHash(row.revision) }, row.name), row.current ? " " : null, row.current ? h("span", { class: "badge ok lead" }, "current") : null),
           h("td", { class: "num" }, String(row.revision)),
           h("td", {}, row.basedOn),
           h("td", {}, formatTime(row.createdAt)),
@@ -167,18 +172,20 @@ export async function loopView({ client, fail }, route) {
       );
       if (state.pending && state.pending.to === row.revision) {
         const built = confirmRow(loop, state.pending);
-        question = built.question;
+        focusTarget = built.cancelButton;
         rows.push(built.row);
       }
     }
     const table = h("table", {}, h("caption", { class: "sr-only" }, "History, newest first"), h("thead", {}, h("tr", {}, ...["Revision", "Id", "Based on", "Created", "Note", "Graph", ""].map((t) => h("th", { scope: "col" }, t)))), h("tbody", {}, ...rows));
-    return { table, question };
+    return { table, focusTarget };
   }
 
   function draw(focus) {
     const loop = state.loop;
     const built = historyTable(loop);
-    const notice = h("p", { class: "notice", role: "status", tabindex: "-1", hidden: !state.notice }, state.notice);
+    const message = state.notice;
+    const notice = h("p", { class: `notice ${message ? message.tone : ""}`.trim(), role: "status", tabindex: "-1", hidden: !message }, message ? [h("strong", {}, message.tone === "success" ? "Success. " : "Caution. "), message.text] : null);
+    setTitle(`${loop.name || `Loop ${loop.id}`} · Processor`);
     mount(
       root,
       h("h1", {}, loop.name || `Loop ${loop.id}`),
@@ -189,7 +196,7 @@ export async function loopView({ client, fail }, route) {
       h("h2", {}, "History"),
       built.table,
     );
-    if (focus === "question" && built.question) built.question.focus({ preventScroll: true });
+    if (focus === "confirm" && built.focusTarget) built.focusTarget.focus({ preventScroll: true });
     if (focus === "notice") notice.focus({ preventScroll: true });
     if (typeof focus === "number") {
       const button = built.table.querySelectorAll(`[data-revision="${focus}"]`)[0];
@@ -201,7 +208,7 @@ export async function loopView({ client, fail }, route) {
     if (state.busy) return;
     state.pending = { to: revision, from: state.loop.current.id };
     state.error = "";
-    draw("question");
+    draw("confirm");
   }
 
   function cancel(revision) {
@@ -215,10 +222,11 @@ export async function loopView({ client, fail }, route) {
     if (state.busy) return;
     state.busy = true;
     state.error = "";
-    draw("question");
+    for (const button of root.querySelectorAll("button")) button.disabled = true;
     try {
-      state.loop = await client.setCurrent(route.id, { revisionId: pending.to, baseRevision: pending.from });
-      state.notice = `${revisionLabel(state.loop, pending.to)} is now current.`;
+      const answer = await client.setCurrent(route.id, { revisionId: pending.to, baseRevision: pending.from });
+      state.loop = await fresh(answer);
+      state.notice = { tone: "success", text: `${revisionLabel(state.loop, pending.to)} is now current.` };
       state.pending = null;
       state.busy = false;
       draw("notice");
@@ -231,8 +239,17 @@ export async function loopView({ client, fail }, route) {
       if (isKind(error, "conflict")) await reread(error);
       else {
         state.error = error instanceof ApiError ? describe(error, "loop").message : "Unexpected failure.";
-        draw("question");
+        draw("confirm");
       }
+    }
+  }
+
+  async function fresh(answer) {
+    try {
+      return await client.loop(route.id);
+    } catch (error) {
+      if (isKind(error, "unauthorized")) throw error;
+      return answer;
     }
   }
 
@@ -245,11 +262,14 @@ export async function loopView({ client, fail }, route) {
         return;
       }
     }
-    state.notice = conflictText(state.loop, conflict);
+    state.notice = { tone: "caution", text: conflictText(state.loop, conflict) };
     state.pending = null;
     draw("notice");
   }
 
+  root.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.pending && !state.busy) cancel(state.pending.to);
+  });
   draw("");
   return root;
 }

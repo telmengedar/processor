@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "../static/js/api.js";
-import { adoptionFailure, adoptionState, conflictText, historyRows, revisionLabel } from "../static/js/loopmodel.js";
+import { adoptionFailure, adoptionState, conflictText, historyRows, newerThanCurrent, ownerOf, revisionLabel } from "../static/js/loopmodel.js";
 import { findAll, installFakeDom } from "./fakedom.mjs";
 
 installFakeDom();
 const { loopView, loopsView } = await import("../static/js/loops.js");
-const { adoptionControl } = await import("../static/js/adopt.js");
+const { adoptionControl, adoptionPlacement } = await import("../static/js/adopt.js");
 const { processView } = await import("../static/js/views.js");
 const { gangolfRevision } = await import("./fixtures.mjs");
 
@@ -71,7 +71,10 @@ test("each adoption refusal has its own wording and only the taken name belongs 
   const word = (kind, message = "server") => adoptionFailure(failure(kind, 409, "c", message));
   assert.equal(word("name_taken").field, "name");
   assert.match(word("name_taken").text, /already carries this name/);
-  assert.deepEqual(word("revision_in_loop", "the revision is already a member of loop 5"), { field: "", text: "the revision is already a member of loop 5" });
+  assert.deepEqual(word("revision_in_loop", "the revision is already a member of loop 5"), { field: "", loop: 5, text: "This revision is already part of loop 5, so it cannot become another loop." });
+  const withDetails = adoptionFailure(new ApiError("revision_in_loop", 409, "revision_in_loop", "odd", { loop: 8 }));
+  assert.equal(withDetails.loop, 8);
+  assert.match(adoptionFailure(new ApiError("revision_in_loop", 409, "revision_in_loop", "odd")).text, /already part of another loop/);
   assert.match(word("operator_managed").text, /task operator/);
   assert.equal(word("rejected", "does not load now").text, "does not load now");
   assert.match(word("not_found").text, /no longer exists/);
@@ -80,7 +83,7 @@ test("each adoption refusal has its own wording and only the taken name belongs 
   assert.match(word("network").text, /may or may not/);
   assert.equal(word("other", "odd").text, "odd");
   const texts = ["name_taken", "revision_in_loop", "operator_managed", "rejected", "not_found", "loops_unavailable", "graph_unavailable", "network"].map((kind) => word(kind, "m").text);
-  assert.equal(new Set(texts).size, texts.length - 1, "revision_in_loop and rejected both show the server message");
+  assert.equal(new Set(texts).size, texts.length, "every refusal has its own sentence");
 });
 
 function pages(...list) {
@@ -239,10 +242,11 @@ test("make current asks first, naming from and to, and sends nothing until confi
   const client = loopClient();
   const view = await pageOf(client);
   makeButton(view, "r3").click();
-  const question = findAll(view, (n) => n.classes.has("confirm-text"))[0];
-  assert.match(text(question), /Make r3 current instead of r2\?/);
-  assert.match(text(question), /callers that pin a process id keep running it/);
-  assert.equal(document.activeElement, question);
+  const question = findAll(view, (n) => n.classes.has("confirm-question"))[0];
+  assert.equal(text(question), "Make r3 current instead of r2?");
+  assert.match(text(findAll(view, (n) => n.classes.has("confirm-note"))[0]), /callers that pin a process id keep running it/);
+  assert.equal(document.activeElement, buttons(view, "Cancel")[0], "focus lands on a control, not on text");
+  assert.ok(text(findAll(view, (n) => n.classes.has("confirm-note"))[0]).length <= 140);
   assert.deepEqual(client.calls.filter((call) => call[0] === "setCurrent"), []);
   assert.equal(makeButton(view, "r1").disabled, true, "another make-current is held while one is being confirmed");
 });
@@ -260,7 +264,8 @@ test("confirming sends the revision the row names with the current id the page s
   assert.match(text(rows[2]), /current/);
   assert.equal(findAll(view, (n) => n.classes.has("confirm")).length, 0);
   const notice = findAll(view, (n) => n.getAttribute("role") === "status")[0];
-  assert.equal(text(notice), "r1 is now current.");
+  assert.equal(text(notice), "Success. r1 is now current.");
+  assert.equal(notice.classes.has("success"), true);
   assert.equal(document.activeElement, notice);
   assert.deepEqual(history.calls, []);
   assert.equal(window.location.hash, "#/start");
@@ -279,7 +284,9 @@ test("a conflict says nothing was changed, re-reads the loop and shows the new c
   await buttons(view, "Make r1 current")[0].click();
   assert.deepEqual(client.calls.map((call) => call[0]), ["loop", "setCurrent", "loop"]);
   const notice = findAll(view, (n) => n.getAttribute("role") === "status")[0];
-  assert.equal(text(notice), "The loop changed meanwhile. Current is now r3. Nothing was changed.");
+  assert.equal(text(notice), "Caution. The loop changed meanwhile. Current is now r3. Nothing was changed.");
+  assert.equal(notice.classes.has("caution"), true);
+  assert.equal(notice.classes.has("success"), false);
   const rows = rowsOf(view);
   assert.match(text(rows[0]), /current/);
   assert.equal(findAll(view, (n) => n.classes.has("confirm")).length, 0);
@@ -346,7 +353,7 @@ test("every make-current control names its own revision, the question and the re
     const client = loopClient();
     const view = await pageOf(client);
     makeButton(view, name).click();
-    assert.match(text(findAll(view, (n) => n.classes.has("confirm-text"))[0]), new RegExp(`Make ${name} current`));
+    assert.match(text(findAll(view, (n) => n.classes.has("confirm-question"))[0]), new RegExp(`Make ${name} current`));
     await buttons(view, `Make ${name} current`)[0].click();
     assert.equal(client.calls.find((call) => call[0] === "setCurrent")[2].revisionId, id);
   }
@@ -354,36 +361,74 @@ test("every make-current control names its own revision, the question and the re
 
 const revision = (extra = {}) => ({ process: { id: 7, name: "Chat", hash: "sha256:abc" }, operatorManaged: false, integrity: { status: "loadable" }, ...extra });
 
-function adoption(client, extra = {}) {
+function adoption(client, extra = {}, placement) {
   const fails = [];
-  const control = adoptionControl({ client, fail: (e) => fails.push(e.kind), ...extra }, revision());
-  return { control, fails, form: findAll(control, (n) => n.tag === "form")[0], inputs: findAll(control, (n) => n.tag === "input") };
+  const { control, panel } = adoptionControl({ client, fail: (e) => fails.push(e.kind), ...extra }, revision(), placement);
+  return { control, fails, form: panel, inputs: findAll(panel, (n) => n.tag === "input") };
 }
 
 test("the adoption control is absent for operator-managed and not-loadable revisions, with the reason", () => {
   for (const [extra, reason] of [[{ operatorManaged: true }, /operator/], [{ integrity: { status: "not_loadable" } }, /does not load/]]) {
-    const control = adoptionControl({ client: {}, fail: () => {} }, revision(extra));
-    assert.equal(findAll(control, (n) => n.tag === "button").length, 0);
-    assert.equal(findAll(control, (n) => n.tag === "form").length, 0);
+    const { control, panel } = adoptionControl({ client: {}, fail: () => {} }, revision(extra));
+    assert.equal(control.tag === "button" || findAll(control, (n) => n.tag === "button").length > 0, false);
+    assert.equal(panel, null);
     assert.match(text(control), reason);
   }
   const offered = adoptionControl({ client: {}, fail: () => {} }, revision());
-  assert.equal(buttons(offered, "Create loop from this revision").length, 1);
+  assert.equal(text(offered.control), "Create loop from this revision");
+  assert.equal(offered.control.tag, "button");
 });
 
 test("the form is closed until asked for, prefilled with the revision name, and cancel closes it again", () => {
   reset();
   const { control, form, inputs } = adoption({});
   assert.equal(form.hidden, true);
-  const opener = buttons(control, "Create loop from this revision")[0];
+  assert.equal(control.getAttribute("aria-expanded"), "false");
+  const opener = control;
   opener.click();
   assert.equal(form.hidden, false);
   assert.equal(opener.getAttribute("aria-expanded"), "true");
   assert.equal(inputs[0].value, "Chat");
   assert.equal(document.activeElement, inputs[0]);
-  buttons(control, "Cancel")[0].click();
+  buttons(form, "Cancel")[0].click();
   assert.equal(form.hidden, true);
   assert.equal(document.activeElement, opener);
+  opener.click();
+  assert.equal(form.hidden, false);
+  const escape = form.press("Escape");
+  assert.equal(form.hidden, true, "Escape closes the form");
+  assert.equal(opener.getAttribute("aria-expanded"), "false");
+  assert.equal(document.activeElement, opener);
+  assert.equal(escape.key, "Escape");
+});
+
+test("a revision that loops cannot take in shows a reason in place of the control, and a listed owner is linked", () => {
+  const unavailable = adoptionControl({ client: {}, fail: () => {} }, revision(), { unavailable: true, owner: null });
+  assert.equal(unavailable.panel, null);
+  assert.match(text(unavailable.control), /Loops are not configured on this instance/);
+  const owned = adoptionControl({ client: {}, fail: () => {} }, revision(), { unavailable: false, owner: { id: 568, name: "Retry counter" } });
+  assert.equal(owned.panel, null);
+  assert.equal(text(owned.control), "Part of loop Retry counter");
+  assert.equal(findAll(owned.control, (n) => n.tag === "a")[0].getAttribute("href"), "#/loops/568");
+});
+
+test("the placement lookup finds the owning loop, notes unconfigured loops and otherwise stays open", async () => {
+  const listed = { loops: async (query) => (assert.equal(query.count, 200), { loops: [summary(5, "Retry counter", { current: { id: 7, name: "x" } })] }) };
+  assert.deepEqual((await adoptionPlacement(listed, revision())).owner.id, 5);
+  assert.equal((await adoptionPlacement(listed, revision({ process: { id: 8 } }))).owner, null);
+  const down = { loops: async () => { throw failure("loops_unavailable", 503, "loops_unavailable", "m"); } };
+  assert.deepEqual(await adoptionPlacement(down, revision()), { unavailable: true, owner: null });
+  const odd = { loops: async () => { throw failure("network", 0, "", "m"); } };
+  assert.deepEqual(await adoptionPlacement(odd, revision()), { unavailable: false, owner: null });
+  assert.deepEqual(await adoptionPlacement({}, revision()), { unavailable: false, owner: null });
+  const denied = { loops: async () => { throw failure("unauthorized", 401, "unauthorized", "m"); } };
+  await assert.rejects(adoptionPlacement(denied, revision()), (e) => e.kind === "unauthorized");
+  let asked = 0;
+  const counting = { loops: async () => { asked += 1; return { loops: [] }; } };
+  await adoptionPlacement(counting, revision({ operatorManaged: true }));
+  await adoptionPlacement(counting, revision({ integrity: { status: "not_loadable" } }));
+  assert.equal(asked, 0, "revisions that cannot be adopted need no lookup");
+  assert.equal(ownerOf([], 1), null);
 });
 
 test("a created loop opens when the view is still current and does not when the user left", async () => {
@@ -435,7 +480,7 @@ test("an empty name is refused at the field and nothing is sent", async () => {
 test("each server refusal of an adoption renders its own state", async () => {
   const cases = [
     [failure("name_taken", 409, "loop_name_taken", "m"), "name", /already carries this name/],
-    [failure("revision_in_loop", 409, "revision_in_loop", "the revision is already a member of loop 5"), "form", /already a member of loop 5/],
+    [failure("revision_in_loop", 409, "revision_in_loop", "the revision is already a member of loop 5"), "form", /This revision is already part of loop 5, so it cannot become another loop\./],
     [failure("operator_managed", 409, "operator_managed", "m"), "form", /task operator/],
     [failure("rejected", 422, "invalid_request", "the revision does not load now"), "form", /does not load now/],
     [failure("not_found", 404, "not_found", "m"), "form", /no longer exists/],
@@ -489,4 +534,84 @@ test("the process view offers adoption for a loadable revision and withholds it 
   const broken = await processView({ client: client({ ...gangolfRevision(), integrity: { status: "not_loadable", message: "x" }, blueprint: null, members: [] }), fail: () => {}, live: () => true }, { id: "7", select: "", run: "" });
   assert.equal(buttons(broken, "Create loop from this revision").length, 0);
   assert.match(text(broken), /does not load/);
+});
+
+test("Escape cancels an open confirmation, returns focus to its trigger and sends nothing", async () => {
+  reset();
+  const client = loopClient();
+  const view = await pageOf(client);
+  const quiet = view.press("Escape");
+  assert.equal(quiet.key, "Escape");
+  makeButton(view, "r3").click();
+  assert.equal(findAll(view, (n) => n.classes.has("confirm")).length, 1, "the scenario happened: a confirmation is open");
+  view.press("Escape");
+  assert.equal(findAll(view, (n) => n.classes.has("confirm")).length, 0);
+  assert.equal(document.activeElement, makeButton(view, "r3"));
+  assert.deepEqual(client.calls.filter((call) => call[0] === "setCurrent"), []);
+});
+
+test("the current revision card says a newer revision exists and names it", async () => {
+  reset();
+  assert.deepEqual(newerThanCurrent(loopRead(12)), ["r3"]);
+  assert.deepEqual(newerThanCurrent(loopRead(11)), ["r3", "r2"]);
+  assert.deepEqual(newerThanCurrent(loopRead(13)), []);
+  const view = await pageOf(loopClient());
+  const card = findAll(view, (n) => n.classes.has("loop-current"))[0];
+  assert.match(text(findAll(card, (n) => n.classes.has("newer"))[0]), /^r3 is newer than the current revision and is not current\.$/);
+  const latest = loopClient();
+  latest.set(loopRead(13));
+  const second = await pageOf(latest);
+  assert.equal(findAll(second, (n) => n.classes.has("newer")).length, 0);
+});
+
+test("the current badge is set apart from the revision name", async () => {
+  const view = await pageOf(loopClient());
+  const cell = rowsOf(view)[1].children[0];
+  assert.equal(text(cell), "r2 current");
+  assert.equal(findAll(cell, (n) => n.classes.has("lead")).length, 1);
+});
+
+test("the document title carries the loop name and follows every re-read", async () => {
+  reset();
+  const titles = [];
+  const client = loopClient();
+  const view = await loopView({ client, fail: () => {}, title: (t) => titles.push(t) }, { id: "3" });
+  assert.deepEqual(titles, ["Gangolf chat · Processor"]);
+  makeButton(view, "r3").click();
+  await buttons(view, "Make r3 current")[0].click();
+  assert.equal(titles.length >= 2, true);
+  assert.equal(titles.every((t) => t === "Gangolf chat · Processor"), true);
+});
+
+test("after make current the page shows what the server says now, not the stale answer to the write", async () => {
+  reset();
+  const stale = { ...loopRead(13), changedAt: "2026-12-03T10:00:00Z" };
+  const fresher = { ...loopRead(13), changedAt: "2026-12-08T21:57:00Z" };
+  const client = loopClient({ setCurrent: () => stale });
+  client.loop = async (id) => (client.calls.push(["loop", id]), client.reads++ === 0 ? loopRead(12) : fresher);
+  client.reads = 0;
+  const view = await pageOf(client);
+  makeButton(view, "r3").click();
+  await buttons(view, "Make r3 current")[0].click();
+  assert.match(text(findAll(view, (n) => n.classes.has("loop-current"))[0]), /2026-12-08 21:57 UTC/);
+  assert.deepEqual(client.calls.map((call) => call[0]), ["loop", "setCurrent", "loop"]);
+});
+
+test("a failed re-read after a successful write falls back to the answer to the write", async () => {
+  reset();
+  const client = loopClient();
+  const view = await pageOf(client);
+  client.loop = async () => { throw failure("network", 0, "", "m"); };
+  makeButton(view, "r3").click();
+  await buttons(view, "Make r3 current")[0].click();
+  assert.equal(text(findAll(view, (n) => n.getAttribute("role") === "status")[0]), "Success. r3 is now current.");
+});
+
+test("a refusal because the revision is in a loop is a sentence with a link to that loop", async () => {
+  reset();
+  const { form } = adoption({ createLoop: async () => { throw failure("revision_in_loop", 409, "revision_in_loop", "the revision is already a member of loop 568"); } });
+  await submit(form);
+  const shown = findAll(form, (n) => n.getAttribute("role") === "alert" && !n.hidden)[0];
+  assert.match(text(shown), /^This revision is already part of loop 568, so it cannot become another loop\./);
+  assert.equal(findAll(shown, (n) => n.tag === "a")[0].getAttribute("href"), "#/loops/568");
 });

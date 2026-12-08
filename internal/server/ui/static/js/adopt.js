@@ -1,20 +1,49 @@
 import { ApiError } from "./api.js";
-import { h } from "./dom.js";
-import { adoptionFailure, adoptionState } from "./loopmodel.js";
+import { h, mount } from "./dom.js";
+import { adoptionFailure, adoptionState, ownerOf } from "./loopmodel.js";
 import { loopHash } from "./router.js";
 
 /**
- * The adoption control of the process view: nothing's offered for a revision that cannot become a loop, only the reason.
- * Otherwise a button opens an inline form that creates a loop from this revision. A created loop opens only while the view that asked is still on screen.
+ * Finds out whether a revision may be offered for adoption on this instance: whether loops are configured and which listed loop already has it as current revision.
+ * Any failure but a rejected token leaves the answer open, so the server's own refusal still applies.
+ * @param client The API client.
+ * @param revision The revision read of the process.
+ */
+export async function adoptionPlacement(client, revision) {
+  const open = { unavailable: false, owner: null };
+  if (!adoptionState(revision).allowed) return open;
+  try {
+    const page = await client.loops({ count: 200 });
+    return { unavailable: false, owner: ownerOf(page.loops, revision.process.id) };
+  } catch (error) {
+    if (error instanceof ApiError && error.kind === "loops_unavailable") return { unavailable: true, owner: null };
+    if (error instanceof ApiError && error.kind === "unauthorized") throw error;
+    return open;
+  }
+}
+
+function reasonOf(revision, placement) {
+  const state = adoptionState(revision);
+  if (!state.allowed) return h("span", { "data-adoption": "refused" }, state.reason);
+  if (placement.unavailable) return h("span", { "data-adoption": "refused" }, "Loops are not configured on this instance, so this revision cannot become a loop.");
+  if (placement.owner) return h("span", { "data-adoption": "owned" }, "Part of loop ", h("a", { href: loopHash(placement.owner.id) }, placement.owner.name || `loop ${placement.owner.id}`));
+  return null;
+}
+
+/**
+ * The adoption control of the process view. A compact control sits in the header: a reason where the revision cannot become a loop, otherwise a button.
+ * The button opens an inline form below the header; Cancel and Escape close it and return focus to the button.
+ * A created loop opens only while the view that asked is still on screen.
  * @param context The view dependencies.
  * @param context.client The API client.
  * @param context.fail Called with a failure that ends the view, such as a rejected token.
  * @param context.live Returns whether the view is still the one on screen; absent means always.
  * @param revision The revision read of the process.
+ * @param placement The answer of adoptionPlacement.
  */
-export function adoptionControl({ client, fail, live }, revision) {
-  const state = adoptionState(revision);
-  if (!state.allowed) return h("p", { class: "muted", "data-adoption": "refused" }, state.reason);
+export function adoptionControl({ client, fail, live }, revision, placement = { unavailable: false, owner: null }) {
+  const reason = reasonOf(revision, placement);
+  if (reason) return { control: reason, panel: null };
 
   const alive = live || (() => true);
   const identity = revision.process;
@@ -34,12 +63,20 @@ export function adoptionControl({ client, fail, live }, revision) {
     target.hidden = text === "";
   }
 
+  function showRefusal(refusal) {
+    mount(failure, h("span", {}, refusal.text), refusal.loop ? h("span", {}, " ", h("a", { href: loopHash(refusal.loop) }, `Open loop ${refusal.loop}`)) : null);
+    failure.hidden = false;
+  }
+
   const form = h(
     "form",
     {
       class: "adopt-form",
       hidden: true,
       "aria-label": "Create loop from this revision",
+      onkeydown: (event) => {
+        if (event.key === "Escape" && !busy) toggle(false);
+      },
       onsubmit: async (event) => {
         event.preventDefault();
         if (busy) return;
@@ -68,7 +105,7 @@ export function adoptionControl({ client, fail, live }, revision) {
             setError(nameError, refusal.text);
             name.focus();
           } else {
-            setError(failure, refusal.text);
+            showRefusal(refusal);
           }
         }
       },
@@ -84,7 +121,7 @@ export function adoptionControl({ client, fail, live }, revision) {
     h("div", { class: "actions" }, submit, h("button", { type: "button", onclick: () => toggle(false) }, "Cancel")),
   );
 
-  const opener = h("button", { type: "button", "aria-expanded": "false", onclick: () => toggle(true) }, "Create loop from this revision");
+  const opener = h("button", { type: "button", class: "compact", "aria-expanded": "false", onclick: () => toggle(form.hidden) }, "Create loop from this revision");
 
   function toggle(open) {
     form.hidden = !open;
@@ -93,5 +130,5 @@ export function adoptionControl({ client, fail, live }, revision) {
     else opener.focus();
   }
 
-  return h("div", { class: "adopt" }, opener, form);
+  return { control: opener, panel: form };
 }
