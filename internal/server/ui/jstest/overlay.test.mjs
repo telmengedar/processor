@@ -1,0 +1,366 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ApiError } from "../static/js/api.js";
+import { buildModel } from "../static/js/model.js";
+import { layout } from "../static/js/layout.js";
+import { buildOverlay, landedText, nextVisit, overlayFacts, overlayVerdict, summaryText, visitText } from "../static/js/overlay.js";
+import { parseRoute, processHash } from "../static/js/router.js";
+import { GANGOLF_TOOL_RUN, gangolfRevision, runOver } from "./fixtures.mjs";
+import { findAll, installFakeDom } from "./fakedom.mjs";
+
+installFakeDom();
+const { runView } = await import("../static/js/runs.js");
+const { processView } = await import("../static/js/views.js");
+
+const text = (node) => node.textContent;
+const nodeOf = (view, symbol) => findAll(view, (n) => n.dataset.symbol === symbol && n.getAttribute("role") === "button")[0];
+const selectedRow = (view) => findAll(view, (n) => n.tag === "tr" && n.classes.has("selected")).map((n) => n.dataset.ordinal);
+const selectedNodes = (view) => findAll(view, (n) => n.getAttribute("role") === "button" && n.classes.has("selected")).map((n) => n.dataset.symbol);
+const rowOf = (view, ordinal) => findAll(view, (n) => n.tag === "tr" && n.dataset.ordinal === String(ordinal))[0];
+const currentEdges = (view) => findAll(view, (n) => n.classes.has("edge") && n.classes.has("current"));
+const statusOf = (view) => text(findAll(view, (n) => n.getAttribute("role") === "status" && n.classes.has("muted"))[0]);
+
+function modelOf() {
+  const revision = gangolfRevision();
+  const model = buildModel(revision);
+  return { revision, model, placed: layout(model) };
+}
+
+function clientFor(revision, record, extra = {}) {
+  return { run: async () => record, process: async () => revision, runs: async () => ({ runs: [] }), ...extra };
+}
+
+test("the verdict lets a run through only when the revision is loadable, of the same process and of the same hash", () => {
+  const { revision } = modelOf();
+  const record = runOver(revision, GANGOLF_TOOL_RUN);
+  assert.deepEqual(overlayVerdict({ revision, failure: null, record }), { ok: true, code: "", message: "" });
+  const changed = overlayVerdict({ revision, failure: null, record: { ...record, process: { ...record.process, hash: "sha256:" + "f".repeat(64) } } });
+  assert.equal(changed.ok, false);
+  assert.equal(changed.code, "hash-mismatch");
+  assert.match(changed.message, /The process has changed since this run/);
+  assert.match(changed.message, /ffffffffff/);
+  assert.match(changed.message, /abc/);
+  const none = overlayVerdict({ revision, failure: null, record: { ...record, process: { ...record.process, hash: "" } } });
+  assert.equal(none.code, "no-hash");
+  assert.equal(overlayVerdict({ revision, failure: null, record: { ...record, process: { ...record.process, id: 8 } } }).code, "other-process");
+  const broken = overlayVerdict({ revision: { ...revision, integrity: { status: "not_loadable", code: "member_drift", message: "a member changed" }, blueprint: undefined }, failure: null, record });
+  assert.equal(broken.code, "not-loadable");
+  assert.match(broken.message, /member_drift: a member changed/);
+});
+
+test("a revision that is gone or cannot be read is told apart", () => {
+  const { record } = { record: runOver(gangolfRevision(), ["recall_context"]) };
+  const gone = overlayVerdict({ revision: null, failure: new ApiError("not_found", 404, "", "x"), record });
+  assert.equal(gone.code, "gone");
+  assert.match(gone.message, /no longer exists/);
+  const down = overlayVerdict({ revision: null, failure: new ApiError("network", 0, "", "x"), record });
+  assert.equal(down.code, "unreadable");
+  assert.match(down.message, /Cannot reach the service/);
+  assert.equal(overlayVerdict({ revision: null, failure: null, record }).code, "unreadable");
+});
+
+test("visit counts equal the rows per step, taken counts equal the trace edges, and the loop-back is the one back edge", () => {
+  const { revision, model, placed } = modelOf();
+  const record = runOver(revision, GANGOLF_TOOL_RUN);
+  const overlay = buildOverlay(model, record);
+  assert.equal(overlay.ok, true);
+  assert.equal(record.trace.length, 12);
+  assert.deepEqual([...overlay.visits].map(([symbol, ordinals]) => [symbol, ordinals.length]), [["recall_context", 1], ["assess_situation", 1], ["execute_tool", 2], ["refresh_context", 2], ["assess_again", 2], ["load_persona", 1], ["compose_response", 1], ["check_draft", 1], ["return_draft", 1]]);
+  assert.deepEqual(overlay.visits.get("execute_tool"), [3, 6]);
+  const facts = overlayFacts(model, placed, overlay);
+  assert.equal(facts.taken, record.trace.filter((row) => row.edge).length);
+  assert.equal(facts.taken, 11);
+  assert.equal(facts.visited, 9);
+  assert.equal(facts.steps, 12);
+  assert.equal(facts.loopBacks, 1);
+  const back = facts.list.filter((item) => item.back);
+  assert.deepEqual(back.map((item) => `${item.from}>${item.to}`), ["assess_again>execute_tool"]);
+  assert.deepEqual(back[0].ordinals, [5]);
+  assert.equal(overlay.rowTransition.get("5"), model.transitions.find((t) => t.from === "assess_again" && t.to === "execute_tool").index);
+  assert.equal(overlay.rowTransition.has("12"), false);
+  assert.deepEqual(overlay.end, { symbol: "return_draft", ordinal: 12, status: "completed" });
+  assert.equal(overlay.failed.size, 0);
+  assert.equal(summaryText(facts, overlay), "Visited 9 of 12 steps; 11 transitions taken, 1 of them looping back; ended at return_draft.");
+});
+
+test("a failed run marks the failing step and where it ended", () => {
+  const { revision, model, placed } = modelOf();
+  const record = runOver(revision, ["recall_context", "assess_situation"], { status: "failed" });
+  record.trace[1].error = { code: "model_failed", message: "m" };
+  const overlay = buildOverlay(model, record);
+  assert.deepEqual([...overlay.failed], ["assess_situation"]);
+  assert.deepEqual(overlay.end, { symbol: "assess_situation", ordinal: 2, status: "failed" });
+  assert.match(summaryText(overlayFacts(model, placed, overlay), overlay), /failed at assess_situation\.$/);
+  const unknown = buildOverlay(model, runOver(revision, ["recall_context"], { status: "" }));
+  assert.equal(unknown.end.status, "unknown");
+  assert.match(summaryText(overlayFacts(model, placed, unknown), unknown), /ended \(status unknown\) at recall_context\.$/);
+});
+
+test("a trace row naming a step the revision lacks refuses the overlay and names the step", () => {
+  const { revision, model } = modelOf();
+  const record = runOver(revision, GANGOLF_TOOL_RUN);
+  record.trace[4] = { ...record.trace[4], stepId: 999999, key: "ghost" };
+  const overlay = buildOverlay(model, record);
+  assert.equal(overlay.ok, false);
+  assert.match(overlay.message, /step 999999 \(ghost\)/);
+});
+
+test("an edge between steps joined by several transitions resolves by its recorded context, and an undecidable one is left out and counted", () => {
+  const revision = {
+    process: { id: 3, name: "p", hash: "sha256:h" },
+    integrity: { status: "loadable" },
+    blueprint: {
+      entry: "a",
+      nodes: [{ symbol: "a", type: "process-step", name: "a", body: { kind: "action" } }, { symbol: "b", type: "process-step", name: "b", body: { kind: "action" } }],
+      edges: [{ from: "a", to: "b", when: { path: "k", equals: 1 } }, { from: "a", to: "b", when: { path: "k", equals: 2 } }],
+    },
+    provenance: { a: { node: 10 }, b: { node: 11 } },
+  };
+  const model = buildModel(revision);
+  const row = (context) => ({ ordinal: 1, stepId: 10, key: "a", edge: { sourceId: 10, targetId: 11, context }, context: [], offered: [] });
+  const end = { ordinal: 2, stepId: 11, key: "b", context: [], offered: [] };
+  const second = buildOverlay(model, { trace: [row(JSON.stringify({ when: { path: "k", equals: 2 } })), end] });
+  assert.deepEqual([...second.taken.keys()], [1]);
+  assert.equal(second.unplaced, 0);
+  const unreadable = buildOverlay(model, { trace: [row("not json"), end] });
+  assert.equal(unreadable.taken.size, 0);
+  assert.equal(unreadable.unplaced, 1);
+});
+
+test("a click on a step lands on the first visit, then the next, wrapping, and on nothing for a step never visited", () => {
+  assert.deepEqual(nextVisit([3, 6], ""), { ordinal: 3, index: 1, of: 2 });
+  assert.deepEqual(nextVisit([3, 6], "3"), { ordinal: 6, index: 2, of: 2 });
+  assert.deepEqual(nextVisit([3, 6], "6"), { ordinal: 3, index: 1, of: 2 });
+  assert.deepEqual(nextVisit([3, 6], "4"), { ordinal: 3, index: 1, of: 2 });
+  assert.deepEqual(nextVisit([4], "4"), { ordinal: 4, index: 1, of: 1 });
+  assert.equal(nextVisit([], "4"), null);
+  assert.equal(visitText([]), "not visited by this run");
+  assert.equal(visitText([2]), "visited once");
+  assert.equal(visitText([2, 5, 9]), "visited 3 times");
+  assert.equal(landedText("execute_tool", { ordinal: 6, index: 2, of: 2 }), "execute_tool: 2nd of 2 visits, trace step 6.");
+  assert.equal(landedText("load_persona", { ordinal: 9, index: 1, of: 1 }), "load_persona: trace step 9.");
+});
+
+test("the run view lays the run over its graph and the graph and the trace select each other", async () => {
+  const { revision } = modelOf();
+  const record = runOver(revision, GANGOLF_TOOL_RUN);
+  history.calls.length = 0;
+  const view = await runView({ client: clientFor(revision, record) }, { runId: "run1", step: "" });
+  assert.match(text(view), /Visited 9 of 12 steps; 11 transitions taken, 1 of them looping back; ended at return_draft\./);
+  assert.equal(nodeOf(view, "execute_tool").getAttribute("aria-label"), "execute_tool, action, visited 2 times");
+  assert.equal(nodeOf(view, "repair_response").getAttribute("aria-label"), "repair_response, judgement, not visited by this run");
+  assert.match(nodeOf(view, "return_draft").getAttribute("aria-label"), /visited once, ended here$/);
+  assert.equal(text(findAll(nodeOf(view, "execute_tool"), (n) => n.classes.has("visit-count"))[0]), "×2");
+  assert.deepEqual(findAll(view, (n) => n.classes.has("edge") && n.classes.has("taken")).length, 9);
+
+  rowOf(view, 5).click();
+  assert.deepEqual(selectedNodes(view), ["assess_again"]);
+  assert.equal(currentEdges(view).length, 1);
+  assert.equal(currentEdges(view)[0].dataset.index, String(modelOf().model.transitions.findIndex((t) => t.from === "assess_again" && t.to === "execute_tool")));
+  rowOf(view, 12).click();
+  assert.deepEqual(selectedNodes(view), ["return_draft"]);
+  assert.equal(currentEdges(view).length, 0);
+
+  nodeOf(view, "execute_tool").click();
+  assert.deepEqual(selectedRow(view), ["3"]);
+  assert.deepEqual(selectedNodes(view), ["execute_tool"]);
+  assert.equal(statusOf(view), "execute_tool: 1st of 2 visits, trace step 3.");
+  nodeOf(view, "execute_tool").click();
+  assert.deepEqual(selectedRow(view), ["6"]);
+  assert.equal(statusOf(view), "execute_tool: 2nd of 2 visits, trace step 6.");
+  assert.deepEqual(history.calls.at(-1), [null, "", "#/runs/run1?step=6"]);
+});
+
+test("a click on a step the run never visited changes nothing and says so", async () => {
+  const { revision } = modelOf();
+  const view = await runView({ client: clientFor(revision, runOver(revision, GANGOLF_TOOL_RUN)) }, { runId: "run1", step: "4" });
+  assert.deepEqual(selectedRow(view), ["4"]);
+  const before = history.calls.length;
+  nodeOf(view, "repair_response").click();
+  assert.deepEqual(selectedRow(view), ["4"]);
+  assert.deepEqual(selectedNodes(view), ["refresh_context"]);
+  assert.equal(history.calls.length, before);
+  assert.equal(statusOf(view), "repair_response not visited by this run.");
+});
+
+test("building a run view with a selected step highlights it on the graph without writing history", async () => {
+  const { revision } = modelOf();
+  history.calls.length = 0;
+  const view = await runView({ client: clientFor(revision, runOver(revision, GANGOLF_TOOL_RUN)) }, { runId: "run1", step: "8" });
+  assert.deepEqual(selectedNodes(view), ["assess_again"]);
+  assert.deepEqual(history.calls, []);
+});
+
+test("a run whose hash differs from the revision gets a notice and no graph, while its trace still shows", async () => {
+  const { revision } = modelOf();
+  const record = runOver(revision, GANGOLF_TOOL_RUN, { process: { id: 7, name: "Gangolf", hash: "sha256:" + "0".repeat(64) } });
+  const view = await runView({ client: clientFor(revision, record) }, { runId: "run1", step: "" });
+  assert.match(text(view), /This run is shown without its graph/);
+  assert.match(text(view), /The process has changed since this run/);
+  assert.equal(findAll(view, (n) => n.getAttribute("role") === "button" && n.dataset.symbol).length, 0);
+  assert.equal(findAll(view, (n) => n.tag === "tr" && n.dataset.ordinal).length, 12);
+  rowOf(view, 3).click();
+  assert.deepEqual(selectedRow(view), ["3"]);
+});
+
+test("an unreadable revision and a trace with a foreign step each give a notice with their own reason", async () => {
+  const { revision } = modelOf();
+  const record = runOver(revision, GANGOLF_TOOL_RUN);
+  const gone = await runView({ client: clientFor(revision, record, { process: () => Promise.reject(new ApiError("not_found", 404, "", "x")) }) }, { runId: "run1", step: "" });
+  assert.match(text(gone), /no longer exists/);
+  const down = await runView({ client: clientFor(revision, record, { process: () => Promise.reject(new ApiError("graph_unavailable", 502, "", "x")) }) }, { runId: "run1", step: "" });
+  assert.match(text(down), /could not be read \(The graph is unreachable/);
+  const foreign = runOver(revision, GANGOLF_TOOL_RUN);
+  foreign.trace[0].stepId = 424242;
+  const refused = await runView({ client: clientFor(revision, foreign) }, { runId: "run1", step: "" });
+  assert.match(text(refused), /step 424242 \(recall_context\), which this revision does not contain/);
+});
+
+test("Escape on the graph clears the selection on both sides", async () => {
+  const { revision } = modelOf();
+  const view = await runView({ client: clientFor(revision, runOver(revision, GANGOLF_TOOL_RUN)) }, { runId: "run1", step: "3" });
+  assert.deepEqual(selectedRow(view), ["3"]);
+  findAll(view, (n) => n.classes.has("run-graph"))[0].press("Escape");
+  assert.deepEqual(selectedRow(view), []);
+  assert.deepEqual(selectedNodes(view), []);
+});
+
+function runsOf(revision, ids) {
+  return ids.map((runId, i) => ({ runId, process: { id: revision.process.id, name: "x", hash: i === 2 ? "sha256:other" : revision.process.hash }, startedAt: `2026-12-02T09:0${i}:00Z`, elapsedMs: 500, status: i === 1 ? "failed" : "completed" }));
+}
+
+function pickerOf(view) {
+  return findAll(view, (n) => n.tag === "select")[0];
+}
+
+async function choose(view, runId) {
+  const picker = pickerOf(view);
+  picker.value = runId;
+  await picker.listeners.get("change")();
+}
+
+const reportOf = (view) => text(findAll(view, (n) => n.classes.has("overlay-report"))[0]);
+
+test("the process view lists the latest runs, marks those of another revision, and lays a chosen run over the graph", async () => {
+  const { revision } = modelOf();
+  const asked = [];
+  const records = new Map([["r0", runOver(revision, GANGOLF_TOOL_RUN, { runId: "r0" })], ["r1", runOver(revision, ["recall_context", "assess_situation"], { runId: "r1", status: "failed" })]]);
+  const client = clientFor(revision, null, { runs: async (query) => (asked.push(query), { runs: runsOf(revision, ["r0", "r1", "r2"]) }), run: async (id) => records.get(id) });
+  history.calls.length = 0;
+  const view = await processView({ client }, { id: "7", select: "", run: "" });
+  assert.deepEqual(asked, [{ process: 7, count: 20 }]);
+  const options = findAll(pickerOf(view), (n) => n.tag === "option").map(text);
+  assert.equal(options.length, 4);
+  assert.match(options[2], /failed/);
+  assert.match(options[3], /revision changed$/);
+  assert.equal(findAll(view, (n) => n.classes.has("taken")).length, 0);
+  assert.deepEqual(history.calls, []);
+
+  await choose(view, "r0");
+  assert.match(reportOf(view), /Visited 9 of 12 steps; 11 transitions taken/);
+  assert.equal(findAll(view, (n) => n.classes.has("edge") && n.classes.has("taken")).length, 9);
+  assert.deepEqual(history.calls.at(-1), [null, "", "#/processes/7?run=r0"]);
+  const link = findAll(view, (n) => n.tag === "a" && text(n) === "Open its trace")[0];
+  assert.equal(link.getAttribute("href"), "#/runs/r0");
+
+  nodeOf(view, "execute_tool").click();
+  const panel = findAll(view, (n) => n.classes.has("panel"))[0];
+  assert.match(text(panel), /execute_tool was visited 2 times/);
+  const visits = findAll(panel, (n) => n.tag === "a").map((n) => [text(n), n.getAttribute("href")]);
+  assert.deepEqual(visits, [["1st visit, trace step 3", "#/runs/r0?step=3"], ["2nd visit, trace step 6", "#/runs/r0?step=6"]]);
+  assert.deepEqual(history.calls.at(-1), [null, "", "#/processes/7?select=execute_tool&run=r0"]);
+  nodeOf(view, "repair_response").click();
+  assert.match(text(findAll(view, (n) => n.classes.has("panel"))[0]), /repair_response was not visited by this run/);
+
+  await choose(view, "");
+  assert.equal(findAll(view, (n) => n.classes.has("edge") && n.classes.has("taken")).length, 0);
+  assert.doesNotMatch(text(findAll(view, (n) => n.classes.has("panel"))[0]), /In the shown run/);
+  assert.equal(history.calls.at(-1)[2], "#/processes/7?select=repair_response");
+});
+
+test("a chosen run of another revision shows the notice, no overlay, and keeps the run in the address", async () => {
+  const { revision } = modelOf();
+  const other = runOver(revision, GANGOLF_TOOL_RUN, { runId: "r2", process: { id: 7, name: "x", hash: "sha256:other" } });
+  const client = clientFor(revision, null, { runs: async () => ({ runs: runsOf(revision, ["r0", "r1", "r2"]) }), run: async () => other });
+  history.calls.length = 0;
+  const view = await processView({ client }, { id: "7", select: "", run: "" });
+  await choose(view, "r2");
+  assert.match(reportOf(view), /The process has changed since this run/);
+  assert.equal(findAll(view, (n) => n.classes.has("taken")).length, 0);
+  assert.equal(findAll(view, (n) => n.classes.has("overlaid")).length, 0);
+  assert.deepEqual(history.calls.at(-1), [null, "", "#/processes/7?run=r2"]);
+  nodeOf(view, "execute_tool").click();
+  assert.equal(history.calls.at(-1)[2], "#/processes/7?select=execute_tool&run=r2");
+});
+
+test("building a process view with a run in the address lays it over without writing history, even when the run is not in the latest list", async () => {
+  const { revision } = modelOf();
+  const record = runOver(revision, GANGOLF_TOOL_RUN, { runId: "old" });
+  let release;
+  const client = clientFor(revision, null, { runs: async () => ({ runs: runsOf(revision, ["r0"]) }), run: () => new Promise((resolve) => (release = resolve)) });
+  history.calls.length = 0;
+  const building = processView({ client }, { id: "7", select: "", run: "old" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  release(record);
+  const view = await building;
+  assert.deepEqual(history.calls, []);
+  assert.equal(pickerOf(view).value, "old");
+  assert.equal(findAll(pickerOf(view), (n) => n.tag === "option").length, 3);
+  assert.equal(findAll(view, (n) => n.classes.has("edge") && n.classes.has("taken")).length, 9);
+});
+
+test("only the latest choice shows, and an answer for a view that is gone is discarded", async () => {
+  const { revision } = modelOf();
+  const waiting = new Map();
+  const client = clientFor(revision, null, { runs: async () => ({ runs: runsOf(revision, ["r0", "r1"]) }), run: (id) => new Promise((resolve) => waiting.set(id, resolve)) });
+  let gone = false;
+  history.calls.length = 0;
+  const view = await processView({ client, live: () => !gone }, { id: "7", select: "", run: "" });
+  const first = choose(view, "r0");
+  const second = choose(view, "r1");
+  waiting.get("r1")(runOver(revision, ["recall_context", "assess_situation"], { runId: "r1" }));
+  await second;
+  waiting.get("r0")(runOver(revision, GANGOLF_TOOL_RUN, { runId: "r0" }));
+  await first;
+  assert.match(reportOf(view), /Visited 2 of 12 steps/);
+  assert.deepEqual(history.calls.map((call) => call[2]), ["#/processes/7?run=r1"]);
+  assert.equal(pickerOf(view).value, "r1");
+
+  const third = choose(view, "r0");
+  gone = true;
+  waiting.get("r0")(runOver(revision, GANGOLF_TOOL_RUN, { runId: "r0" }));
+  await third;
+  assert.deepEqual(history.calls.map((call) => call[2]), ["#/processes/7?run=r1"]);
+  assert.equal(findAll(view, (n) => n.classes.has("edge") && n.classes.has("taken")).length, 1);
+});
+
+test("a run that cannot be read says so, leaves the graph plain and drops it from the address", async () => {
+  const { revision } = modelOf();
+  const client = clientFor(revision, null, { runs: async () => ({ runs: runsOf(revision, ["r0"]) }), run: () => Promise.reject(new ApiError("not_found", 404, "", "x")) });
+  history.calls.length = 0;
+  const view = await processView({ client }, { id: "7", select: "", run: "" });
+  await choose(view, "r0");
+  assert.match(reportOf(view), /The run cannot be shown/);
+  assert.match(reportOf(view), /No such run/);
+  assert.equal(pickerOf(view).value, "");
+  assert.deepEqual(history.calls.at(-1), [null, "", "#/processes/7"]);
+});
+
+test("without run recording the process view says so and still draws the graph", async () => {
+  const { revision } = modelOf();
+  const off = clientFor(revision, null, { runs: () => Promise.reject(new ApiError("runs_unavailable", 503, "runs_unavailable", "x")) });
+  const view = await processView({ client: off }, { id: "7", select: "", run: "" });
+  assert.match(text(view), /Run recording is not configured on this instance, so no run can be shown on the graph/);
+  assert.equal(findAll(view, (n) => n.tag === "select").length, 0);
+  assert.equal(findAll(view, (n) => n.getAttribute("role") === "button" && n.dataset.symbol).length > 0, true);
+  const broken = clientFor(revision, null, { runs: () => Promise.reject(new ApiError("graph_unavailable", 502, "graph_unavailable", "x")) });
+  assert.match(text(await processView({ client: broken }, { id: "7", select: "", run: "" })), /The runs of this process could not be listed/);
+});
+
+test("the process route carries the run and the hash builder writes it only when there is one", () => {
+  assert.deepEqual(parseRoute("#/processes/7?select=a&run=r9"), { name: "process", id: "7", select: "a", run: "r9" });
+  assert.equal(processHash(7, "a", { run: "r9" }), "#/processes/7?select=a&run=r9");
+  assert.equal(processHash(7, "", { run: "r9" }), "#/processes/7?run=r9");
+  assert.equal(processHash(7, "a", { run: "" }), "#/processes/7?select=a");
+  assert.equal(processHash(7), "#/processes/7");
+});

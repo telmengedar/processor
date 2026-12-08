@@ -1,5 +1,6 @@
 import { h, s } from "./dom.js";
 import { ellipsize, transitionLabel } from "./format.js";
+import { endText, visitText } from "./overlay.js";
 import { MIN_NAME_PX, TITLE_PX, fitView, revealView, scaleOf, viewAtScale, zoomView } from "./viewbox.js";
 
 const ZOOM_STEP = 1.25;
@@ -46,16 +47,17 @@ function edgeElement(edge, transition) {
   const classes = ["edge", transition.when ? "when" : "default", edge.back ? "back" : "", edge.cross ? "cross" : ""].filter(Boolean).join(" ");
   const markerId = edge.back ? "arrow-back" : transition.when ? "arrow-when" : "arrow";
   const d = edge.points.length > 2 ? polyline(edge.points) : curve(edge.points);
-  const parts = [s("path", { d, "marker-end": `url(#${markerId})` })];
-  if (label) {
-    const [a, b] = [edge.points[0], edge.points[edge.points.length - 1]];
-    const at = edge.labelAt || [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    parts.push(s("text", { x: at[0] + 6, y: at[1] + 4 }, ellipsize(label, 28)));
-  }
-  return s("g", { class: classes, "aria-hidden": "true" }, ...parts);
+  const [a, b] = [edge.points[0], edge.points[edge.points.length - 1]];
+  const at = edge.labelAt || [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const path = s("path", { d, "marker-end": `url(#${markerId})` });
+  const parts = [path];
+  if (label) parts.push(s("text", { x: at[0] + 6, y: at[1] + 4 }, ellipsize(label, 28)));
+  const count = s("text", { class: "taken-count", x: at[0] + 6, y: at[1] + (label ? 20 : 4) });
+  parts.push(count);
+  return { path, markerId, element: s("g", { class: classes, "aria-hidden": "true", "data-index": String(transition.index) }, ...parts), count };
 }
 
-function nodeElement(step, box, model, onSelect) {
+function nodeElement(step, box, model, onSelect, marks) {
   const classes = ["node", step.symbol === model.entry ? "entry" : "", step.symbol === model.exception ? "exception" : ""].filter(Boolean).join(" ");
   const tag = step.symbol === model.entry ? "ENTRY" : step.symbol === model.exception ? "EXCEPTION" : "";
   const label = `${step.symbol}, ${step.kind || "step"}${tag ? `, ${tag.toLowerCase()}` : ""}`;
@@ -64,12 +66,14 @@ function nodeElement(step, box, model, onSelect) {
   const full = [label, ...memberNames(step)].join("\n");
   const g = s(
     "g",
-    { class: classes, role: "button", tabindex: "0", "aria-pressed": "false", "aria-label": label, "data-symbol": step.symbol, transform: `translate(${box.x} ${box.y})` },
+    { class: classes, role: "button", tabindex: "0", "aria-pressed": "false", "aria-label": label, "data-label": label, "data-symbol": step.symbol, transform: `translate(${box.x} ${box.y})` },
     s("title", {}, full),
     s("rect", { width: box.w, height: box.h, rx: "8" }),
     s("text", { class: "title", x: 12, y: 23 }, ellipsize(step.symbol, 22)),
     tag ? s("text", { class: "tag", x: box.w - 10, y: 21, "text-anchor": "end" }, tag) : null,
     s("text", { class: "kind", x: 12, y: 44 }, ellipsize(detail, 40)),
+    s("g", { class: "visits", transform: `translate(${box.w - 50} ${box.h - 10})` }, s("rect", { width: 44, height: 20, rx: "10" }), marks.counter),
+    marks.end,
   );
   g.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
@@ -184,7 +188,7 @@ function viewport(svg, host, size, onScale) {
  */
 export function renderGraph(model, placed, { onSelect }) {
   const svg = s("svg", { role: "group", "aria-label": "Process graph", preserveAspectRatio: "xMidYMin meet" });
-  svg.append(s("defs", {}, marker("arrow", "marker-fill"), marker("arrow-when", "marker-fill when"), marker("arrow-back", "marker-fill back")));
+  svg.append(s("defs", {}, marker("arrow", "marker-fill"), marker("arrow-when", "marker-fill when"), marker("arrow-back", "marker-fill back"), marker("arrow-run", "marker-fill run")));
   for (const lane of placed.lanes) {
     if (!lane.label) continue;
     svg.append(
@@ -194,7 +198,12 @@ export function renderGraph(model, placed, { onSelect }) {
   }
   const transitions = new Map(model.transitions.map((t) => [t.index, t]));
   const edgeLayer = s("g", {});
-  for (const edge of placed.edges) edgeLayer.append(edgeElement(edge, transitions.get(edge.index)));
+  const edges = new Map();
+  for (const edge of placed.edges) {
+    const drawn = edgeElement(edge, transitions.get(edge.index));
+    edges.set(edge.index, drawn);
+    edgeLayer.append(drawn.element);
+  }
   svg.append(edgeLayer);
 
   const nodes = new Map();
@@ -207,8 +216,11 @@ export function renderGraph(model, placed, { onSelect }) {
     if (placed.nodes[symbol]) view.reveal(placed.nodes[symbol]);
   };
 
+  const counters = new Map();
   for (const step of model.steps) {
-    const element = nodeElement(step, placed.nodes[step.symbol], model, onSelect);
+    const marks = { counter: s("text", { class: "visit-count", x: 22, y: 14, "text-anchor": "middle" }), end: s("text", { class: "end-tag", x: 4, y: -7 }) };
+    counters.set(step.symbol, marks);
+    const element = nodeElement(step, placed.nodes[step.symbol], model, onSelect, marks);
     element.addEventListener("click", () => onSelect(step.symbol));
     element.addEventListener("focus", () => reveal(step.symbol));
     nodes.set(step.symbol, element);
@@ -236,6 +248,34 @@ export function renderGraph(model, placed, { onSelect }) {
         node.classList.toggle("uses", using.has(key));
         node.setAttribute("aria-pressed", key === symbol ? "true" : "false");
       }
+    },
+    setOverlay(overlay) {
+      svg.classList.toggle("overlaid", Boolean(overlay));
+      for (const [symbol, node] of nodes) {
+        const ordinals = overlay ? overlay.visits.get(symbol) || [] : [];
+        const ended = Boolean(overlay && overlay.end && overlay.end.symbol === symbol);
+        const failed = Boolean(overlay && overlay.failed.has(symbol));
+        node.classList.toggle("visited", ordinals.length > 0);
+        node.classList.toggle("ended", ended);
+        node.classList.toggle("failed", failed);
+        const marks = counters.get(symbol);
+        marks.counter.textContent = ordinals.length > 0 ? `×${ordinals.length}` : "";
+        marks.end.textContent = failed ? `✕ ${ended ? endText(overlay.end) : "failing step"}` : ended ? `● ${endText(overlay.end)}` : "";
+        const base = node.dataset.label;
+        const extras = overlay ? [visitText(ordinals), ended ? endText(overlay.end) : "", failed ? "failing step" : ""].filter(Boolean) : [];
+        node.setAttribute("aria-label", [base, ...extras].join(", "));
+        node.setAttribute("data-visits", String(ordinals.length));
+      }
+      for (const [index, drawn] of edges) {
+        const times = overlay ? overlay.taken.get(index) || [] : [];
+        drawn.element.classList.toggle("taken", times.length > 0);
+        drawn.element.classList.toggle("current", false);
+        drawn.path.setAttribute("marker-end", `url(#${times.length > 0 ? "arrow-run" : drawn.markerId})`);
+        drawn.count.textContent = times.length > 1 ? `×${times.length}` : "";
+      }
+    },
+    setCurrentEdge(index) {
+      for (const [key, drawn] of edges) drawn.element.classList.toggle("current", key === index);
     },
     reveal,
     focusStep(symbol) {
