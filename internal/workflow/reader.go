@@ -1,0 +1,164 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/telmengedar/processor/internal/process"
+)
+
+// ErrNotFound reports that the requested process node does not exist or is not a process.
+var ErrNotFound = errors.New("process not found")
+
+// ErrGraphUnavailable reports that the graph could not be read.
+var ErrGraphUnavailable = errors.New("the graph could not be read")
+
+const (
+	statusLoadable    = "loadable"
+	statusNotLoadable = "not_loadable"
+)
+
+// ProcessQuery selects one page of process nodes; Name matches exactly and Prefix by leading text.
+type ProcessQuery struct {
+	Name     string
+	Prefix   string
+	Count    int
+	Continue int
+}
+
+// ProcessRow is one process node as the graph lists it.
+type ProcessRow struct {
+	ID         int64
+	Name       string
+	Created    string
+	RootNodeID int64
+}
+
+// ProcessPage is one page of process rows with the cursor of the next page, if any.
+type ProcessPage struct {
+	Rows     []ProcessRow
+	Continue *int
+}
+
+// ProcessLister lists process nodes visible to the configured graph principal.
+type ProcessLister interface {
+	ListProcesses(context.Context, ProcessQuery) (ProcessPage, error)
+}
+
+// ProcessSummary is one row of the process list.
+type ProcessSummary struct {
+	ID              int64  `json:"id"`
+	Name            string `json:"name"`
+	Created         string `json:"created,omitempty"`
+	OperatorManaged bool   `json:"operatorManaged"`
+}
+
+// ProcessList is one page of process summaries.
+type ProcessList struct {
+	Processes []ProcessSummary `json:"processes"`
+	Continue  *int             `json:"continue,omitempty"`
+}
+
+// Integrity reports whether the executor's own loader accepts a revision now.
+type Integrity struct {
+	Status  string `json:"status"`
+	Code    string `json:"code,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// MemberState is one declared member of a revision that could not be loaded, with its stored and current hash.
+type MemberState struct {
+	ID       int64  `json:"id"`
+	Type     string `json:"type,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Found    bool   `json:"found"`
+	Expected string `json:"expectedSha256"`
+	Current  string `json:"currentSha256,omitempty"`
+}
+
+// Revision is one process revision read through the executor's loader.
+type Revision struct {
+	Process         process.Identity               `json:"process"`
+	OperatorManaged bool                           `json:"operatorManaged"`
+	Integrity       Integrity                      `json:"integrity"`
+	Version         int                            `json:"version,omitempty"`
+	MaxVisits       int                            `json:"maxVisits,omitempty"`
+	Inputs          map[string]process.Declaration `json:"inputs,omitempty"`
+	Outputs         map[string]process.Declaration `json:"outputs,omitempty"`
+	Blueprint       *process.Blueprint             `json:"blueprint,omitempty"`
+	Provenance      map[string]process.Provenance  `json:"provenance,omitempty"`
+	Members         []MemberState                  `json:"members,omitempty"`
+}
+
+// Reader reads process revisions from the graph.
+type Reader struct {
+	Graph        process.Graph
+	Lister       ProcessLister
+	OperatorRoot int64
+}
+
+// List returns one page of process nodes without loading them.
+func (r *Reader) List(ctx context.Context, query ProcessQuery) (ProcessList, error) {
+	page, err := r.Lister.ListProcesses(ctx, query)
+	if err != nil {
+		return ProcessList{}, ErrGraphUnavailable
+	}
+	list := ProcessList{Processes: make([]ProcessSummary, 0, len(page.Rows)), Continue: page.Continue}
+	for _, row := range page.Rows {
+		list.Processes = append(list.Processes, ProcessSummary{ID: row.ID, Name: row.Name, Created: row.Created, OperatorManaged: r.managed(row.RootNodeID)})
+	}
+	return list, nil
+}
+
+func (r *Reader) managed(root int64) bool { return r.OperatorRoot > 0 && root == r.OperatorRoot }
+
+// Revision loads one process revision, exporting it when the loader accepts it and describing its members when it does not.
+func (r *Reader) Revision(ctx context.Context, id int64) (Revision, error) {
+	root, found, err := r.Graph.Node(ctx, id, nil)
+	if err != nil {
+		return Revision{}, ErrGraphUnavailable
+	}
+	if !found || root.Type != "process" {
+		return Revision{}, ErrNotFound
+	}
+	revision := Revision{Process: process.Identity{ID: id, Name: root.Name, Hash: process.Hash(root.Content)}, OperatorManaged: r.managed(root.RootNodeID)}
+	snapshot, err := process.Load(ctx, r.Graph, process.Request{ProcessID: id})
+	var failure *process.Error
+	if errors.As(err, &failure) && failure.Code != "graph_unavailable" {
+		revision.Integrity = Integrity{Status: statusNotLoadable, Code: failure.Code, Message: failure.Message}
+		return revision, r.describe(ctx, &revision, root.Content)
+	}
+	if err != nil {
+		return Revision{}, ErrGraphUnavailable
+	}
+	blueprint, provenance, err := process.Export(snapshot)
+	if err != nil {
+		return Revision{}, err
+	}
+	d := snapshot.Definition
+	revision.Integrity = Integrity{Status: statusLoadable}
+	revision.Version, revision.MaxVisits, revision.Inputs, revision.Outputs = d.Version, d.MaxVisits, d.Inputs, d.Outputs
+	revision.Blueprint, revision.Provenance = &blueprint, provenance
+	return revision, nil
+}
+
+func (r *Reader) describe(ctx context.Context, revision *Revision, body string) error {
+	var d process.Definition
+	if json.Unmarshal([]byte(body), &d) != nil || len(d.Members) > process.MaxMembers {
+		return nil
+	}
+	revision.Version, revision.MaxVisits, revision.Inputs, revision.Outputs = d.Version, d.MaxVisits, d.Inputs, d.Outputs
+	for _, member := range d.Members {
+		state := MemberState{ID: member.ID, Expected: member.SHA256}
+		node, found, err := r.Graph.Node(ctx, member.ID, nil)
+		if err != nil {
+			return ErrGraphUnavailable
+		}
+		if found {
+			state.Found, state.Type, state.Name, state.Current = true, node.Type, node.Name, process.Hash(node.Content)
+		}
+		revision.Members = append(revision.Members, state)
+	}
+	return nil
+}

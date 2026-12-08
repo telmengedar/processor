@@ -108,6 +108,7 @@ type Snapshot struct {
 	Nodes      map[int64]loop.Anchor
 	Hashes     map[int64]string
 	Edges      map[int64][]Edge
+	References []Edge
 }
 
 type Request struct {

@@ -22,6 +22,11 @@ func NewHandler(turn *loop.Turn, engines ...*process.Engine) http.Handler {
 }
 
 func NewHandlerWithContext(ctx context.Context, turn *loop.Turn, engines ...*process.Engine) http.Handler {
+	return NewHandlerWithWorkflow(ctx, turn, nil, engines...)
+}
+
+// NewHandlerWithWorkflow builds the routes with the workflow API served by wf; nil leaves every workflow route unavailable.
+func NewHandlerWithWorkflow(ctx context.Context, turn *loop.Turn, wf *Workflow, engines ...*process.Engine) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth(turn.Build))
 	mux.HandleFunc("POST /runs", handleRuns(turn))
@@ -43,6 +48,10 @@ func NewHandlerWithContext(ctx context.Context, turn *loop.Turn, engines ...*pro
 	mux.HandleFunc("POST /task-runs/{taskId}/input", handleTaskInput(operator, controller))
 	mux.HandleFunc("DELETE /task-runs/{taskId}", handleTaskCancel(operator, controller))
 	mux.HandleFunc("POST /task-feedback", handleTaskFeedback(operator))
+	mux.HandleFunc("GET /workflow/catalogue", wf.gate(handleWorkflowCatalogue))
+	mux.HandleFunc("GET /workflow/processes", wf.gate(wf.handleProcesses))
+	mux.HandleFunc("GET /workflow/processes/{id}", wf.gate(wf.handleProcess))
+	mux.HandleFunc("/workflow/", wf.gate(handleWorkflowNotFound))
 	return mux
 }
 
@@ -298,7 +307,11 @@ func withCause(class string, err, sentinel error) string {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, errorEnvelope{Error: errorBody{Code: code, Message: message}})
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", jsonContentType)
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(errorEnvelope{Error: errorBody{Code: code, Message: message}})
+	_ = json.NewEncoder(w).Encode(body)
 }

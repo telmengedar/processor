@@ -943,7 +943,7 @@ func stringValueOf(expr ast.Expr) (string, bool) {
 	return "", false
 }
 
-func envelopeCodes(t *testing.T) []string {
+func envelopeCodes(t *testing.T, surface func(file string) bool) []string {
 	t.Helper()
 
 	fset := token.NewFileSet()
@@ -952,6 +952,9 @@ func envelopeCodes(t *testing.T) []string {
 
 	var codes []string
 	for name, file := range files {
+		if !surface(name) {
+			continue
+		}
 		ast.Inspect(file, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
 			if !ok {
@@ -984,13 +987,56 @@ func envelopeCodes(t *testing.T) []string {
 	return slices.Compact(codes)
 }
 
+func legacySurface(file string) bool { return file != "workflow.go" }
+
+func workflowSurface(file string) bool { return file == "workflow.go" }
+
 func TestTheErrorEnvelopeCanEmitExactlySevenCodes(t *testing.T) {
 	t.Parallel()
 
 	want := []string{"config_not_found", "graph_unavailable", "invalid_config", "invalid_request", "model_unavailable", "run_deadline_exceeded", "subject_not_found"}
 
-	if got := envelopeCodes(t); !slices.Equal(got, want) {
-		t.Fatalf("the envelope can emit %v, want exactly %v — an eighth code is a design decision, not an addition", got, want)
+	if got := envelopeCodes(t, legacySurface); !slices.Equal(got, want) {
+		t.Fatalf("the legacy envelope can emit %v, want exactly %v — an eighth code is a design decision, not an addition", got, want)
+	}
+}
+
+func TestTheWorkflowEnvelopeEmitsExactlyItsListedCodes(t *testing.T) {
+	t.Parallel()
+
+	want := []string{"export_failed", "graph_unavailable", "invalid_request", "not_found", "unauthorized", "workflow_api_unavailable"}
+
+	if got := envelopeCodes(t, workflowSurface); !slices.Equal(got, want) {
+		t.Fatalf("the workflow envelope can emit %v, want exactly %v — a new code belongs in the design's error section and in this list", got, want)
+	}
+}
+
+func TestOnlyWriteErrorConstructsTheEnvelope(t *testing.T) {
+	t.Parallel()
+
+	fset := token.NewFileSet()
+	constructed := 0
+	for name, file := range parsePackageSources(t, fset) {
+		for _, decl := range file.Decls {
+			fn, isFunc := decl.(*ast.FuncDecl)
+			inside := isFunc && fn.Name.Name == "writeError"
+			ast.Inspect(decl, func(node ast.Node) bool {
+				literal, ok := node.(*ast.CompositeLit)
+				if !ok {
+					return true
+				}
+				if typeName, ok := literal.Type.(*ast.Ident); ok && (typeName.Name == "errorEnvelope" || typeName.Name == "errorBody") {
+					constructed++
+					if !inside {
+						t.Errorf("%s builds the error envelope outside writeError", name)
+					}
+				}
+				return true
+			})
+		}
+	}
+	if constructed == 0 {
+		t.Fatal("scenario broken: writeError no longer builds the envelope literal")
 	}
 }
 
