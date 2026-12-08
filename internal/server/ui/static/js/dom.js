@@ -1,4 +1,4 @@
-const SVG = ["http:", "", "www.w3.org", "2000", "svg"].join("/");
+const SVG = "http://www.w3.org/2000/svg";
 
 function apply(element, attrs, children) {
   for (const [key, value] of Object.entries(attrs || {})) {
@@ -13,17 +13,31 @@ function apply(element, attrs, children) {
   return element;
 }
 
-/** Creates an HTML element; strings become text nodes, never markup. */
+/**
+ * Creates an HTML element; strings become text nodes, never markup.
+ * @param tag The element name.
+ * @param attrs Attributes to set; on-prefixed functions become listeners and false or null values are skipped.
+ * @param children Child nodes or text; arrays are flattened.
+ */
 export function h(tag, attrs, ...children) {
   return apply(document.createElement(tag), attrs, children);
 }
 
-/** Creates an SVG element; strings become text nodes, never markup. */
+/**
+ * Creates an SVG element; strings become text nodes, never markup.
+ * @param tag The element name.
+ * @param attrs Attributes to set; on-prefixed functions become listeners and false or null values are skipped.
+ * @param children Child nodes or text; arrays are flattened.
+ */
 export function s(tag, attrs, ...children) {
   return apply(document.createElementNS(SVG, tag), attrs, children);
 }
 
-/** Replaces all children of a node. */
+/**
+ * Replaces all children of a node.
+ * @param parent The node whose children are replaced.
+ * @param children The new child nodes; empty values are skipped.
+ */
 export function mount(parent, ...children) {
   parent.replaceChildren(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
 }

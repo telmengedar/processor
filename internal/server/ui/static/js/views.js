@@ -1,14 +1,20 @@
 import { ApiError, describe } from "./api.js";
 import { h } from "./dom.js";
-import { bodyText, formatTime, shortHash, transitionLabel } from "./format.js";
+import { bodyText, formatTime, shortHash, transitionDetail } from "./format.js";
 import { renderGraph } from "./graph.js";
 import { layout } from "./layout.js";
+import { createPager } from "./pager.js";
 import { buildModel } from "./model.js";
 import { processHash } from "./router.js";
 
 const PAGE = 50;
 
-/** The token entry screen. onSubmit receives the pasted token and may throw an ApiError. */
+/**
+ * The token entry screen. onSubmit receives the pasted token and may throw an ApiError.
+ * @param options The screen inputs.
+ * @param options.message An error line to show on entry, empty for none.
+ * @param options.onSubmit Called with the pasted token; a thrown ApiError is shown to the user.
+ */
 export function tokenView({ message, onSubmit }) {
   const input = h("input", { id: "token", type: "password", autocomplete: "off", spellcheck: "false", required: true, "aria-describedby": "token-help" });
   const status = h("p", { class: "error", role: "alert", hidden: !message }, message || "");
@@ -43,7 +49,12 @@ export function tokenView({ message, onSubmit }) {
   return h("section", { class: "card" }, h("h1", {}, "Processor"), form);
 }
 
-/** A full-page failure state with an optional retry. */
+/**
+ * A full-page failure state with an optional retry.
+ * @param error The failure to show.
+ * @param subject What was requested, used in the not-found wording.
+ * @param retry Called when the user presses Retry, when the failure allows one.
+ */
 export function errorView(error, subject, retry) {
   const info = error instanceof ApiError ? describe(error, subject) : { title: "Unexpected failure", message: String(error && error.message ? error.message : error), retry: false };
   return h(
@@ -59,26 +70,30 @@ function badge(text, tone) {
   return h("span", { class: `badge ${tone || ""}`.trim() }, text);
 }
 
-/** The process list with a prefix filter and cursor paging. */
+/**
+ * The process list with a prefix filter and cursor paging.
+ * @param context The view dependencies.
+ * @param context.client The API client.
+ * @param context.fail Called with a failure that happens after the first page.
+ */
 export async function processListView({ client, fail }) {
   const body = h("tbody");
   const table = h("table", {}, h("caption", { class: "sr-only" }, "Processes"), h("thead", {}, h("tr", {}, ...["Name", "Id", "Created", ""].map((t) => h("th", { scope: "col" }, t)))), body);
   const status = h("p", { class: "muted", "aria-live": "polite" });
   const more = h("button", { type: "button", hidden: true }, "Load more");
   const input = h("input", { type: "search", id: "prefix", placeholder: "Name starts with…", "aria-label": "Filter by name prefix" });
+  const pager = createPager(({ prefix, cursor }) => client.processes({ count: PAGE, cursor, prefix }));
   let prefix = "";
-  let cursor = null;
   let rows = 0;
 
-  async function load(reset) {
+  function show(result, reset) {
+    if (!result) return;
     if (reset) {
       body.replaceChildren();
       rows = 0;
-      cursor = null;
+      prefix = result.prefix;
     }
-    more.disabled = true;
-    const page = await client.processes({ count: PAGE, cursor: cursor ?? undefined, prefix });
-    for (const p of page.processes) {
+    for (const p of result.processes) {
       body.append(
         h(
           "tr",
@@ -90,24 +105,24 @@ export async function processListView({ client, fail }) {
         ),
       );
     }
-    rows += page.processes.length;
-    cursor = page.continue ?? null;
-    more.hidden = cursor === null;
+    rows += result.processes.length;
+    more.hidden = !result.hasMore;
     more.disabled = false;
     table.hidden = rows === 0;
-    status.textContent = rows === 0 ? (prefix ? `No process name starts with "${prefix}".` : "There are no processes yet.") : `${rows} shown${cursor === null ? "" : ", more available"}.`;
+    status.textContent = rows === 0 ? (prefix ? `No process name starts with "${prefix}".` : "There are no processes yet.") : `${rows} shown${result.hasMore ? ", more available" : ""}.`;
   }
 
-  async function guarded(reset) {
+  async function guarded(call, reset) {
+    more.disabled = true;
     try {
-      await load(reset);
+      show(await call(), reset);
     } catch (error) {
       more.disabled = false;
       fail(error);
     }
   }
 
-  more.addEventListener("click", () => guarded(false));
+  more.addEventListener("click", () => guarded(() => pager.more(), false));
   const form = h(
     "form",
     {
@@ -115,15 +130,15 @@ export async function processListView({ client, fail }) {
       role: "search",
       onsubmit: (event) => {
         event.preventDefault();
-        prefix = input.value.trim();
-        guarded(true);
+        const wanted = input.value.trim();
+        guarded(() => pager.reset(wanted), true);
       },
     },
     input,
     h("button", { type: "submit" }, "Filter"),
   );
 
-  await load(true);
+  show(await pager.reset(""), true);
   return h("section", {}, h("h1", {}, "Processes"), h("p", { class: "muted" }, "Every published process revision, newest first."), form, status, table, more);
 }
 
@@ -147,20 +162,25 @@ function header(revision) {
   const loadable = integrity.status === "loadable";
   return h(
     "header",
-    {},
-    h("h1", {}, identity.name || `Process ${identity.id}`),
+    { class: "proc-head" },
+    h(
+      "div",
+      { class: "title-row" },
+      h("h1", {}, identity.name || `Process ${identity.id}`),
+      badge(loadable ? "loadable" : "not loadable", loadable ? "ok" : "bad"),
+      revision.operatorManaged ? badge("operator-managed", "warn") : null,
+    ),
     h(
       "div",
       { class: "meta" },
       h("span", {}, "id ", h("b", {}, String(identity.id))),
       h("span", {}, "hash ", h("code", { title: identity.hash }, shortHash(identity.hash))),
-      badge(loadable ? "loadable" : "not loadable", loadable ? "ok" : "bad"),
-      revision.operatorManaged ? badge("operator-managed", "warn") : null,
       revision.version ? h("span", {}, "version ", h("b", {}, String(revision.version))) : null,
       revision.maxVisits ? h("span", {}, "max visits ", h("b", {}, String(revision.maxVisits))) : null,
+      h("span", {}, "inputs: ", declarations(revision.inputs)),
+      h("span", {}, "outputs: ", declarations(revision.outputs)),
+      h("a", { href: `#/processes/${identity.id}/runs` }, "Runs of this process"),
     ),
-    h("div", { class: "meta" }, h("span", {}, "inputs: ", declarations(revision.inputs)), h("span", {}, "outputs: ", declarations(revision.outputs))),
-    h("p", { class: "links" }, h("a", { href: `#/processes/${identity.id}/runs` }, "Runs of this process")),
   );
 }
 
@@ -208,11 +228,11 @@ function memberButton(member, role, select) {
 function detail(model, symbol, select) {
   const entry = model.bySymbol.get(symbol);
   if (!entry) {
-    return h("div", { class: "panel" }, h("h2", {}, "Details"), h("p", { class: "muted" }, "Select a step or member to read its body, prompt template or tools."));
+    return h("div", { class: "panel" }, h("h2", { tabindex: "-1" }, "Details"), h("p", { class: "muted" }, "Select a step or member to read its body, prompt template or tools."));
   }
   const prov = entry.provenance;
   const parts = [
-    h("h2", {}, entry.symbol),
+    h("h2", { tabindex: "-1" }, entry.symbol),
     definition(
       ["Type", entry.type],
       ["Name", entry.name],
@@ -235,7 +255,7 @@ function detail(model, symbol, select) {
             "ul",
             { class: "picker" },
             ...out.map((t) =>
-              h("li", {}, h("button", { type: "button", onclick: () => select(t.to) }, `${transitionLabel(t) || "unconditional"} → ${t.to}`)),
+              h("li", {}, h("button", { type: "button", onclick: () => select(t.to) }, `${transitionDetail(t)} → ${t.to}`)),
             ),
           ),
     );
@@ -260,7 +280,12 @@ function picker(model, select) {
   );
 }
 
-/** The process view: header, graph with detail panel, or the not-loadable fallback. */
+/**
+ * The process view: header, graph with detail panel, or the not-loadable fallback.
+ * @param context The view dependencies.
+ * @param context.client The API client.
+ * @param route The parsed route with the process id and the selected symbol.
+ */
 export async function processView({ client }, route) {
   const revision = await client.process(route.id);
   const head = header(revision);
@@ -271,22 +296,41 @@ export async function processView({ client }, route) {
   const model = buildModel(revision);
   const placed = layout(model);
   const panel = h("div");
-  const listing = picker(model, (symbol) => select(symbol));
+  const listing = picker(model, (symbol) => choose(symbol, false));
   let current = "";
 
   const graph = model.steps.length === 0 ? h("p", { class: "empty" }, "This process has no steps.") : null;
-  const drawn = graph ? null : renderGraph(model, placed, { onSelect: (symbol) => select(symbol) });
+  const drawn = graph ? null : renderGraph(model, placed, { onSelect: (symbol) => choose(symbol, false) });
 
-  function select(symbol) {
+  function usersOf(entry) {
+    if (!entry || entry.isStep) return [];
+    return model.steps.filter((step) => [...step.prompts, ...step.tools, ...step.codes].includes(entry)).map((step) => step.symbol);
+  }
+
+  function choose(symbol, focus) {
     current = model.bySymbol.has(symbol) ? symbol : "";
-    if (drawn) drawn.setSelected(current);
-    panel.replaceChildren(detail(model, current, select));
+    const entry = model.bySymbol.get(current);
+    const users = usersOf(entry);
+    panel.replaceChildren(detail(model, current, (next) => choose(next, true)));
     for (const button of listing.querySelectorAll("button[data-symbol]")) button.setAttribute("aria-pressed", button.dataset.symbol === current ? "true" : "false");
     history.replaceState(null, "", processHash(route.id, current));
+    if (!drawn) return;
+    drawn.setSelected(current, users);
+    if (entry && entry.isStep) drawn.reveal(current);
+    else if (users.length > 0) drawn.reveal(users[0]);
+    if (!focus) return;
+    if (entry && entry.isStep) drawn.focusStep(current);
+    else panel.querySelector("h2").focus({ preventScroll: true });
   }
 
   const layoutRoot = h("div", { class: "process-layout" }, graph || drawn.element, h("div", {}, panel, listing));
-  select(route.select);
+  layoutRoot.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !current) return;
+    const inPanel = panel.contains(document.activeElement);
+    choose("", false);
+    if (inPanel) panel.querySelector("h2").focus({ preventScroll: true });
+  });
+  choose(route.select, false);
   return h("section", {}, head, layoutRoot);
 }
 

@@ -1,7 +1,10 @@
 const STEP_TYPE = "process-step";
 const ROLE_GROUP = { prompt: "prompts", tool: "tools", code: "codes" };
 
-/** Builds the step-graph model from a loadable revision read; the model is keyed by symbol. */
+/**
+ * Builds the step-graph model from a loadable revision read; the model is keyed by symbol.
+ * @param revision The revision read with its blueprint and provenance.
+ */
 export function buildModel(revision) {
   const blueprint = revision.blueprint;
   const provenance = revision.provenance || {};

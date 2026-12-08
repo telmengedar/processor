@@ -114,3 +114,28 @@ test("the token store survives a throwing storage", () => {
   assert.equal(store.set("t"), false);
   assert.equal(store.forget(), undefined);
 });
+
+test("verify keeps the token out of storage when the catalogue answers 503, 502 or the network fails", async () => {
+  const answers = [
+    () => reply(503, envelope("workflow_api_unavailable")),
+    () => reply(502, envelope("graph_unavailable")),
+    () => {
+      throw new TypeError("failed");
+    },
+  ];
+  for (const answer of answers) {
+    const { client, storage, tokenStore } = setup(answer);
+    tokenStore.forget();
+    await assert.rejects(client.verify("candidate"));
+    assert.equal(storage.size(), 0);
+    assert.equal(tokenStore.get(), "");
+  }
+});
+
+test("verify fails visibly when the token cannot be kept", async () => {
+  const blocked = { getItem: () => null, setItem: () => { throw new Error("blocked"); }, removeItem: () => {} };
+  const tokenStore = createTokenStore(blocked);
+  const client = createClient({ fetch: async () => reply(200, {}), tokenStore });
+  await assert.rejects(client.verify("good"), (e) => e instanceof ApiError && e.kind === "storage");
+  assert.match(describe(new ApiError("storage", 0, "", "")).message, /session storage/);
+});

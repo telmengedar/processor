@@ -19,7 +19,13 @@ export function gangolfRevision() {
   };
 }
 
-/** Builds a minimal revision from step symbols and transition triples. */
+/**
+ * Builds a minimal revision from step symbols and transition pairs.
+ * @param symbols The step symbols in blueprint order.
+ * @param edges The default transitions as from and to symbol pairs.
+ * @param entry The entry step symbol.
+ * @param exception The exception handler symbol, empty for none.
+ */
 export function smallRevision(symbols, edges, entry, exception = "") {
   return {
     blueprint: {

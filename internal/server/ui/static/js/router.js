@@ -1,4 +1,7 @@
-/** Parses a location hash into a route; the hash never carries the token. */
+/**
+ * Parses a location hash into a route; the hash never carries the token.
+ * @param hash The location hash, with or without the leading number sign.
+ */
 export function parseRoute(hash) {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
   const [path, query = ""] = raw.split("?");
@@ -15,7 +18,11 @@ export function parseRoute(hash) {
   return { name: "unknown" };
 }
 
-/** Builds the hash for the process view, optionally with a selected symbol. */
+/**
+ * Builds the hash for the process view, optionally with a selected symbol.
+ * @param id The process id.
+ * @param select The symbol to select, empty for none.
+ */
 export function processHash(id, select = "") {
   const base = `#/processes/${id}`;
   return select ? `${base}?select=${encodeURIComponent(select)}` : base;

@@ -1,12 +1,12 @@
 /** Default geometry of the automatic layout, in SVG user units. */
 export const GEOMETRY = {
-  nodeWidth: 220,
-  nodeHeight: 78,
-  gapX: 56,
-  gapY: 64,
-  laneGap: 72,
-  channel: 30,
-  margin: 32,
+  nodeWidth: 264,
+  nodeHeight: 56,
+  gapX: 48,
+  gapY: 30,
+  laneGap: 44,
+  channel: 28,
+  margin: 16,
 };
 
 const LANES = [
@@ -112,7 +112,15 @@ function layoutLane(members, first, outgoing, laneOf, backAll) {
   return { rows, rank };
 }
 
-/** Lays out the steps deterministically: ranks by longest path, back edges as returns, separate lanes for the exception handler and unreachable steps. */
+/**
+ * Lays out the steps deterministically: ranks by longest path, back edges as returns, separate lanes for the exception handler and unreachable steps.
+ * @param graph The steps and transitions to place.
+ * @param graph.steps The step entries of the model.
+ * @param graph.transitions The transitions between steps.
+ * @param graph.entry The symbol of the entry step.
+ * @param graph.exception The symbol of the exception handler, empty when none.
+ * @param geometry The box sizes and gaps to lay out with.
+ */
 export function layout({ steps, transitions, entry, exception }, geometry = GEOMETRY) {
   const { symbols, outgoing, laneOf } = assignLanes(steps, transitions, entry, exception);
   const g = geometry;
@@ -126,7 +134,7 @@ export function layout({ steps, transitions, entry, exception }, geometry = GEOM
     const members = symbols.filter((symbol) => laneOf.get(symbol) === lane.id);
     if (members.length === 0) continue;
     const { rows, rank } = layoutLane(members, lane.root(entry, exception), outgoing, laneOf, backAll);
-    const labelHeight = lane.label ? 28 : 0;
+    const labelHeight = lane.label ? 26 : 0;
     const laneTop = top + labelHeight;
     const rowWidth = Math.max(...rows.map((row) => row.length));
     for (const symbol of members) {
