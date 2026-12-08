@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/telmengedar/processor/internal/redacturl"
 )
@@ -156,6 +157,9 @@ func loadGraph(lookup lookupFunc) (GraphConfig, error) {
 	if err != nil {
 		return GraphConfig{}, err
 	}
+	if err := rejectPadded(envDivoidURL, url); err != nil {
+		return GraphConfig{}, err
+	}
 	if err := rejectAPIBase(url); err != nil {
 		return GraphConfig{}, err
 	}
@@ -168,8 +172,15 @@ func loadGraph(lookup lookupFunc) (GraphConfig, error) {
 	return GraphConfig{URL: url, Key: key}, nil
 }
 
+func rejectPadded(key, value string) error {
+	if strings.TrimFunc(value, unicode.IsSpace) != value {
+		return fmt.Errorf("%s has leading or trailing whitespace; remove it", key)
+	}
+	return nil
+}
+
 func rejectAPIBase(divoidURL string) error {
-	trimmed := strings.TrimRight(strings.TrimSpace(divoidURL), "/")
+	trimmed := strings.TrimRight(divoidURL, "/")
 
 	parsed, err := neturl.Parse(trimmed)
 	if err != nil || parsed.Host == "" {
@@ -210,6 +221,9 @@ func loadModel(lookup lookupFunc) (ModelConfig, error) {
 	if err != nil {
 		return ModelConfig{}, err
 	}
+	if err := rejectPadded(envModelURL, url); err != nil {
+		return ModelConfig{}, err
+	}
 
 	id, err := requireEnv(lookup, envModelID)
 	if err != nil {
@@ -241,6 +255,9 @@ func loadCondenseModel(lookup lookupFunc) (ModelConfig, bool, error) {
 	}
 	if url == "" {
 		return ModelConfig{}, false, fmt.Errorf("%s is set but empty", envCondenseModelURL)
+	}
+	if err := rejectPadded(envCondenseModelURL, url); err != nil {
+		return ModelConfig{}, false, err
 	}
 
 	protocol, err := loadProtocol(lookup, envCondenseModelProtocol)
