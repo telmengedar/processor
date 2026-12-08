@@ -2,6 +2,7 @@ import { ApiError, createClient } from "./api.js";
 import { mount } from "./dom.js";
 import { loopView, loopsView } from "./loops.js";
 import { parseRoute } from "./router.js";
+import { titleSetter } from "./title.js";
 import { createTokenStore } from "./token.js";
 import { runsView, runView } from "./runs.js";
 import { errorView, processListView, processView, tokenView, unknownView } from "./views.js";
@@ -51,7 +52,7 @@ async function render() {
     if (error instanceof ApiError && error.kind === "unauthorized") showToken("The token was rejected.");
     else mount(app, errorView(error, ({ process: "process", run: "run", loop: "loop" })[route.name] || "item", render));
   };
-  const context = { client, fail, live: current, title: (text) => { if (current()) document.title = text; } };
+  const context = { client, fail, live: current, title: titleSetter(current, document) };
 
   mount(app, document.createTextNode("Loading…"));
   try {

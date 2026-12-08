@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "../static/js/api.js";
-import { adoptionFailure, adoptionState, conflictText, historyRows, newerThanCurrent, ownerOf, revisionLabel } from "../static/js/loopmodel.js";
+import { adoptionFailure, adoptionState, conflictText, historyRows, newerThanCurrent, ownerOf, revisionLabel, STALE_TEXT } from "../static/js/loopmodel.js";
 import { findAll, installFakeDom } from "./fakedom.mjs";
 
 installFakeDom();
 const { loopView, loopsView } = await import("../static/js/loops.js");
 const { adoptionControl, adoptionPlacement } = await import("../static/js/adopt.js");
+const { titleSetter } = await import("../static/js/title.js");
 const { processView } = await import("../static/js/views.js");
 const { gangolfRevision } = await import("./fixtures.mjs");
 
@@ -54,8 +55,9 @@ test("revision labels fall back to the id and the conflict text names the curren
   const loop = loopRead(13);
   assert.equal(revisionLabel(loop, 12), "r2");
   assert.equal(revisionLabel(loop, 99), "revision 99");
-  assert.equal(conflictText(loop, failure("conflict", 409, "revision_conflict", "m", { current: 13 })), "The loop changed meanwhile. Current is now r3. Nothing was changed.");
-  assert.match(conflictText(loop, failure("conflict", 409, "revision_conflict", "m", {})), /Current is now r3\./);
+  assert.equal(conflictText(loop), "The loop changed meanwhile. Current is now r3. Nothing was changed.");
+  assert.equal(conflictText(loopRead(11)), "The loop changed meanwhile. Current is now r1. Nothing was changed.");
+  assert.doesNotMatch(STALE_TEXT, /Current is now/);
 });
 
 test("only a loadable revision that the operator does not manage may be adopted", () => {
@@ -167,7 +169,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-test("CF-1: building the loops views writes no history and no location, also when the answer is late", async () => {
+test("CF-1: building the loops views writes no history and no location, also when the answer is late", { timeout: 3000 }, async () => {
   reset();
   const wait = deferred();
   const client = { loops: async () => (await wait.promise, { loops: [summary(1, "A")] }), loop: async () => (await wait.promise, loopRead()), setCurrent: async () => loopRead(13) };
@@ -292,21 +294,137 @@ test("a conflict says nothing was changed, re-reads the loop and shows the new c
   assert.equal(findAll(view, (n) => n.classes.has("confirm")).length, 0);
 });
 
-test("a conflict is still worded when the re-read fails, and a rejected token ends the view", async () => {
+test("a conflict names the revision the re-read confirms, not the one the refusal reported", async () => {
+  reset();
+  const client = loopClient({ setCurrent: (change, set) => { set(loopRead(11)); throw failure("conflict", 409, "revision_conflict", "m", { current: 13 }); } });
+  const view = await pageOf(client);
+  makeButton(view, "r3").click();
+  await buttons(view, "Make r3 current")[0].click();
+  assert.equal(text(findAll(view, (n) => n.getAttribute("role") === "status")[0]), "Caution. The loop changed meanwhile. Current is now r1. Nothing was changed.");
+});
+
+test("when the re-read fails the page names no current revision, says it may be out of date and holds make-current until refreshed", async () => {
   reset();
   const client = loopClient({ setCurrent: () => { throw failure("conflict", 409, "revision_conflict", "m", { current: 13 }); } });
   const view = await pageOf(client);
   client.loop = async () => { throw failure("network", 0, "", "m"); };
   makeButton(view, "r1").click();
   await buttons(view, "Make r1 current")[0].click();
-  assert.match(text(findAll(view, (n) => n.getAttribute("role") === "status")[0]), /Nothing was changed\./);
+  const notice = findAll(view, (n) => n.getAttribute("role") === "status")[0];
+  assert.equal(text(notice), `Caution. ${STALE_TEXT} Refresh`);
+  assert.doesNotMatch(text(view), /Current is now/);
+  assert.match(text(findAll(view, (n) => n.classes.has("loop-current"))[0]), /Out of date/);
+  assert.equal(findAll(view, (n) => n.classes.has("newer") && /newer than/.test(text(n))).length, 0, "no claim about newer revisions either");
+  assert.equal(findAll(view, (n) => n.tag === "button" && text(n) === "Make current").every((b) => b.disabled), true);
+  assert.equal(findAll(view, (n) => n.tag === "button" && text(n) === "Make current").length, 2);
+  client.loop = async () => loopRead(13);
+  await buttons(view, "Refresh")[0].click();
+  assert.equal(text(findAll(view, (n) => n.getAttribute("role") === "status")[0]), "Success. The page is up to date.");
+  assert.doesNotMatch(text(view), /Out of date/);
+  assert.equal(findAll(view, (n) => n.tag === "button" && text(n) === "Make current").every((b) => !b.disabled), true);
+  assert.match(text(rowsOf(view)[0]), /current/);
+});
 
+test("a failed refresh keeps the page marked as out of date, and a rejected token during it ends the view", async () => {
+  reset();
+  const seen = [];
+  const client = loopClient({ setCurrent: () => { throw failure("conflict", 409, "revision_conflict", "m", {}); } });
+  const view = await pageOf(client, (e) => seen.push(e.kind));
+  client.loop = async () => { throw failure("network", 0, "", "m"); };
+  makeButton(view, "r1").click();
+  await buttons(view, "Make r1 current")[0].click();
+  await buttons(view, "Refresh")[0].click();
+  assert.match(text(findAll(view, (n) => n.classes.has("loop-current"))[0]), /Out of date/);
+  assert.equal(buttons(view, "Refresh").length, 1);
+  client.loop = async () => { throw failure("unauthorized", 401, "unauthorized", "m"); };
+  await buttons(view, "Refresh")[0].click();
+  assert.deepEqual(seen, ["unauthorized"]);
+});
+
+test("a rejected token ends the view", async () => {
+  reset();
   const seen = [];
   const denied = loopClient({ setCurrent: () => { throw failure("unauthorized", 401, "unauthorized", "m"); } });
   const second = await pageOf(denied, (e) => seen.push(e.kind));
   makeButton(second, "r1").click();
   await buttons(second, "Make r1 current")[0].click();
   assert.deepEqual(seen, ["unauthorized"]);
+});
+
+test("a rejected token on the re-read after a successful write ends the view and shows no success", async () => {
+  reset();
+  const seen = [];
+  const client = loopClient();
+  const view = await pageOf(client, (e) => seen.push(e.kind));
+  client.loop = async () => { throw failure("unauthorized", 401, "unauthorized", "m"); };
+  makeButton(view, "r3").click();
+  await buttons(view, "Make r3 current")[0].click();
+  assert.deepEqual(seen, ["unauthorized"]);
+  assert.equal(client.calls.filter((call) => call[0] === "setCurrent").length, 1, "the scenario happened: the write was sent");
+  assert.doesNotMatch(text(view), /Success/);
+});
+
+test("a rejected token on the re-read after a conflict ends the view", async () => {
+  reset();
+  const seen = [];
+  const client = loopClient({ setCurrent: () => { throw failure("conflict", 409, "revision_conflict", "m", {}); } });
+  const view = await pageOf(client, (e) => seen.push(e.kind));
+  client.loop = async () => { throw failure("unauthorized", 401, "unauthorized", "m"); };
+  makeButton(view, "r3").click();
+  await buttons(view, "Make r3 current")[0].click();
+  assert.deepEqual(seen, ["unauthorized"]);
+});
+
+test("the title callback writes only while the view is current", () => {
+  const doc = { title: "start" };
+  let current = true;
+  const set = titleSetter(() => current, doc);
+  set("Gangolf chat · Processor");
+  assert.equal(doc.title, "Gangolf chat · Processor");
+  current = false;
+  set("Late · Processor");
+  assert.equal(doc.title, "Gangolf chat · Processor");
+});
+
+test("Escape does not close the adoption form while the create request is in flight, and a later refusal lands in the open form", { timeout: 3000 }, async () => {
+  reset();
+  const wait = deferred();
+  const { form, control } = adoption({ createLoop: async () => { await wait.promise; throw failure("name_taken", 409, "loop_name_taken", "m"); } });
+  control.click();
+  const sending = submit(form);
+  form.press("Escape");
+  assert.equal(form.hidden, false);
+  wait.resolve();
+  await sending;
+  assert.equal(form.hidden, false);
+  assert.deepEqual(alerts(form), ["Another loop already carries this name. Choose a different name."]);
+});
+
+test("the opener closes an open form on a second press", () => {
+  reset();
+  const { form, control } = adoption({});
+  control.click();
+  assert.equal(form.hidden, false);
+  control.click();
+  assert.equal(form.hidden, true);
+  assert.equal(control.getAttribute("aria-expanded"), "false");
+  assert.equal(document.activeElement, control);
+});
+
+test("after a refusal that no retry can change, Create loop stays disabled and a submit sends nothing", async () => {
+  for (const [kind, status, code] of [["revision_in_loop", 409, "revision_in_loop"], ["operator_managed", 409, "operator_managed"]]) {
+    reset();
+    const calls = [];
+    const { form } = adoption({ createLoop: async () => (calls.push(1), Promise.reject(failure(kind, status, code, "the revision is already a member of loop 5"))) });
+    await submit(form);
+    assert.equal(buttons(form, "Create loop")[0].disabled, true, kind);
+    await submit(form);
+    assert.equal(calls.length, 1, kind);
+  }
+  reset();
+  const { form } = adoption({ createLoop: async () => { throw failure("name_taken", 409, "loop_name_taken", "m"); } });
+  await submit(form);
+  assert.equal(buttons(form, "Create loop")[0].disabled, false, "a taken name can be fixed and retried");
 });
 
 test("a refusal because the revision does not load is shown inline and the confirmation stays", async () => {
@@ -321,7 +439,7 @@ test("a refusal because the revision does not load is shown inline and the confi
   assert.equal(rowsOf(view).filter((row) => text(row).includes("current") && row.classes.has("selected")).length, 1);
 });
 
-test("a confirmation in flight cannot be sent twice", async () => {
+test("a confirmation in flight cannot be sent twice", { timeout: 3000 }, async () => {
   reset();
   const wait = deferred();
   const client = loopClient({ setCurrent: async (change, set) => { await wait.promise; set(loopRead(change.revisionId)); return loopRead(change.revisionId); } });
@@ -431,7 +549,7 @@ test("the placement lookup finds the owning loop, notes unconfigured loops and o
   assert.equal(ownerOf([], 1), null);
 });
 
-test("a created loop opens when the view is still current and does not when the user left", async () => {
+test("a created loop opens when the view is still current and does not when the user left", { timeout: 3000 }, async () => {
   for (const [alive, expected] of [[true, "#/loops/9"], [false, "#/start"]]) {
     reset();
     const calls = [];
@@ -451,7 +569,7 @@ test("a created loop opens when the view is still current and does not when the 
   }
 });
 
-test("a view left while the create request is in flight is not navigated afterwards", async () => {
+test("a view left while the create request is in flight is not navigated afterwards", { timeout: 3000 }, async () => {
   reset();
   const wait = deferred();
   let stillHere = true;
@@ -497,7 +615,7 @@ test("each server refusal of an adoption renders its own state", async () => {
     assert.equal(owner.getAttribute("id") === "adopt-name-error", where === "name", error.kind);
     if (where === "name") assert.equal(document.activeElement, inputs[0]);
     const send = buttons(form, "Create loop")[0];
-    assert.equal(send.disabled, false, "a deliberate retry stays possible");
+    assert.equal(send.disabled, error.kind === "revision_in_loop" || error.kind === "operator_managed", "a retry stays possible only where it can succeed");
     assert.equal(window.location.hash, "#/start");
   }
 });
@@ -510,7 +628,7 @@ test("a rejected token during adoption goes to fail and nothing else is shown", 
   assert.deepEqual(alerts(form), []);
 });
 
-test("a second submit while the first is in flight sends nothing", async () => {
+test("a second submit while the first is in flight sends nothing", { timeout: 3000 }, async () => {
   reset();
   const wait = deferred();
   const calls = [];

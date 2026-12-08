@@ -1,7 +1,7 @@
 import { ApiError, describe } from "./api.js";
 import { h, mount } from "./dom.js";
 import { formatTime, shortHash } from "./format.js";
-import { conflictText, historyRows, newerThanCurrent, revisionLabel } from "./loopmodel.js";
+import { conflictText, historyRows, newerThanCurrent, revisionLabel, STALE_TEXT } from "./loopmodel.js";
 import { createLoopPager } from "./pager.js";
 import { badge, definition } from "./parts.js";
 import { loopHash, processHash } from "./router.js";
@@ -103,7 +103,7 @@ export async function loopView({ client, fail, title }, route) {
     throw error;
   }
   const root = h("section");
-  const state = { loop: first, pending: null, busy: false, error: "", notice: null };
+  const state = { loop: first, pending: null, busy: false, error: "", notice: null, stale: false };
   const setTitle = title || (() => {});
 
   function currentBlock(loop) {
@@ -119,7 +119,8 @@ export async function loopView({ client, fail, title }, route) {
         ["Integrity", h("span", {}, integrityBadge(loop.integrity), loop.integrity.message ? ` ${loop.integrity.message}` : "")],
         ["Last change", formatTime(loop.changedAt)],
       ),
-      newer.length > 0 ? h("p", { class: "newer" }, `${newer.join(", ")} ${newer.length === 1 ? "is" : "are"} newer than the current revision and ${newer.length === 1 ? "is" : "are"} not current.`) : null,
+      state.stale ? h("p", { class: "newer" }, "Out of date: the loop changed and this page could not be refreshed.") : null,
+      newer.length > 0 && !state.stale ? h("p", { class: "newer" }, `${newer.join(", ")} ${newer.length === 1 ? "is" : "are"} newer than the current revision and ${newer.length === 1 ? "is" : "are"} not current.`) : null,
       h("p", {}, h("a", { href: processHash(loop.current.id) }, "View the current revision as a graph")),
     );
   }
@@ -166,7 +167,7 @@ export async function loopView({ client, fail, title }, route) {
           h(
             "td",
             {},
-            row.current ? null : h("button", { type: "button", "data-revision": String(row.revision), "aria-label": `Make ${row.name} current`, disabled: state.busy || state.pending !== null, onclick: () => open(row.revision) }, "Make current"),
+            row.current ? null : h("button", { type: "button", "data-revision": String(row.revision), "aria-label": `Make ${row.name} current`, disabled: state.busy || state.stale || state.pending !== null, onclick: () => open(row.revision) }, "Make current"),
           ),
         ),
       );
@@ -184,7 +185,7 @@ export async function loopView({ client, fail, title }, route) {
     const loop = state.loop;
     const built = historyTable(loop);
     const message = state.notice;
-    const notice = h("p", { class: `notice ${message ? message.tone : ""}`.trim(), role: "status", tabindex: "-1", hidden: !message }, message ? [h("strong", {}, message.tone === "success" ? "Success. " : "Caution. "), message.text] : null);
+    const notice = h("p", { class: `notice ${message ? message.tone : ""}`.trim(), role: "status", tabindex: "-1", hidden: !message }, message ? [h("strong", {}, message.tone === "success" ? "Success. " : "Caution. "), message.text, state.stale ? " " : null, state.stale ? h("button", { type: "button", onclick: () => refresh() }, "Refresh") : null] : null);
     setTitle(`${loop.name || `Loop ${loop.id}`} · Processor`);
     mount(
       root,
@@ -236,7 +237,7 @@ export async function loopView({ client, fail, title }, route) {
         fail(error);
         return;
       }
-      if (isKind(error, "conflict")) await reread(error);
+      if (isKind(error, "conflict")) await reread();
       else {
         state.error = error instanceof ApiError ? describe(error, "loop").message : "Unexpected failure.";
         draw("confirm");
@@ -253,17 +254,34 @@ export async function loopView({ client, fail, title }, route) {
     }
   }
 
-  async function reread(conflict) {
+  async function reread() {
     try {
       state.loop = await client.loop(route.id);
+      state.stale = false;
+      state.notice = { tone: "caution", text: conflictText(state.loop) };
+    } catch (error) {
+      if (isKind(error, "unauthorized")) {
+        fail(error);
+        return;
+      }
+      state.stale = true;
+      state.notice = { tone: "caution", text: STALE_TEXT };
+    }
+    state.pending = null;
+    draw("notice");
+  }
+
+  async function refresh() {
+    try {
+      state.loop = await client.loop(route.id);
+      state.stale = false;
+      state.notice = { tone: "success", text: "The page is up to date." };
     } catch (error) {
       if (isKind(error, "unauthorized")) {
         fail(error);
         return;
       }
     }
-    state.notice = { tone: "caution", text: conflictText(state.loop, conflict) };
-    state.pending = null;
     draw("notice");
   }
 

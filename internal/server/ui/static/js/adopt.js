@@ -57,6 +57,7 @@ export function adoptionControl({ client, fail, live }, revision, placement = { 
   const failure = h("p", { class: "field-error", role: "alert", hidden: true });
   const submit = h("button", { type: "submit", class: "primary" }, "Create loop");
   let busy = false;
+  let settled = false;
 
   function setError(target, text) {
     target.textContent = text;
@@ -79,7 +80,7 @@ export function adoptionControl({ client, fail, live }, revision, placement = { 
       },
       onsubmit: async (event) => {
         event.preventDefault();
-        if (busy) return;
+        if (busy || settled) return;
         const wanted = name.value.trim();
         setError(failure, "");
         if (wanted === "") {
@@ -101,6 +102,10 @@ export function adoptionControl({ client, fail, live }, revision, placement = { 
             return;
           }
           const refusal = error instanceof ApiError ? adoptionFailure(error) : { field: "", text: "Unexpected failure." };
+          if (error instanceof ApiError && (error.kind === "revision_in_loop" || error.kind === "operator_managed")) {
+            settled = true;
+            submit.disabled = true;
+          }
           if (refusal.field === "name") {
             setError(nameError, refusal.text);
             name.focus();

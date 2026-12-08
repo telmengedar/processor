@@ -333,7 +333,7 @@ tbody tr.confirm td { background: var(--uses); border-top: 2px solid var(--accen
 .confirm-box { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .confirm-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .confirm-question { margin: 0; font-weight: 600; }
-.confirm-note { margin: 0; max-width: 90ch; text-align: right; }
+.confirm-note { margin: 0; max-width: 90ch; text-align: left; text-wrap: pretty; }
 .confirm-box .field-error { flex-basis: auto; }
 .notice.success[role="status"] { border-color: var(--ok); }
 .notice.caution[role="status"] { border-color: var(--warn); }

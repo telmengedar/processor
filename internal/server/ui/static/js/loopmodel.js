@@ -27,14 +27,15 @@ export function historyRows(loop) {
 }
 
 /**
- * Words the answer to a refused make-current request after the loop was read again.
+ * Words the answer to a refused make-current request after the loop was read again; it names the revision that read confirms as current.
  * @param loop The loop read again after the refusal.
- * @param error The refusal, a conflict carrying the current revision id in its details.
  */
-export function conflictText(loop, error) {
-  const current = error.details && error.details.current ? error.details.current : loop.current.id;
-  return `The loop changed meanwhile. Current is now ${revisionLabel(loop, current)}. Nothing was changed.`;
+export function conflictText(loop) {
+  return `The loop changed meanwhile. Current is now ${revisionLabel(loop, loop.current.id)}. Nothing was changed.`;
 }
+
+/** The answer to a refused make-current request when the loop could not be read again: it names no current revision, because none is confirmed. */
+export const STALE_TEXT = "The loop changed meanwhile and this page could not be refreshed, so what it shows may be out of date. Nothing was changed.";
 
 /**
  * Decides whether a revision may become a loop, and why not when it may not.
