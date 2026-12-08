@@ -73,12 +73,16 @@ func (a *api) process(r *http.Request) wire.Reply {
 	return wire.OK(http.StatusOK, revision)
 }
 
-func validate(r *http.Request) wire.Reply {
+func decodeBody(r *http.Request, into any) bool {
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	d.UseNumber()
+	return d.Decode(into) == nil && d.Decode(new(any)) == io.EOF
+}
+
+func validate(r *http.Request) wire.Reply {
 	var blueprint process.Blueprint
-	if d.Decode(&blueprint) != nil || d.Decode(new(any)) != io.EOF {
+	if !decodeBody(r, &blueprint) {
 		return wire.Fail(http.StatusBadRequest, wire.InvalidRequest, "expected a blueprint")
 	}
 	return wire.OK(http.StatusOK, workflow.Validate(r.Context(), blueprint))

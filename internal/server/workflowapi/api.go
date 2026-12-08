@@ -18,19 +18,26 @@ type api struct {
 	digest     [32]byte
 	reader     *workflow.Reader
 	runs       *workflow.Runs
+	loops      *workflow.Loops
 	engine     *process.Engine
 }
 
 type action func(*http.Request) wire.Reply
 
-// New serves every /workflow/ route behind token, recording runs through runs when it is not nil; an empty token leaves every route unavailable.
-func New(token string, reader *workflow.Reader, runs *workflow.Runs, engine *process.Engine) http.Handler {
-	a := &api{configured: token != "", digest: sha256.Sum256([]byte(token)), reader: reader, runs: runs, engine: engine}
+// New serves every /workflow/ route behind token, recording runs through runs and serving loops through loops when they are not nil; an empty token leaves every route unavailable.
+func New(token string, reader *workflow.Reader, runs *workflow.Runs, loops *workflow.Loops, engine *process.Engine) http.Handler {
+	a := &api{configured: token != "", digest: sha256.Sum256([]byte(token)), reader: reader, runs: runs, loops: loops, engine: engine}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /workflow/catalogue", a.serve(catalogue))
 	mux.HandleFunc("GET /workflow/processes", a.serve(a.processes))
 	mux.HandleFunc("GET /workflow/processes/{id}", a.serve(a.process))
 	mux.HandleFunc("POST /workflow/validate", a.serve(validate))
+	mux.HandleFunc("GET /workflow/loops", a.serve(a.listLoops))
+	mux.HandleFunc("POST /workflow/loops", a.serve(a.createLoop))
+	mux.HandleFunc("GET /workflow/loops/{id}", a.serve(a.loop))
+	mux.HandleFunc("PATCH /workflow/loops/{id}", a.serve(a.patchLoop))
+	mux.HandleFunc("POST /workflow/loops/{id}/revisions", a.serve(a.publishRevision))
+	mux.HandleFunc("PUT /workflow/loops/{id}/current", a.serve(a.setCurrent))
 	mux.HandleFunc("POST /workflow/runs", a.serve(a.startRun))
 	mux.HandleFunc("GET /workflow/runs", a.serve(a.listRuns))
 	mux.HandleFunc("GET /workflow/runs/{runId}", a.serve(a.run))
