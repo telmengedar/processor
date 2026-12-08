@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 func quoted(s string) string {
@@ -279,31 +280,136 @@ func TestLoadGraphAcceptsLegitimateDivoidURLShapes(t *testing.T) {
 	}
 }
 
-func TestLoadGraphRejectAPIBaseCatchesTheTrapEvenWithSurroundingWhitespace(t *testing.T) {
+func spaceRunes(t *testing.T) []rune {
+	t.Helper()
+
+	var runes []rune
+	for r := rune(0); r <= 0x3000; r++ {
+		if unicode.IsSpace(r) {
+			runes = append(runes, r)
+		}
+	}
+	if len(runes) < 25 {
+		t.Fatalf("unicode.IsSpace accepts %d runes up to U+3000, want the 25 that reach the non-ASCII tier", len(runes))
+	}
+	return runes
+}
+
+func assertPaddingRejected(t *testing.T, err error, key, credential string) {
+	t.Helper()
+
+	if err == nil {
+		t.Fatalf("loader returned nil error for a padded %s, want it refused", key)
+	}
+	if !strings.Contains(err.Error(), key) {
+		t.Fatalf("error = %q, want it to name %s", err.Error(), key)
+	}
+	if !strings.Contains(err.Error(), "whitespace") {
+		t.Fatalf("error = %q, want it to say whitespace is the problem", err.Error())
+	}
+	if strings.Contains(err.Error(), credential) {
+		t.Fatalf("error = %q, must not contain the credential %q", err.Error(), credential)
+	}
+}
+
+func TestLoadGraphRejectsADivoidURLPaddedWithAnyWhitespaceRune(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct {
-		name string
-		url  string
-	}{
-		{"trailing space", "https://graph.example/api "},
-		{"leading space", " https://graph.example/api"},
-		{"trailing carriage return", "https://graph.example/api\r"},
-		{"trailing tab", "https://graph.example/api\t"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+	const credential = "s3cr3t"
+	for _, base := range []string{"http://alice:" + credential + "@graph.example/v1", "https://graph.example/api"} {
+		for _, r := range spaceRunes(t) {
+			for name, padded := range map[string]string{"leading": string(r) + base, "trailing": base + string(r)} {
+				env := validEnv(map[string]string{"PROCESSOR_DIVOID_URL": padded})
 
-			env := validEnv(map[string]string{"PROCESSOR_DIVOID_URL": tc.url})
+				_, err := loadGraph(fixedLookup(env))
 
-			_, err := loadGraph(fixedLookup(env))
-			if err == nil {
-				t.Fatalf("loadGraph(%q) returned nil error, want the /api trap caught despite the whitespace", tc.url)
+				t.Run(fmt.Sprintf("%s U+%04X %s", name, r, base), func(t *testing.T) {
+					assertPaddingRejected(t, err, "PROCESSOR_DIVOID_URL", credential)
+				})
 			}
-			if !strings.Contains(err.Error(), "PROCESSOR_DIVOID_URL") {
-				t.Fatalf("error = %q, want it to name PROCESSOR_DIVOID_URL", err.Error())
-			}
-		})
+		}
+	}
+}
+
+func TestLoadGraphReportsPaddingBeforeTheAPITrapOnAPaddedAPINodesURL(t *testing.T) {
+	t.Parallel()
+
+	const credential = "s3cr3t"
+	const base = "https://alice:" + credential + "@graph.example/api/nodes"
+	for _, padded := range []string{base + " ", base + " ", base + "　"} {
+		if rejectAPIBase(padded) == nil {
+			t.Fatalf("%q does not trip the /api trap on its own, so this case cannot tell the two checks apart", padded)
+		}
+
+		env := validEnv(map[string]string{"PROCESSOR_DIVOID_URL": padded})
+
+		_, err := loadGraph(fixedLookup(env))
+
+		assertPaddingRejected(t, err, "PROCESSOR_DIVOID_URL", credential)
+	}
+}
+
+func TestLoadModelRejectsAModelURLPaddedWithAnyWhitespaceRune(t *testing.T) {
+	t.Parallel()
+
+	const credential = "s3cr3t"
+	const base = "http://alice:" + credential + "@model.example/v1"
+	for _, r := range spaceRunes(t) {
+		for name, padded := range map[string]string{"leading": string(r) + base, "trailing": base + string(r)} {
+			env := validEnv(map[string]string{"PROCESSOR_MODEL_URL": padded})
+
+			_, err := loadModel(fixedLookup(env))
+
+			t.Run(fmt.Sprintf("%s U+%04X", name, r), func(t *testing.T) {
+				assertPaddingRejected(t, err, "PROCESSOR_MODEL_URL", credential)
+			})
+		}
+	}
+}
+
+func TestLoadCondenseModelRejectsAURLPaddedWithAnyWhitespaceRune(t *testing.T) {
+	t.Parallel()
+
+	const credential = "s3cr3t"
+	const base = "http://alice:" + credential + "@condense.example/v1"
+	for _, r := range spaceRunes(t) {
+		for name, padded := range map[string]string{"leading": string(r) + base, "trailing": base + string(r)} {
+			env := validEnv(map[string]string{"PROCESSOR_CONDENSE_MODEL_URL": padded, "PROCESSOR_CONDENSE_MODEL_ID": "condense-id"})
+
+			_, configured, err := loadCondenseModel(fixedLookup(env))
+
+			t.Run(fmt.Sprintf("%s U+%04X", name, r), func(t *testing.T) {
+				if configured {
+					t.Fatal("a padded condense URL reported configured")
+				}
+				assertPaddingRejected(t, err, "PROCESSOR_CONDENSE_MODEL_URL", credential)
+			})
+		}
+	}
+}
+
+func TestLoadersKeepAnUnpaddedURLVerbatim(t *testing.T) {
+	t.Parallel()
+
+	const credentialed = "http://alice:s3cr3t@host.example:8080/v1"
+	env := validEnv(map[string]string{
+		"PROCESSOR_DIVOID_URL":         credentialed,
+		"PROCESSOR_MODEL_URL":          credentialed,
+		"PROCESSOR_CONDENSE_MODEL_URL": credentialed,
+		"PROCESSOR_CONDENSE_MODEL_ID":  "condense-id",
+	})
+
+	graph, err := loadGraph(fixedLookup(env))
+	if err != nil || graph.URL != credentialed {
+		t.Fatalf("loadGraph = %q, %v, want the value verbatim", graph.URL, err)
+	}
+	model, err := loadModel(fixedLookup(env))
+	if err != nil || model.URL != credentialed {
+		t.Fatalf("loadModel = %q, %v, want the value verbatim", model.URL, err)
+	}
+	condense, configured, err := loadCondenseModel(fixedLookup(env))
+	if err != nil || !configured || condense.URL != credentialed {
+		t.Fatalf("loadCondenseModel = %q, %v, %v, want the value verbatim", condense.URL, configured, err)
 	}
 }
 
