@@ -6,7 +6,7 @@ import { layout } from "./layout.js";
 import { badge, definition } from "./parts.js";
 import { createPager } from "./pager.js";
 import { buildModel } from "./model.js";
-import { visitText } from "./overlay.js";
+import { takenText, visitText } from "./overlay.js";
 import { runPicker } from "./runpicker.js";
 import { processHash, runHash } from "./router.js";
 import { ordinalWord } from "./runmodel.js";
@@ -253,7 +253,7 @@ function detail(model, symbol, select, run) {
             "ul",
             { class: "picker" },
             ...out.map((t) =>
-              h("li", {}, h("button", { type: "button", onclick: () => select(t.to) }, `${transitionDetail(t)} → ${t.to}`)),
+              h("li", {}, h("button", { type: "button", onclick: () => select(t.to) }, `${transitionDetail(t)} → ${t.to}`, run ? ` · ${takenText((run.overlay.taken.get(t.index) || []).length, run.backs.has(t.index))}` : "")),
             ),
           ),
     );
@@ -334,7 +334,7 @@ export async function processView({ client, live }, route) {
         alive,
         initial: route.run,
         onChange: (record, overlay, byUser) => {
-          run = overlay ? { record, overlay } : null;
+          run = overlay ? { record, overlay, backs: new Set(placed.edges.filter((edge) => edge.back).map((edge) => edge.index)) } : null;
           shown = record ? record.runId : "";
           drawn.setOverlay(overlay);
           choose(current, false, false);
@@ -343,7 +343,7 @@ export async function processView({ client, live }, route) {
       })
     : null;
 
-  const layoutRoot = h("div", { class: "process-layout" }, graph || drawn.element, h("div", {}, panel, listing));
+  const layoutRoot = h("div", { class: "process-layout" }, graph || drawn.element, h("div", {}, runControl ? runControl.element : null, panel, listing));
   layoutRoot.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !current) return;
     const inPanel = panel.contains(document.activeElement);
@@ -351,7 +351,7 @@ export async function processView({ client, live }, route) {
     if (inPanel) panel.querySelector("h2").focus({ preventScroll: true });
   });
   choose(route.select, false, false);
-  return h("section", {}, head, runControl ? runControl.element : null, layoutRoot);
+  return h("section", {}, head, layoutRoot);
 }
 
 /** The view for an unknown route. */

@@ -5,7 +5,7 @@ import { renderGraph } from "./graph.js";
 import { layout } from "./layout.js";
 import { buildModel } from "./model.js";
 import { buildOverlay, landedText, nextVisit, overlayVerdict, visitText } from "./overlay.js";
-import { overlayInfo, overlayNotice } from "./overlaypane.js";
+import { overlayInfo, overlayNotice, takenDetails } from "./overlaypane.js";
 import { createRunPager } from "./pager.js";
 import { badge } from "./parts.js";
 import { runHash, runsHash } from "./router.js";
@@ -182,15 +182,17 @@ function graphPane(revision, verdict, record, pick) {
   const overlay = buildOverlay(model, record);
   if (!overlay.ok) return { element: h("section", { class: "run-graph" }, heading, overlayNotice(overlay)), graph: null, say() {}, overlay: null };
   const placed = layout(model);
-  const drawn = renderGraph(model, placed, { onSelect: pick });
+  const drawn = renderGraph(model, placed, { onSelect: pick, compact: true, aside: [takenDetails(model, placed, overlay)] });
   drawn.setOverlay(overlay);
-  const status = h("p", { class: "muted", role: "status", "aria-live": "polite" });
+  const status = h("p", { class: "muted pick-status", role: "status", "aria-live": "polite" });
   const element = h("section", { class: "run-graph" }, heading, overlayInfo(model, placed, overlay), status, h("div", { class: "run-graph-view" }, drawn.element));
   return { element, graph: drawn, say: (text) => (status.textContent = text), overlay, model };
 }
 
-function scrollTo(row, block) {
-  if (row) row.scrollIntoView({ block });
+function scrollTo(row, block, scroller) {
+  if (!row) return;
+  if (scroller && block === "center") scroller.scrollTop = row.offsetTop - (scroller.clientHeight - row.offsetHeight) / 2;
+  else row.scrollIntoView({ block });
 }
 
 /**
@@ -254,7 +256,7 @@ export async function runView({ client }, route) {
       const control = panel.querySelector(`[data-action="${focus}"]`);
       (control && !control.disabled ? control : panel.querySelector("h2")).focus({ preventScroll: true });
     }
-    if (remember && scroll) scrollTo(rowElements.get(current), "nearest");
+    if (remember && scroll) scrollTo(rowElements.get(current), "nearest", scroller);
   }
 
   record.trace.forEach((row, index) => {
@@ -266,13 +268,16 @@ export async function runView({ client }, route) {
   const trace =
     record.trace.length === 0
       ? h("p", { class: "empty" }, "This run recorded no steps.")
-      : h("table", { class: "trace" }, h("caption", { class: "sr-only" }, "Trace"), h("thead", {}, h("tr", {}, ...heads.map((t) => h("th", { scope: "col" }, t)))), body);
-  const layout = h("div", { class: "process-layout run-layout" }, trace, panel);
+      : h("table", { class: pane.graph ? "trace compact" : "trace" }, h("caption", { class: "sr-only" }, "Trace"), h("thead", {}, h("tr", {}, ...heads.map((t) => h("th", { scope: "col" }, t)))), body);
+  const scroller = pane.graph && record.trace.length > 0 ? h("div", { class: "trace-scroll" }, trace) : null;
+  const title = h("h2", {}, `Trace (${record.trace.length} ${record.trace.length === 1 ? "step" : "steps"})`);
+  const layout = pane.graph ? h("div", { class: "run-workspace" }, pane.element, h("div", { class: "trace-pane" }, title, scroller || trace), h("div", { class: "run-panel" }, panel)) : h("div", { class: "process-layout run-layout" }, trace, panel);
   layout.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === "Escape") {
       if (!current) return;
       const inPanel = panel.contains(document.activeElement);
+      if (pane.graph) pane.say("");
       choose("", { focus: inPanel ? "heading" : "" });
       return;
     }
@@ -283,22 +288,9 @@ export async function runView({ client }, route) {
     const target = record.trace[index + offset];
     if (target && !(index < 0 && offset < 0)) choose(target.ordinal, { focus: "row" });
   });
-  if (pane.graph) {
-    pane.element.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape" || !current || event.altKey || event.ctrlKey || event.metaKey) return;
-      pane.say("");
-      choose("", { focus: "" });
-    });
-  }
   choose(route.step, { remember: false });
-  if (byOrdinal.has(route.step)) setTimeout(() => scrollTo(rowElements.get(route.step), "center"), 0);
-  return h(
-    "section",
-    {},
-    runHead(record),
-    h("div", { class: "io" }, jsonBlock("Arguments", record.arguments, record.argumentsTruncated), jsonBlock("Output", record.output, record.outputTruncated)),
-    pane.element,
-    h("h2", {}, `Trace (${record.trace.length} ${record.trace.length === 1 ? "step" : "steps"})`),
-    layout,
-  );
+  if (byOrdinal.has(route.step)) setTimeout(() => scrollTo(rowElements.get(route.step), "center", scroller), 0);
+  const io = h("div", { class: "io" }, jsonBlock("Arguments", record.arguments, record.argumentsTruncated), jsonBlock("Output", record.output, record.outputTruncated));
+  if (pane.graph) return h("section", {}, runHead(record), layout, io);
+  return h("section", {}, runHead(record), io, pane.element, title, layout);
 }

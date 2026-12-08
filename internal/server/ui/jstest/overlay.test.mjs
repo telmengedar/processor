@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { ApiError } from "../static/js/api.js";
 import { buildModel } from "../static/js/model.js";
 import { layout } from "../static/js/layout.js";
-import { buildOverlay, landedText, nextVisit, overlayFacts, overlayVerdict, summaryText, visitText } from "../static/js/overlay.js";
+import { buildOverlay, landedText, nextVisit, overlayFacts, overlayVerdict, summaryText, takenText, visitText } from "../static/js/overlay.js";
+import { traceStory } from "../static/js/runmodel.js";
 import { parseRoute, processHash } from "../static/js/router.js";
 import { GANGOLF_TOOL_RUN, gangolfRevision, runOver } from "./fixtures.mjs";
 import { findAll, installFakeDom } from "./fakedom.mjs";
@@ -80,7 +81,7 @@ test("visit counts equal the rows per step, taken counts equal the trace edges, 
   assert.equal(overlay.rowTransition.has("12"), false);
   assert.deepEqual(overlay.end, { symbol: "return_draft", ordinal: 12, status: "completed" });
   assert.equal(overlay.failed.size, 0);
-  assert.equal(summaryText(facts, overlay), "Visited 9 of 12 steps; 11 transitions taken, 1 of them looping back; ended at return_draft.");
+  assert.equal(summaryText(facts, overlay), "Visited 9 of 12 steps; 11 transitions (1 loop-back); ended at return_draft.");
 });
 
 test("a failed run marks the failing step and where it ended", () => {
@@ -146,7 +147,7 @@ test("the run view lays the run over its graph and the graph and the trace selec
   const record = runOver(revision, GANGOLF_TOOL_RUN);
   history.calls.length = 0;
   const view = await runView({ client: clientFor(revision, record) }, { runId: "run1", step: "" });
-  assert.match(text(view), /Visited 9 of 12 steps; 11 transitions taken, 1 of them looping back; ended at return_draft\./);
+  assert.match(text(view), /Visited 9 of 12 steps; 11 transitions \(1 loop-back\); ended at return_draft\./);
   assert.equal(nodeOf(view, "execute_tool").getAttribute("aria-label"), "execute_tool, action, visited 2 times");
   assert.equal(nodeOf(view, "repair_response").getAttribute("aria-label"), "repair_response, judgement, not visited by this run");
   assert.match(nodeOf(view, "return_draft").getAttribute("aria-label"), /visited once, ended here$/);
@@ -220,7 +221,7 @@ test("Escape on the graph clears the selection on both sides", async () => {
   const { revision } = modelOf();
   const view = await runView({ client: clientFor(revision, runOver(revision, GANGOLF_TOOL_RUN)) }, { runId: "run1", step: "3" });
   assert.deepEqual(selectedRow(view), ["3"]);
-  findAll(view, (n) => n.classes.has("run-graph"))[0].press("Escape");
+  findAll(view, (n) => n.classes.has("run-workspace"))[0].press("Escape");
   assert.deepEqual(selectedRow(view), []);
   assert.deepEqual(selectedNodes(view), []);
 });
@@ -257,7 +258,7 @@ test("the process view lists the latest runs, marks those of another revision, a
   assert.deepEqual(history.calls, []);
 
   await choose(view, "r0");
-  assert.match(reportOf(view), /Visited 9 of 12 steps; 11 transitions taken/);
+  assert.match(reportOf(view), /Visited 9 of 12 steps; 11 transitions \(1 loop-back\)/);
   assert.equal(findAll(view, (n) => n.classes.has("edge") && n.classes.has("taken")).length, 9);
   assert.deepEqual(history.calls.at(-1), [null, "", "#/processes/7?run=r0"]);
   const link = findAll(view, (n) => n.tag === "a" && text(n) === "Open its trace")[0];
@@ -363,4 +364,163 @@ test("the process route carries the run and the hash builder writes it only when
   assert.equal(processHash(7, "", { run: "r9" }), "#/processes/7?run=r9");
   assert.equal(processHash(7, "a", { run: "" }), "#/processes/7?select=a");
   assert.equal(processHash(7), "#/processes/7");
+});
+
+function retryRevision() {
+  const symbols = ["initialize", "attempt", "check", "retry", "finish"];
+  const edges = [["initialize", "attempt"], ["attempt", "check"], ["check", "retry"], ["retry", "attempt"], ["check", "finish"]];
+  const provenance = Object.fromEntries(symbols.map((symbol, i) => [symbol, { node: 500 + i }]));
+  return {
+    process: { id: 9, name: "retry", hash: "sha256:retry" },
+    integrity: { status: "loadable" },
+    blueprint: { entry: "initialize", nodes: symbols.map((symbol) => ({ symbol, type: "process-step", name: symbol, body: { kind: "code" } })), edges: edges.map(([from, to]) => ({ from, to, default: true })) },
+    provenance,
+  };
+}
+
+const RETRY_RUN = ["initialize", "attempt", "check", "retry", "attempt", "check", "retry", "attempt", "check", "finish"];
+
+test("the graph and the trace agree on what a loop-back is, on the Gangolf and retry runs", () => {
+  for (const [revision, symbols] of [[gangolfRevision(), GANGOLF_TOOL_RUN], [retryRevision(), RETRY_RUN]]) {
+    const model = buildModel(revision);
+    const record = runOver(revision, symbols);
+    const overlay = buildOverlay(model, record);
+    const facts = overlayFacts(model, layout(model), overlay);
+    const stories = traceStory(record.trace);
+    const fromGraph = record.trace.map((row) => {
+      const item = facts.list.find((candidate) => candidate.ordinals.includes(row.ordinal));
+      return item ? item.back : null;
+    });
+    const fromTrace = stories.map((story) => (story.next ? story.next.loopBack : null));
+    assert.deepEqual(fromGraph, fromTrace);
+    assert.ok(fromTrace.includes(true));
+    assert.equal(facts.loopBacks, fromTrace.filter(Boolean).length);
+  }
+});
+
+test("the loop-back taken is drawn as a loop with its count, away from the forward counts, and the legend names it", async () => {
+  const revision = retryRevision();
+  const view = await runView({ client: clientFor(revision, runOver(revision, RETRY_RUN)) }, { runId: "run1", step: "" });
+  const loop = findAll(view, (n) => n.classes.has("edge") && n.classes.has("back"))[0];
+  assert.equal(loop.classes.has("taken"), true);
+  assert.equal(text(findAll(loop, (n) => n.classes.has("loop-tag"))[0]), "↩ loop ×2");
+  const forward = findAll(view, (n) => n.classes.has("edge") && !n.classes.has("back") && n.classes.has("taken"));
+  assert.deepEqual(forward.map((edge) => text(findAll(edge, (n) => n.classes.has("edge-label"))[0])).sort(), ["", "", "×2", "×3"]);
+  assert.match(text(findAll(view, (n) => n.classes.has("legend"))[0]), /↩ loop-back ×n/);
+  assert.match(text(view), /Visited 5 of 5 steps; 9 transitions \(2 loop-backs\); ended at finish\./);
+});
+
+test("with a graph the trace is compact beside it and stepping never scrolls the page, only the trace", async () => {
+  const { revision } = modelOf();
+  const view = await runView({ client: clientFor(revision, runOver(revision, GANGOLF_TOOL_RUN)) }, { runId: "run1", step: "9" });
+  const workspace = findAll(view, (n) => n.classes.has("run-workspace"))[0];
+  assert.deepEqual(workspace.children.map((child) => child.getAttribute("class")), ["run-graph", "trace-pane", "run-panel"]);
+  assert.equal(findAll(view, (n) => n.tag === "table" && n.classes.has("trace") && n.classes.has("compact")).length, 1);
+  const scroller = findAll(view, (n) => n.classes.has("trace-scroll"))[0];
+  const row = rowOf(view, 9);
+  Object.assign(row, { offsetTop: 300, offsetHeight: 30 });
+  Object.assign(scroller, { clientHeight: 200, scrollTop: 0 });
+  globalThis.scrolled.length = 0;
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(scroller.scrollTop, 215);
+  assert.equal(globalThis.scrolled.length, 0);
+  rowOf(view, 2).click();
+  assert.deepEqual(globalThis.scrolled.at(-1), [rowOf(view, 2), { block: "nearest" }]);
+  const before = globalThis.scrolled.length;
+  nodeOf(view, "execute_tool").click();
+  assert.equal(globalThis.scrolled.length, before);
+});
+
+test("without a graph the run view keeps the plain layout, notice, trace and panel in order", async () => {
+  const { revision } = modelOf();
+  const record = runOver(revision, GANGOLF_TOOL_RUN, { process: { id: 7, name: "G", hash: "sha256:0" } });
+  const view = await runView({ client: clientFor(revision, record) }, { runId: "run1", step: "" });
+  assert.equal(findAll(view, (n) => n.classes.has("run-workspace")).length, 0);
+  assert.equal(findAll(view, (n) => n.classes.has("process-layout")).length, 1);
+  assert.equal(findAll(view, (n) => n.tag === "table" && n.classes.has("compact")).length, 0);
+});
+
+test("the words for a transition the run took or did not take", () => {
+  assert.equal(takenText(0, false), "not taken by this run");
+  assert.equal(takenText(0, true), "not taken by this run");
+  assert.equal(takenText(1, false), "taken once");
+  assert.equal(takenText(1, true), "taken once (loop back)");
+  assert.equal(takenText(3, true), "taken 3 times (loop back)");
+});
+
+test("the panel says for each transition out whether the shown run took it and how often", async () => {
+  const { revision } = modelOf();
+  const record = runOver(revision, GANGOLF_TOOL_RUN, { runId: "r0" });
+  const client = clientFor(revision, null, { runs: async () => ({ runs: runsOf(revision, ["r0"]) }), run: async () => record });
+  const view = await processView({ client }, { id: "7", select: "", run: "" });
+  nodeOf(view, "assess_again").click();
+  const outs = () => findAll(findAll(view, (n) => n.classes.has("panel"))[0], (n) => n.tag === "button" && text(n).includes("→")).map(text);
+  assert.deepEqual(outs(), ["kind = \"tool\" → execute_tool", "kind = \"reply\" → load_persona"]);
+  await choose(view, "r0");
+  assert.deepEqual(outs(), ["kind = \"tool\" → execute_tool · taken once (loop back)", "kind = \"reply\" → load_persona · taken once"]);
+  nodeOf(view, "check_draft").click();
+  assert.deepEqual(outs(), ["reply = \"ACCEPT\" → return_draft · taken once", "default → repair_response · not taken by this run"]);
+  nodeOf(view, "execute_tool").click();
+  assert.deepEqual(outs(), ["default → refresh_context · taken 2 times"]);
+});
+
+test("a late failure of an older choice does not blank the select or clear the overlay of the newer choice that succeeded", async () => {
+  const { revision } = modelOf();
+  const waiting = new Map();
+  const client = clientFor(revision, null, { runs: async () => ({ runs: runsOf(revision, ["r0", "r1"]) }), run: (id) => new Promise((resolve, reject) => waiting.set(id, { resolve, reject })) });
+  history.calls.length = 0;
+  const view = await processView({ client }, { id: "7", select: "", run: "" });
+  const older = choose(view, "r0");
+  const newer = choose(view, "r1");
+  waiting.get("r1").resolve(runOver(revision, ["recall_context", "assess_situation"], { runId: "r1" }));
+  await newer;
+  waiting.get("r0").reject(new ApiError("graph_unavailable", 502, "", "x"));
+  await older;
+  assert.equal(pickerOf(view).value, "r1");
+  assert.match(reportOf(view), /Visited 2 of 12 steps/);
+  assert.doesNotMatch(reportOf(view), /cannot be shown/);
+  assert.equal(findAll(view, (n) => n.classes.has("edge") && n.classes.has("taken")).length, 1);
+  assert.deepEqual(history.calls.map((call) => call[2]), ["#/processes/7?run=r1"]);
+});
+
+function parallel(edges, symbols = ["a", "b"]) {
+  return {
+    process: { id: 3, name: "p", hash: "sha256:h" },
+    integrity: { status: "loadable" },
+    blueprint: { entry: "a", nodes: symbols.map((symbol) => ({ symbol, type: "process-step", name: symbol, body: { kind: "action" } })), edges: edges.map((edge) => ({ from: "a", to: "b", ...edge })) },
+    provenance: Object.fromEntries(symbols.map((symbol, i) => [symbol, { node: 10 + i }])),
+  };
+}
+
+function viaContext(edges, context) {
+  const model = buildModel(parallel(edges));
+  const trace = [{ ordinal: 1, stepId: 10, key: "a", edge: { sourceId: 10, targetId: 11, context }, context: [], offered: [] }, { ordinal: 2, stepId: 11, key: "b", context: [], offered: [] }];
+  const overlay = buildOverlay(model, { trace });
+  return { taken: [...overlay.taken.keys()], unplaced: overlay.unplaced };
+}
+
+test("parallel transitions are told apart by name, by predicate and by the default flag, and the same context twice is never guessed", () => {
+  const named = [{ name: "first", default: true }, { name: "second", default: true }];
+  assert.deepEqual(viaContext(named, JSON.stringify({ name: "second", default: true })), { taken: [1], unplaced: 0 });
+  assert.deepEqual(viaContext(named, JSON.stringify({ name: "first", default: true })), { taken: [0], unplaced: 0 });
+  const flagged = [{ default: true }, { when: { path: "k", equals: 1 } }];
+  assert.deepEqual(viaContext(flagged, JSON.stringify({ default: true })), { taken: [0], unplaced: 0 });
+  assert.deepEqual(viaContext(flagged, JSON.stringify({ when: { path: "k", equals: 1 } })), { taken: [1], unplaced: 0 });
+  assert.deepEqual(viaContext(flagged, JSON.stringify({ when: { path: "k", equals: 2 } })), { taken: [], unplaced: 1 });
+  const twins = [{ when: { path: "k", equals: 1 } }, { when: { path: "k", equals: 1 } }];
+  assert.deepEqual(viaContext(twins, JSON.stringify({ when: { path: "k", equals: 1 } })), { taken: [], unplaced: 1 });
+  const same = [{ default: true }, { default: true }];
+  assert.deepEqual(viaContext(same, JSON.stringify({ default: true })), { taken: [], unplaced: 1 });
+});
+
+test("a context that is not an object, or is missing, decides nothing between parallel transitions", () => {
+  const two = [{ name: "first" }, { name: "second" }];
+  for (const context of ["[1]", "null", "7", "", "{broken"]) assert.deepEqual(viaContext(two, context), { taken: [], unplaced: 1 }, context);
+  const bare = [{ name: "first" }, {}];
+  for (const context of ["[1]", "null", "7", "", "{broken"]) assert.deepEqual(viaContext(bare, context), { taken: [], unplaced: 1 }, context);
+});
+
+test("a single transition between two steps is the one taken whatever the recorded context says", () => {
+  const one = [{ name: "only", default: true }];
+  for (const context of ["{broken", "null", JSON.stringify({ name: "other" }), ""]) assert.deepEqual(viaContext(one, context), { taken: [0], unplaced: 0 }, context);
 });

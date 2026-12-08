@@ -9,6 +9,7 @@ class FakeNode {
     this.disabled = false;
     this.classes = new Set();
     this.dataset = {};
+    this.style = { setProperty: (name, value) => (this.styled = { ...this.styled, [name]: value }) };
     const owner = this;
     this.classList = { toggle: (name, on) => (on ? owner.classes.add(name) : owner.classes.delete(name)), contains: (name) => owner.classes.has(name) };
   }

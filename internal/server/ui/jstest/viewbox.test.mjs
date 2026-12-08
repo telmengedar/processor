@@ -40,7 +40,7 @@ test("Fit never shrinks text below the floor even when the graph is taller", () 
   const placed = gangolf();
   const rect = canvas(920, 200);
   const view = fitView(placed, rect, FLOOR);
-  assert.equal(scaleOf(view, rect), FLOOR);
+  assert.ok(Math.abs(scaleOf(view, rect) - FLOOR) < 1e-9);
   assert.ok(view.w <= placed.width + 1 || view.x <= 0);
 });
 

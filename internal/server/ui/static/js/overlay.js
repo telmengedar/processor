@@ -158,7 +158,17 @@ export function overlayFacts(model, placed, overlay) {
  * @param overlay The built overlay.
  */
 export function summaryText(facts, overlay) {
-  const parts = [`Visited ${facts.visited} of ${facts.steps} steps`, `${facts.taken} ${facts.taken === 1 ? "transition" : "transitions"} taken${facts.loopBacks > 0 ? `, ${facts.loopBacks} of them looping back` : ""}`];
+  const parts = [`Visited ${facts.visited} of ${facts.steps} steps`, `${facts.taken} ${facts.taken === 1 ? "transition" : "transitions"}${facts.loopBacks > 0 ? ` (${facts.loopBacks} ${facts.loopBacks === 1 ? "loop-back" : "loop-backs"})` : ""}`];
   if (overlay.end) parts.push(`${endText(overlay.end).replace(" here", "")} at ${overlay.end.symbol}`);
   return `${parts.join("; ")}.`;
+}
+
+/**
+ * Words whether a run took a transition and how often, for the panel of the step it leaves.
+ * @param count How many times the run took the transition.
+ * @param back Whether the transition is a loop-back in the drawing.
+ */
+export function takenText(count, back) {
+  if (count === 0) return "not taken by this run";
+  return `${count === 1 ? "taken once" : `taken ${count} times`}${back ? " (loop back)" : ""}`;
 }

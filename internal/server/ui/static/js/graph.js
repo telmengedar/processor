@@ -29,7 +29,7 @@ function memberNames(step) {
 }
 
 function marker(id, cls) {
-  return s("marker", { id, viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "8", markerHeight: "8", orient: "auto-start-reverse" }, s("path", { d: "M0 0 L10 5 L0 10 z", class: cls }));
+  return s("marker", { id, viewBox: "0 0 10 10", refX: "9", refY: "5", markerUnits: "userSpaceOnUse", markerWidth: "13", markerHeight: "13", orient: "auto-start-reverse" }, s("path", { d: "M0 0 L10 5 L0 10 z", class: cls }));
 }
 
 function curve([a, b]) {
@@ -42,19 +42,26 @@ function polyline(points) {
   return `M${points.map((p) => `${p[0]} ${p[1]}`).join(" L")}`;
 }
 
+function labelSpot(edge) {
+  const [a, b] = [edge.points[0], edge.points[edge.points.length - 1]];
+  if (edge.side) return { x: edge.labelAt[0] + 8, y: edge.labelAt[1] - 24, anchor: "start" };
+  if (edge.labelAt) return { x: edge.labelAt[0] + 6, y: edge.labelAt[1] + 4, anchor: "start" };
+  if (edge.self) return { x: edge.points[1][0] + 8, y: (a[1] + b[1]) / 2 + 5, anchor: "start" };
+  const [mx, my, dx, dy] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, b[0] - a[0], Math.max(1, Math.abs(b[1] - a[1]))];
+  const reach = 8 + (14.4 * Math.abs(dx)) / dy;
+  return dx >= 0 ? { x: mx + reach, y: my + 5, anchor: "start" } : { x: mx - reach, y: my + 5, anchor: "end" };
+}
+
 function edgeElement(edge, transition) {
-  const label = transition.when || transition.name ? transitionLabel(transition) : "";
+  const text = transition.when || transition.name ? ellipsize(transitionLabel(transition), 28) : "";
   const classes = ["edge", transition.when ? "when" : "default", edge.back ? "back" : "", edge.cross ? "cross" : ""].filter(Boolean).join(" ");
   const markerId = edge.back ? "arrow-back" : transition.when ? "arrow-when" : "arrow";
   const d = edge.points.length > 2 ? polyline(edge.points) : curve(edge.points);
-  const [a, b] = [edge.points[0], edge.points[edge.points.length - 1]];
-  const at = edge.labelAt || [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const spot = labelSpot(edge);
   const path = s("path", { d, "marker-end": `url(#${markerId})` });
-  const parts = [path];
-  if (label) parts.push(s("text", { x: at[0] + 6, y: at[1] + 4 }, ellipsize(label, 28)));
-  const count = s("text", { class: "taken-count", x: at[0] + 6, y: at[1] + (label ? 20 : 4) });
-  parts.push(count);
-  return { path, markerId, element: s("g", { class: classes, "aria-hidden": "true", "data-index": String(transition.index) }, ...parts), count };
+  const label = s("text", { class: "edge-label", x: spot.x, y: spot.y, "text-anchor": spot.anchor }, text);
+  const loop = edge.back ? s("text", { class: "loop-tag", x: spot.x, y: spot.y + (text ? 19 : 16), "text-anchor": spot.anchor }) : null;
+  return { path, markerId, text, label, loop, element: s("g", { class: classes, "aria-hidden": "true", "data-index": String(transition.index) }, path, label, loop) };
 }
 
 function nodeElement(step, box, model, onSelect, marks) {
@@ -69,10 +76,10 @@ function nodeElement(step, box, model, onSelect, marks) {
     { class: classes, role: "button", tabindex: "0", "aria-pressed": "false", "aria-label": label, "data-label": label, "data-symbol": step.symbol, transform: `translate(${box.x} ${box.y})` },
     s("title", {}, full),
     s("rect", { width: box.w, height: box.h, rx: "8" }),
-    s("text", { class: "title", x: 12, y: 23 }, ellipsize(step.symbol, 22)),
+    s("text", { class: "title", x: 12, y: 23 }, ellipsize(step.symbol, tag === "EXCEPTION" ? 13 : 17)),
     tag ? s("text", { class: "tag", x: box.w - 10, y: 21, "text-anchor": "end" }, tag) : null,
-    s("text", { class: "kind", x: 12, y: 44 }, ellipsize(detail, 40)),
-    s("g", { class: "visits", transform: `translate(${box.w - 50} ${box.h - 10})` }, s("rect", { width: 44, height: 20, rx: "10" }), marks.counter),
+    s("text", { class: "kind", x: 12, y: 45 }, ellipsize(detail, 27)),
+    s("g", { class: "visits", transform: `translate(${box.w - 48} ${box.h - 27})` }, s("rect", { width: 42, height: 22, rx: "11" }), marks.counter),
     marks.end,
   );
   g.addEventListener("keydown", (event) => {
@@ -185,8 +192,10 @@ function viewport(svg, host, size, onScale) {
  * @param placed The layout result for the model.
  * @param handlers The callbacks the graph raises.
  * @param handlers.onSelect Called with a step symbol when the user selects a step.
+ * @param handlers.aside Elements to place in the tool row after the zoom controls.
+ * @param handlers.compact Fits the canvas to the drawing and leaves out the usage hint, for a graph that shares the window with other panes.
  */
-export function renderGraph(model, placed, { onSelect }) {
+export function renderGraph(model, placed, { onSelect, compact = false, aside = [] }) {
   const svg = s("svg", { role: "group", "aria-label": "Process graph", preserveAspectRatio: "xMidYMin meet" });
   svg.append(s("defs", {}, marker("arrow", "marker-fill"), marker("arrow-when", "marker-fill when"), marker("arrow-back", "marker-fill back"), marker("arrow-run", "marker-fill run")));
   for (const lane of placed.lanes) {
@@ -218,7 +227,7 @@ export function renderGraph(model, placed, { onSelect }) {
 
   const counters = new Map();
   for (const step of model.steps) {
-    const marks = { counter: s("text", { class: "visit-count", x: 22, y: 14, "text-anchor": "middle" }), end: s("text", { class: "end-tag", x: 4, y: -7 }) };
+    const marks = { counter: s("text", { class: "visit-count", x: 21, y: 16, "text-anchor": "middle" }), end: s("text", { class: "end-tag", x: placed.nodes[step.symbol].w - 10, y: step.symbol === model.entry || step.symbol === model.exception ? 42 : 21, "text-anchor": "end" }) };
     counters.set(step.symbol, marks);
     const element = nodeElement(step, placed.nodes[step.symbol], model, onSelect, marks);
     element.addEventListener("click", () => onSelect(step.symbol));
@@ -235,9 +244,11 @@ export function renderGraph(model, placed, { onSelect }) {
     h("button", { type: "button", onclick: view.actual, title: "Show at 100%" }, "100%"),
     h("button", { type: "button", onclick: view.fit }, "Fit"),
     h("span", { class: "muted" }, "Scale ", readout),
-    h("span", { class: "muted hint" }, "Wheel scrolls, Ctrl+wheel zooms, drag pans; Tab, Enter and Esc select and clear"),
+    ...aside,
+    compact ? null : h("span", { class: "muted hint" }, "Wheel scrolls, Ctrl+wheel zooms, drag pans; Tab, Enter and Esc select and clear"),
   );
-  const element = h("div", { class: "graph-wrap" }, tools, host);
+  if (compact && host.style) host.style.setProperty("--drawing-height", `${placed.height}px`);
+  const element = h("div", { class: compact ? "graph-wrap compact" : "graph-wrap" }, tools, host);
 
   return {
     element,
@@ -260,7 +271,7 @@ export function renderGraph(model, placed, { onSelect }) {
         node.classList.toggle("failed", failed);
         const marks = counters.get(symbol);
         marks.counter.textContent = ordinals.length > 0 ? `×${ordinals.length}` : "";
-        marks.end.textContent = failed ? `✕ ${ended ? endText(overlay.end) : "failing step"}` : ended ? `● ${endText(overlay.end)}` : "";
+        marks.end.textContent = failed ? "FAILED" : ended ? (overlay.end.status === "completed" ? "ENDED" : "ENDED ?") : "";
         const base = node.dataset.label;
         const extras = overlay ? [visitText(ordinals), ended ? endText(overlay.end) : "", failed ? "failing step" : ""].filter(Boolean) : [];
         node.setAttribute("aria-label", [base, ...extras].join(", "));
@@ -271,7 +282,8 @@ export function renderGraph(model, placed, { onSelect }) {
         drawn.element.classList.toggle("taken", times.length > 0);
         drawn.element.classList.toggle("current", false);
         drawn.path.setAttribute("marker-end", `url(#${times.length > 0 ? "arrow-run" : drawn.markerId})`);
-        drawn.count.textContent = times.length > 1 ? `×${times.length}` : "";
+        drawn.label.textContent = drawn.loop ? drawn.text : [drawn.text, times.length > 1 ? `×${times.length}` : ""].filter(Boolean).join(" ");
+        if (drawn.loop) drawn.loop.textContent = times.length > 0 ? `↩ loop ×${times.length}` : "";
       }
     },
     setCurrentEdge(index) {

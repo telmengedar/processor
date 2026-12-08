@@ -2,7 +2,7 @@ import { ApiError, describe } from "./api.js";
 import { h } from "./dom.js";
 import { formatElapsed, formatTime, shortHash } from "./format.js";
 import { buildOverlay, overlayVerdict } from "./overlay.js";
-import { overlayInfo, overlayNotice } from "./overlaypane.js";
+import { overlayInfo, overlayNotice, takenDetails } from "./overlaypane.js";
 import { runHash, runsHash } from "./router.js";
 import { normaliseRun } from "./runmodel.js";
 
@@ -71,7 +71,7 @@ export async function runPicker({ client, revision, model, placed, alive, initia
     const verdict = overlayVerdict({ revision, failure: null, record });
     const overlay = verdict.ok ? buildOverlay(model, record) : verdict;
     const link = h("p", {}, "Run ", h("code", {}, shortHash(record.runId, 8)), ", ", record.status || "unknown", " · ", h("a", { href: runHash(record.runId) }, "Open its trace"));
-    report.replaceChildren(link, overlay.ok ? overlayInfo(model, placed, overlay) : overlayNotice(overlay));
+    report.replaceChildren(link, ...(overlay.ok ? [overlayInfo(model, placed, overlay), takenDetails(model, placed, overlay)] : [overlayNotice(overlay)]));
     onChange(record, overlay.ok ? overlay : null, byUser);
   }
 
