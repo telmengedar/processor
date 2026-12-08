@@ -792,8 +792,11 @@ def source_lines(tool_call):
     dispatched because it named an offered read-only retrieval tool. `reference` is an answer that was
     only the id of a part shown in that call, which the loop read as a request for that part. `echo` is
     an answer to the recall clause that had the shape of a query rather than a reply, which the loop
-    read as the recall the clause asked for. Absent
-    means the record predates the field; that is stated, not filled in.
+    read as the recall the clause asked for. `structured` is an answer that was only a JSON object
+    matching the response contract, which the loop validated and then took its decision from: the read of a
+    part, the recall, or the note decision (a write, or the skip of a note already supplied). Absent
+    means the record predates the field; that is stated, not filled in. A value this script does not
+    know is stated as unknown, never as absent.
     """
     source = (tool_call or {}).get("source")
     if source == "native":
@@ -819,6 +822,16 @@ def source_lines(tool_call):
         return [
             f"{'':<24} note: the model wrote no call. Its answer to the recall clause had the shape of a "
             f"query rather than a reply, and the loop read it as the recall the clause asked for."
+        ]
+    if source == "structured":
+        return [
+            f"{'':<24} note: the model wrote no call. Its whole answer was a JSON object matching the "
+            f"response contract, and the loop validated it and took its decision from it."
+        ]
+    if source:
+        return [
+            f"{'':<24} note: this round records the call source {source!r}, which this script does not "
+            f"know how to read."
         ]
     return [
         f"{'':<24} note: this round records no call source; the record predates the field, so "
