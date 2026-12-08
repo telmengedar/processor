@@ -265,6 +265,23 @@ test("the Gangolf tool cycle has exactly one loop back, on assess_again going to
   assert.deepEqual(traceStory(trace).map((s) => s.next.loopBack), [false, false, false, false, true, false, false, false, false]);
 });
 
+test("after a visit limit the edge target is not navigable when the handler row followed instead of the target", async () => {
+  const row = (ordinal, stepId, key, to, extra = {}) => ({ ordinal, stepId, key, kind: "code", outcome: "completed", elapsedMs: 1, context: [], offered: [], ...(to ? { edge: { targetId: to, context: '{"default":true}' } } : {}), ...extra });
+  const trace = [row(1, 10, "attempt", 11), row(2, 11, "check", 10), row(3, 10, "attempt", 11), row(4, 99, "on_error", 0, { exception: true })];
+  assert.equal(traceStory(trace)[2].next.ordinal, null);
+  assert.equal(traceStory(trace)[0].next.ordinal, 2);
+  const stopped = await runView(clientOf({ run: () => record({ trace }) }), { runId: "abc", step: "3" });
+  assert.equal(findAll(panelOf(stopped), (n) => n.getAttribute("data-action") === "edge").length, 0);
+  assert.match(text(panelOf(stopped)), /→ check/);
+  const first = await runView(clientOf({ run: () => record({ trace }) }), { runId: "abc", step: "1" });
+  assert.equal(findAll(panelOf(first), (n) => n.getAttribute("data-action") === "edge").length, 1);
+});
+
+test("a step whose edge points to itself is a loop-back", () => {
+  const trace = [{ ordinal: 1, stepId: 1, key: "a", edge: { targetId: 2 } }, { ordinal: 2, stepId: 2, key: "b", edge: { targetId: 2 } }, { ordinal: 3, stepId: 2, key: "b", edge: { targetId: 3 } }];
+  assert.deepEqual(traceStory(trace).map((s) => s.next.loopBack), [false, true, false]);
+});
+
 test("a next step that never appears in the trace is named as a step id, not a bare number", async () => {
   const lone = record({ trace: [{ ordinal: 1, stepId: 1, key: "a", kind: "code", outcome: "completed", elapsedMs: 1, context: [], offered: [], edge: { targetId: 558, context: '{"default":true}' } }] });
   const view = await runView(clientOf({ run: () => lone }), { runId: "abc", step: "1" });
@@ -336,7 +353,9 @@ test("a deep link scrolls its row into view after the view is built, and a user 
   const view = await runView(clientOf({ run: () => looping() }), { runId: "abc", step: "4" });
   const mine = () => globalThis.scrolled.filter(([element]) => element === rowOf(view, 4));
   assert.deepEqual(mine(), []);
+  history.calls.length = 0;
   await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(history.calls, []);
   assert.equal(mine().length, 1);
   assert.equal(mine()[0][1].block, "center");
   rowOf(view, 5).click();

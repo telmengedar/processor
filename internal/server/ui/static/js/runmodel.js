@@ -110,7 +110,7 @@ export function traceStory(trace) {
     let next = null;
     if (row.edge) {
       const target = trace.find((candidate) => candidate.stepId === row.edge.targetId);
-      next = { stepId: row.edge.targetId, known: Boolean(target), key: target ? target.key : `step ${row.edge.targetId}`, label: stepLabel(trace, row.edge.targetId), loopBack: rank.has(row.edge.targetId) && rank.get(row.edge.targetId) <= rank.get(row.stepId), ordinal: following ? following.ordinal : null };
+      next = { stepId: row.edge.targetId, known: Boolean(target), key: target ? target.key : `step ${row.edge.targetId}`, label: stepLabel(trace, row.edge.targetId), loopBack: rank.has(row.edge.targetId) && rank.get(row.edge.targetId) <= rank.get(row.stepId), ordinal: following && following.stepId === row.edge.targetId ? following.ordinal : null };
     } else if (following) {
       next = { stepId: following.stepId, known: true, key: following.key, label: following.key, loopBack: false, ordinal: following.ordinal };
     }
