@@ -6,10 +6,12 @@ import { createRunPager } from "../static/js/pager.js";
 import { parseRoute, runHash, runsHash } from "../static/js/router.js";
 import { fromBound, incompleteNotice, mayBeIncomplete, runQuery, statusTone, stepLabel, toBound, usageText } from "../static/js/runmodel.js";
 import { createTokenStore } from "../static/js/token.js";
+import { gangolfRevision } from "./fixtures.mjs";
 import { findAll, installFakeDom } from "./fakedom.mjs";
 
 installFakeDom();
 const { runsView, runView } = await import("../static/js/runs.js");
+const { processView } = await import("../static/js/views.js");
 
 const none = { enqueued: 5, written: 5, failed: 0, droppedQueueFull: 0, droppedShutdown: 0 };
 
@@ -40,6 +42,9 @@ test("the incomplete notice appears exactly when a failure or drop counter is ab
   }
   assert.equal(mayBeIncomplete({ ...none, enqueued: 9, written: 4 }), false);
   assert.match(incompleteNotice({ ...none, failed: 2, droppedShutdown: 3 }), /2 failed to write, 3 dropped at shutdown/);
+  assert.equal(incompleteNotice({ ...none, droppedQueueFull: 4 }), "This list may be incomplete: since the service started, 4 dropped because the queue was full.");
+  assert.equal(incompleteNotice({ ...none, failed: 1 }), "This list may be incomplete: since the service started, 1 failed to write.");
+  assert.equal(incompleteNotice({ ...none, droppedShutdown: 2 }), "This list may be incomplete: since the service started, 2 dropped at shutdown.");
 });
 
 test("an unknown or unrecognised status never takes the completed tone", () => {
@@ -54,6 +59,7 @@ test("day filters become UTC bounds and the query keeps only what is set", () =>
   assert.equal(toBound("2026-12-01"), "2026-12-01T23:59:59Z");
   assert.equal(fromBound(""), "");
   assert.deepEqual(runQuery({ id: "7", status: "failed", from: "2026-12-01", to: "" }), { process: "7", status: "failed", from: "2026-12-01T00:00:00Z", to: "" });
+  assert.deepEqual(runQuery({ id: "", status: "", from: "", to: "2026-12-05" }), { process: "", status: "", from: "", to: "2026-12-05T23:59:59Z" });
 });
 
 test("run routes carry their filter and step, drop invalid values and round-trip", () => {
@@ -72,10 +78,18 @@ test("elapsed times, edges, usage and step labels format for display", () => {
   assert.equal(formatElapsed(450), "450 ms");
   assert.equal(formatElapsed(1800), "1.8 s");
   assert.equal(formatElapsed(125000), "2 min 5 s");
+  assert.equal(formatElapsed(999), "999 ms");
+  assert.equal(formatElapsed(1000), "1.0 s");
+  assert.equal(formatElapsed(59949), "59.9 s");
+  assert.equal(formatElapsed(59960), "1 min 0 s");
+  assert.equal(formatElapsed(119600), "2 min 0 s");
+  assert.equal(formatElapsed(undefined), "");
   assert.equal(edgeText({ context: '{"kind":"process-transition","default":true}' }), "default");
   assert.equal(edgeText({ context: '{"name":"retry","kind":"process-transition"}' }), "retry");
   assert.equal(edgeText({ context: '{"kind":"process-transition","when":{"path":"kind","equals":"tool"}}' }), 'kind = "tool"');
   assert.equal(edgeText({ context: "not json" }), "not json");
+  for (const raw of ["5", "null", '"text"', "[1]", "true"]) assert.equal(edgeText({ context: raw }), raw, raw);
+  assert.equal(edgeText({ context: "" }), "unconditional");
   assert.equal(usageText({ usage: { inTokens: 980, outTokens: 70 } }), "980 in / 70 out");
   assert.equal(usageText({}), "");
   assert.equal(stepLabel([{ stepId: 5, key: "check" }], 5), "check (5)");
@@ -213,4 +227,51 @@ test("a run error and an empty trace are shown", async () => {
   assert.match(text(view), /script_failed/);
   assert.match(text(view), /This run recorded no steps/);
   assert.ok(badges(view).includes("failed"));
+});
+
+test("the error code shows in the list row and in the trace row", async () => {
+  const failed = { ...summary(1, "failed"), errorCode: "script_failed" };
+  const list = await runsView(clientOf({ runs: () => ({ runs: [failed], recording: none }) }), { id: "", status: "", from: "", to: "" });
+  const [row] = findAll(list, (n) => n.tag === "tbody")[0].children;
+  assert.match(text(row), /script_failed/);
+  const withError = record({ trace: [{ ordinal: 1, stepId: 1, key: "k", kind: "code", outcome: "failed", elapsedMs: 1, context: [], offered: [], error: { code: "step_broke", message: "m" } }] });
+  const detail = await runView(clientOf({ run: () => withError }), { runId: "abc", step: "" });
+  const [traceRow] = findAll(detail, (n) => n.tag === "tbody")[0].children;
+  assert.match(text(traceRow), /step_broke/);
+});
+
+test("a run recorded with a null trace shows no steps instead of failing", async () => {
+  const view = await runView(clientOf({ run: () => record({ trace: null }) }), { runId: "abc", step: "" });
+  assert.match(text(view), /Trace \(0 steps\)/);
+  assert.match(text(view), /This run recorded no steps/);
+});
+
+test("building a run view writes nothing to the history, even when its fetch resolves late", async () => {
+  history.calls.length = 0;
+  let release;
+  const slow = clientOf({ run: () => new Promise((resolve) => (release = resolve)) });
+  const building = runView(slow, { runId: "abc", step: "2" });
+  assert.deepEqual(history.calls, []);
+  release(record());
+  const view = await building;
+  assert.deepEqual(history.calls, []);
+  assert.match(text(findAll(view, (n) => n.classes.has("panel"))[0]), /2\. finish/);
+  const [first] = findAll(view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Step 1, assess");
+  first.click();
+  assert.deepEqual(history.calls, [[null, "", "#/runs/abc?step=1"]]);
+});
+
+test("building a process view writes nothing to the history, even when its fetch resolves late", async () => {
+  history.calls.length = 0;
+  let release;
+  const slow = { process: () => new Promise((resolve) => (release = resolve)) };
+  const building = processView({ client: slow }, { id: "7", select: "recall_context" });
+  assert.deepEqual(history.calls, []);
+  release(gangolfRevision());
+  const view = await building;
+  assert.deepEqual(history.calls, []);
+  assert.match(text(view), /recall_context/);
+  const [pick] = findAll(view, (n) => n.tag === "button" && n.dataset.symbol === "recall_context");
+  pick.click();
+  assert.deepEqual(history.calls, [[null, "", "#/processes/7?select=recall_context"]]);
 });

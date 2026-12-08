@@ -3,6 +3,7 @@ import { h } from "./dom.js";
 import { bodyText, formatTime, shortHash, transitionDetail } from "./format.js";
 import { renderGraph } from "./graph.js";
 import { layout } from "./layout.js";
+import { badge, definition } from "./parts.js";
 import { createPager } from "./pager.js";
 import { buildModel } from "./model.js";
 import { processHash } from "./router.js";
@@ -64,10 +65,6 @@ export function errorView(error, subject, retry) {
     h("p", {}, info.message),
     info.retry && retry ? h("button", { type: "button", onclick: retry }, "Retry") : null,
   );
-}
-
-function badge(text, tone) {
-  return h("span", { class: `badge ${tone || ""}`.trim() }, text);
 }
 
 /**
@@ -140,15 +137,6 @@ export async function processListView({ client, fail }) {
 
   show(await pager.reset(""), true);
   return h("section", {}, h("h1", {}, "Processes"), h("p", { class: "muted" }, "Every published process revision, newest first."), form, status, table, more);
-}
-
-function definition(...pairs) {
-  const dl = h("dl");
-  for (const [term, value] of pairs.filter(Boolean)) {
-    if (value === "" || value === null || value === undefined) continue;
-    dl.append(h("dt", {}, term), h("dd", {}, value));
-  }
-  return dl;
 }
 
 function declarations(map) {
@@ -307,13 +295,13 @@ export async function processView({ client }, route) {
     return model.steps.filter((step) => [...step.prompts, ...step.tools, ...step.codes].includes(entry)).map((step) => step.symbol);
   }
 
-  function choose(symbol, focus) {
+  function choose(symbol, focus, remember = true) {
     current = model.bySymbol.has(symbol) ? symbol : "";
     const entry = model.bySymbol.get(current);
     const users = usersOf(entry);
     panel.replaceChildren(detail(model, current, (next) => choose(next, true)));
     for (const button of listing.querySelectorAll("button[data-symbol]")) button.setAttribute("aria-pressed", button.dataset.symbol === current ? "true" : "false");
-    history.replaceState(null, "", processHash(route.id, current));
+    if (remember) history.replaceState(null, "", processHash(route.id, current));
     if (!drawn) return;
     drawn.setSelected(current, users);
     if (entry && entry.isStep) drawn.reveal(current);
@@ -330,7 +318,7 @@ export async function processView({ client }, route) {
     choose("", false);
     if (inPanel) panel.querySelector("h2").focus({ preventScroll: true });
   });
-  choose(route.select, false);
+  choose(route.select, false, false);
   return h("section", {}, head, layoutRoot);
 }
 

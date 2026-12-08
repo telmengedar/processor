@@ -2,26 +2,14 @@ import { ApiError } from "./api.js";
 import { h } from "./dom.js";
 import { bodyText, edgeText, formatElapsed, formatTime, shortHash } from "./format.js";
 import { createRunPager } from "./pager.js";
+import { badge, definition } from "./parts.js";
 import { runHash, runsHash } from "./router.js";
 import { incompleteNotice, mayBeIncomplete, runQuery, statusTone, stepLabel, usageText } from "./runmodel.js";
 
 const PAGE = 20;
 
-function badge(text, tone) {
-  return h("span", { class: `badge ${tone || ""}`.trim() }, text);
-}
-
 function statusBadge(status) {
   return badge(status || "unknown", statusTone(status));
-}
-
-function definition(...pairs) {
-  const dl = h("dl");
-  for (const [term, value] of pairs.filter(Boolean)) {
-    if (value === "" || value === null || value === undefined) continue;
-    dl.append(h("dt", {}, term), h("dd", {}, value));
-  }
-  return dl;
 }
 
 function unavailableNotice() {
@@ -30,8 +18,8 @@ function unavailableNotice() {
 
 function filterForm(route) {
   const status = h("select", { id: "run-status", "aria-label": "Filter by status" }, ...[["", "Any status"], ["completed", "Completed"], ["failed", "Failed"], ["unknown", "Unknown"]].map(([value, text]) => h("option", { value, selected: value === route.status }, text)));
-  const from = h("input", { type: "date", id: "run-from", value: route.from, "aria-label": "Started on or after (UTC)" });
-  const to = h("input", { type: "date", id: "run-to", value: route.to, "aria-label": "Started on or before (UTC)" });
+  const from = h("input", { type: "date", id: "run-from", value: route.from, "aria-label": "Recorded on or after (UTC)" });
+  const to = h("input", { type: "date", id: "run-to", value: route.to, "aria-label": "Recorded on or before (UTC)" });
   return h(
     "form",
     {
@@ -44,9 +32,9 @@ function filterForm(route) {
     },
     h("label", { for: "run-status" }, "Status"),
     status,
-    h("label", { for: "run-from" }, "From (UTC)"),
+    h("label", { for: "run-from" }, "Recorded from (UTC)"),
     from,
-    h("label", { for: "run-to" }, "To (UTC)"),
+    h("label", { for: "run-to" }, "Recorded to (UTC)"),
     to,
     h("button", { type: "submit" }, "Filter"),
     h("a", { href: runsHash(route.id) }, "Clear"),
@@ -232,7 +220,7 @@ export async function runView({ client }, route) {
   const body = h("tbody");
   const byOrdinal = new Map(record.trace.map((row) => [String(row.ordinal), row]));
 
-  function choose(ordinal, focus) {
+  function choose(ordinal, focus, remember = true) {
     const key = String(ordinal);
     const row = byOrdinal.get(key);
     panel.replaceChildren(stepPanel(record, row));
@@ -241,7 +229,7 @@ export async function runView({ client }, route) {
       button.setAttribute("aria-pressed", mine ? "true" : "false");
       button.closest("tr").classList.toggle("selected", mine);
     }
-    history.replaceState(null, "", runHash(record.runId, row ? key : ""));
+    if (remember) history.replaceState(null, "", runHash(record.runId, row ? key : ""));
     if (focus) panel.querySelector("h2").focus({ preventScroll: true });
   }
 
@@ -251,7 +239,7 @@ export async function runView({ client }, route) {
     record.trace.length === 0
       ? h("p", { class: "empty" }, "This run recorded no steps.")
       : h("table", {}, h("caption", { class: "sr-only" }, "Trace"), h("thead", {}, h("tr", {}, ...heads.map((t) => h("th", { scope: "col" }, t)))), body);
-  choose(route.step, false);
+  choose(route.step, false, false);
   return h(
     "section",
     {},

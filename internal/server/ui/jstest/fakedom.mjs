@@ -77,6 +77,10 @@ class FakeNode {
   }
 
   focus() {}
+
+  getBoundingClientRect() {
+    return { width: 1000, height: 700, left: 0, top: 0 };
+  }
 }
 
 class FakeText {
@@ -94,7 +98,8 @@ class FakeText {
 export function installFakeDom() {
   globalThis.Node = FakeNode;
   globalThis.document = { createElement: (tag) => new FakeNode(tag), createElementNS: (ns, tag) => new FakeNode(tag), createTextNode: (text) => new FakeText(text) };
-  globalThis.history = { replaceState: () => {} };
+  globalThis.ResizeObserver = class { observe() {} };
+  globalThis.history = { calls: [], replaceState(...args) { this.calls.push(args); } };
 }
 
 /**

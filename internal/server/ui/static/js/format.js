@@ -74,8 +74,9 @@ export function ellipsize(text, length) {
 export function formatElapsed(ms) {
   if (typeof ms !== "number" || Number.isNaN(ms)) return "";
   if (ms < 1000) return `${ms} ms`;
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`;
-  return `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
+  if (ms < 59950) return `${(ms / 1000).toFixed(1)} s`;
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
 /**
@@ -89,6 +90,6 @@ export function edgeText(edge) {
   } catch {
     return edge.context || "unconditional";
   }
-  if (context === null || typeof context !== "object") return edge.context || "unconditional";
+  if (context === null || typeof context !== "object" || Array.isArray(context)) return edge.context || "unconditional";
   return transitionDetail({ name: context.name, when: context.when, default: context.default });
 }
