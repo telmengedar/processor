@@ -290,6 +290,7 @@ func (l *Loops) Patch(ctx context.Context, id int64, patch LoopPatch) (LoopView,
 
 func (l *Loops) nameFree(ctx context.Context, name string, self int64) error {
 	query := LoopQuery{Root: l.Root, Name: name, Count: namePageSize}
+	seen := map[int]bool{}
 	for {
 		page, err := l.Store.ListLoops(ctx, query)
 		if err != nil {
@@ -303,6 +304,10 @@ func (l *Loops) nameFree(ctx context.Context, name string, self int64) error {
 		if page.Continue == nil {
 			return nil
 		}
+		if seen[*page.Continue] {
+			return ErrGraphUnavailable
+		}
+		seen[*page.Continue] = true
 		query.Continue = *page.Continue
 	}
 }

@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
@@ -900,5 +902,85 @@ func TestAdoptingARevisionOnlyAnOrphanedRevisionEdgePointsAtSucceeds(t *testing.
 	adopted, err := loops.Create(context.Background(), workflow.NewLoop{Name: "Other", Adopt: &orphan[0]})
 	if err != nil || adopted.Loop.Current.ID != orphan[0] {
 		t.Fatalf("%+v %v", adopted, err)
+	}
+}
+
+func TestAFilterCursorThatDoesNotAdvanceEndsNameCheckingWithAnOutageInsteadOfSpinning(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	createLoop(t, loops, "Other", retryBlueprint(t))
+	g.pageCap, g.stuck = 2, true
+	g.calls = map[string]int{}
+	b := retryBlueprint(t)
+	_, err := loops.Create(context.Background(), workflow.NewLoop{Name: "Chat", Blueprint: &b})
+	if !errors.Is(err, workflow.ErrGraphUnavailable) || g.calls["list"] != 2 {
+		t.Fatalf("%v after %d list calls", err, g.calls["list"])
+	}
+}
+
+func TestAnOutageWhileReadingTheLoopThatMayOwnARevisionRefusesTheAdoptionAsAnOutage(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	owner := createLoop(t, loops, "Chat", retryBlueprint(t))
+	g.failOn = owner.Loop.ID
+	before, _ := g.snapshot()
+	adopt := owner.Revision.ID
+	_, err := loops.Create(context.Background(), workflow.NewLoop{Name: "Other", Adopt: &adopt})
+	after, _ := g.snapshot()
+	if !errors.Is(err, workflow.ErrGraphUnavailable) || len(after) != len(before) {
+		t.Fatalf("%v, %d nodes became %d", err, len(before), len(after))
+	}
+}
+
+func TestACallerArrivingAfterTheHolderReleasedWhileAnotherWaitsStillWaitsForTheLoop(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	created := createLoop(t, loops, "Chat", retryBlueprint(t))
+	entered, release := [2]chan struct{}{make(chan struct{}), make(chan struct{})}, [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	var writes atomic.Int32
+	g.hold = func(op string, id int64) {
+		if op == "content" && id == created.Loop.ID {
+			if n := writes.Add(1); n <= 2 {
+				close(entered[n-1])
+				<-release[n-1]
+			}
+		}
+	}
+	patch := func(description string) chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := loops.Patch(context.Background(), created.Loop.ID, workflow.LoopPatch{Description: &description})
+			done <- err
+		}()
+		return done
+	}
+	first := patch("first")
+	<-entered[0]
+	second := patch("second")
+	time.Sleep(100 * time.Millisecond)
+	close(release[0])
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered[1]:
+	case <-time.After(10 * time.Second):
+		t.Fatal("scenario broken: the waiting caller never got the loop")
+	}
+	third := patch("third")
+	select {
+	case err := <-third:
+		t.Fatalf("a third caller ran alongside the holder: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release[1])
+	if err := <-second; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-third; err != nil {
+		t.Fatal(err)
 	}
 }

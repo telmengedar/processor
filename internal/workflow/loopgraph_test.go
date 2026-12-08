@@ -26,6 +26,7 @@ type loopGraph struct {
 	discarded []int64
 	fuzzy     bool
 	failFind  bool
+	stuck     bool
 	pageCap   int
 	hold      func(op string, id int64)
 }
@@ -130,6 +131,12 @@ func (g *loopGraph) ListLoops(_ context.Context, q workflow.LoopQuery) (workflow
 	page := workflow.LoopPage{Rows: rows[start:end]}
 	if g.pageCap > 0 && end < len(rows) {
 		page.Continue = &end
+	}
+	if g.stuck {
+		page.Continue = &start
+		if g.calls["list"] > 50 {
+			return workflow.LoopPage{}, errors.New("spun")
+		}
 	}
 	return page, nil
 }
