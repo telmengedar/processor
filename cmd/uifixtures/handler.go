@@ -13,6 +13,9 @@ type options struct {
 	token  string
 	noRuns bool
 	lossy  bool
+
+	noLoops     bool
+	noLoopSeeds bool
 }
 
 func newHandler(ctx context.Context, o options) (http.Handler, error) {
@@ -22,12 +25,16 @@ func newHandler(ctx context.Context, o options) (http.Handler, error) {
 	if !o.noRuns {
 		runs = workflow.NewRuns(graph, operatorRoot, nil)
 	}
-	if err := seed(ctx, graph, runs); err != nil {
+	reader := &workflow.Reader{Graph: graph, Lister: graph, OperatorRoots: []int64{operatorRoot}}
+	var loops *workflow.Loops
+	if !o.noLoops {
+		loops = workflow.NewLoops(graph, reader, loopRoot)
+	}
+	if err := seed(ctx, graph, runs, loops, !o.noLoopSeeds); err != nil {
 		return nil, err
 	}
-	reader := &workflow.Reader{Graph: graph, Lister: graph, OperatorRoot: operatorRoot}
 	mux := http.NewServeMux()
-	mux.Handle("/workflow/", workflowapi.New(o.token, reader, runs, nil))
+	mux.Handle("/workflow/", workflowapi.New(o.token, reader, runs, loops, nil))
 	mux.Handle("/ui/", ui.Handler())
 	mux.Handle("/", http.RedirectHandler("/ui/", http.StatusFound))
 	return mux, nil

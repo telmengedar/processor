@@ -29,10 +29,12 @@ func run(ctx context.Context, args []string, out, diagnostic io.Writer) int {
 	token := flags.String("token", "fixture", "bearer token the API accepts; empty leaves the API unconfigured")
 	noRuns := flags.Bool("no-runs", false, "leave run recording unconfigured")
 	lossy := flags.Bool("lossy", false, "lose the first recorded run, so the run list reports an incomplete recording")
+	noLoops := flags.Bool("no-loops", false, "leave loops unconfigured, so the loop routes answer loops_unavailable")
+	noLoopSeeds := flags.Bool("no-loop-seeds", false, "serve loops but seed none, so the loop list is empty")
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
 		return 2
 	}
-	handler, err := newHandler(ctx, options{token: *token, noRuns: *noRuns, lossy: *lossy})
+	handler, err := newHandler(ctx, options{token: *token, noRuns: *noRuns, lossy: *lossy, noLoops: *noLoops, noLoopSeeds: *noLoopSeeds})
 	if err != nil {
 		fmt.Fprintln(diagnostic, "seeding failed:", err)
 		return 1
