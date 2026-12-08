@@ -242,20 +242,34 @@ test("the process is fetched only when a step offered something", async () => {
 function looping() {
   const edge = (to) => ({ sourceId: 0, targetId: to, linkType: "U", context: '{"default":true}' });
   const row = (ordinal, stepId, key, to) => ({ ordinal, stepId, key, kind: "action", outcome: "completed", elapsedMs: 1, context: [], offered: [], ...(to ? { edge: edge(to) } : {}) });
-  return record({ trace: [row(1, 1, "start", 2), row(2, 2, "act", 3), row(3, 3, "check", 2), row(4, 2, "act", 3), row(5, 3, "check", 4), row(6, 4, "done")] });
+  return record({ trace: [row(1, 1, "start", 2), row(2, 2, "act", 3), row(3, 3, "check", 2), row(4, 2, "act", 3), row(5, 3, "check", 2), row(6, 2, "act", 3), row(7, 3, "check", 4), row(8, 4, "done")] });
 }
 
-test("repeated steps show their visit number and loop-backs say so in words, for every row", async () => {
+test("repeated steps show their visit number and only the edge that goes back is marked, the same on every visit", async () => {
   const view = await runView(clientOf({ run: () => looping() }), { runId: "abc", step: "" });
   assert.match(text(rowOf(view, 1)), /start.*→ act/);
   assert.match(text(rowOf(view, 2)), /act1st visit/);
   assert.match(text(rowOf(view, 4)), /act2nd visit/);
-  assert.match(text(rowOf(view, 3)), /↩ loop back to act/);
-  assert.match(text(rowOf(view, 5)), /→ done/);
-  assert.match(text(rowOf(view, 6)), /end of run/);
+  assert.match(text(rowOf(view, 6)), /act3rd visit/);
+  for (const ordinal of [3, 5]) assert.match(text(rowOf(view, ordinal)), /↩ loop back to act/, String(ordinal));
+  for (const ordinal of [2, 4, 6]) assert.match(text(rowOf(view, ordinal)), /→ check/, String(ordinal));
+  assert.match(text(rowOf(view, 7)), /→ done/);
+  assert.match(text(rowOf(view, 8)), /end of run/);
   assert.ok(!/visit/.test(text(rowOf(view, 1))));
-  assert.equal(rowOf(view, 3).classes.has("loopback"), true);
-  assert.equal(rowOf(view, 5).classes.has("loopback"), false);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map((o) => rowOf(view, o).classes.has("loopback")), [false, false, true, false, true, false, false, false]);
+});
+
+test("the Gangolf tool cycle has exactly one loop back, on assess_again going to execute_tool, on every visit", () => {
+  const row = (ordinal, stepId, to) => ({ ordinal, stepId, key: `s${stepId}`, edge: { targetId: to } });
+  const trace = [row(1, 1, 2), row(2, 2, 3), row(3, 3, 4), row(4, 4, 5), row(5, 5, 3), row(6, 3, 4), row(7, 4, 5), row(8, 5, 6), row(9, 6, 7)];
+  assert.deepEqual(traceStory(trace).map((s) => s.next.loopBack), [false, false, false, false, true, false, false, false, false]);
+});
+
+test("a next step that never appears in the trace is named as a step id, not a bare number", async () => {
+  const lone = record({ trace: [{ ordinal: 1, stepId: 1, key: "a", kind: "code", outcome: "completed", elapsedMs: 1, context: [], offered: [], edge: { targetId: 558, context: '{"default":true}' } }] });
+  const view = await runView(clientOf({ run: () => lone }), { runId: "abc", step: "1" });
+  assert.match(text(rowOf(view, 1)), /→ step 558/);
+  assert.match(text(panelOf(view)), /default → step 558/);
 });
 
 test("a row without an edge names the row that followed", () => {
@@ -300,9 +314,9 @@ test("Down, Up, j, k and Escape walk and clear the selection from the trace", as
   assert.equal(rowOf(view, 3).classes.has("selected"), true);
   layout.press("k");
   assert.equal(rowOf(view, 2).classes.has("selected"), true);
-  for (let i = 0; i < 10; i += 1) layout.press("ArrowDown");
-  assert.equal(rowOf(view, 6).classes.has("selected"), true);
-  assert.deepEqual(history.calls.at(-1), [null, "", "#/runs/abc?step=6"]);
+  for (let i = 0; i < 12; i += 1) layout.press("ArrowDown");
+  assert.equal(rowOf(view, 8).classes.has("selected"), true);
+  assert.deepEqual(history.calls.at(-1), [null, "", "#/runs/abc?step=8"]);
   layout.press("Escape");
   assert.equal(rowOf(view, 6).classes.has("selected"), false);
   assert.deepEqual(history.calls.at(-1), [null, "", "#/runs/abc"]);

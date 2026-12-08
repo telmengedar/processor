@@ -68,7 +68,8 @@ function navigation(index, count, trace, go) {
 
 function edgeBlock(row, story, go) {
   if (!row.edge) return h("p", { class: "muted" }, "No edge was taken from this step.");
-  const label = story.next.loopBack ? `↩ loop back to ${story.next.label}` : `→ ${story.next.label}`;
+  const name = story.next.known ? story.next.label : story.next.key;
+  const label = story.next.loopBack ? `↩ loop back to ${name}` : `→ ${name}`;
   const target = story.next.ordinal === null ? h("span", {}, label) : h("button", { type: "button", class: "link", "data-action": "edge", onclick: () => go(story.next.ordinal, "edge") }, label);
   return h("p", {}, edgeText(row.edge), " ", target);
 }

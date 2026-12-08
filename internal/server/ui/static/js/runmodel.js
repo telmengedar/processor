@@ -95,21 +95,26 @@ export function ordinalWord(n) {
 }
 
 /**
- * Derives, for every trace row, which visit of its step it is and where the run went next; a next step visited earlier or in the same row is a loop back.
+ * Derives, for every trace row, which visit of its step it is and where the run went next. Steps are ranked by their first visit, so a next step ranked at or before the row's own step is a loop back; the mark belongs to the edge and is the same on every visit.
  * @param trace The trace rows of a run, in order.
  */
 export function traceStory(trace) {
+  const rank = new Map();
+  trace.forEach((row, index) => {
+    if (!rank.has(row.stepId)) rank.set(row.stepId, index);
+  });
   return trace.map((row, index) => {
-    const seen = trace.slice(0, index + 1).filter((candidate) => candidate.stepId === row.stepId).length;
+    const visit = trace.slice(0, index + 1).filter((candidate) => candidate.stepId === row.stepId).length;
     const visits = trace.filter((candidate) => candidate.stepId === row.stepId).length;
     const following = trace[index + 1] || null;
     let next = null;
     if (row.edge) {
-      next = { stepId: row.edge.targetId, label: stepLabel(trace, row.edge.targetId), key: (trace.find((c) => c.stepId === row.edge.targetId) || {}).key || String(row.edge.targetId), loopBack: trace.slice(0, index + 1).some((c) => c.stepId === row.edge.targetId), ordinal: following ? following.ordinal : null };
+      const target = trace.find((candidate) => candidate.stepId === row.edge.targetId);
+      next = { stepId: row.edge.targetId, known: Boolean(target), key: target ? target.key : `step ${row.edge.targetId}`, label: stepLabel(trace, row.edge.targetId), loopBack: rank.has(row.edge.targetId) && rank.get(row.edge.targetId) <= rank.get(row.stepId), ordinal: following ? following.ordinal : null };
     } else if (following) {
-      next = { stepId: following.stepId, label: following.key, key: following.key, loopBack: false, ordinal: following.ordinal };
+      next = { stepId: following.stepId, known: true, key: following.key, label: following.key, loopBack: false, ordinal: following.ordinal };
     }
-    return { visit: seen, visits, next };
+    return { visit, visits, next };
   });
 }
 
