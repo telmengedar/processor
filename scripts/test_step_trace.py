@@ -1535,7 +1535,7 @@ class MirroredConstantTests(unittest.TestCase):
     ASSEMBLE = "internal/loop/assemble.go"
     LOOP_PACKAGE = "internal/loop"
     TOOL_CONSTANT_PREFIX = "Tool"
-    NON_TOOL_CONSTANTS = ("ToolSourceNative", "ToolSourceContent", "ToolSourceTextual", "ToolSourceReference", "ToolSourceEcho")
+    NON_TOOL_CONSTANTS = ("ToolSourceNative", "ToolSourceStructured", "ToolSourceContent", "ToolSourceTextual", "ToolSourceReference", "ToolSourceEcho")
 
     def test_the_tool_names_are_the_records_own_vocabulary(self):
         go = go_string_constants(self.TYPES)
