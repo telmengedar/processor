@@ -20,59 +20,52 @@ type runStarted struct {
 	Response process.Response `json:"response"`
 }
 
-func (wf *Workflow) handleRunStart(engine *process.Engine) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+func (wf *Workflow) handleRunStart(engine *process.Engine) workflowAction {
+	return func(r *http.Request) workflowReply {
 		if engine == nil {
-			writeJSON(w, http.StatusServiceUnavailable, runStarted{Response: process.Response{Status: "failed", Trace: []process.Trace{}, Error: &process.Error{Code: "process_unavailable", Message: "process engine is not configured"}}})
-			return
+			return replyWith(http.StatusServiceUnavailable, runStarted{Response: process.Response{Status: "failed", Trace: []process.Trace{}, Error: &process.Error{Code: "process_unavailable", Message: "process engine is not configured"}}})
 		}
 		if wf.recorder() == nil {
-			writeRunsUnavailable(w)
-			return
+			return runsUnavailable()
 		}
-		request, ok := decodeProcessRequest(w, r)
+		request, ok := parseProcessRequest(r.Body)
 		if !ok {
-			return
+			return failWith(http.StatusBadRequest, codeInvalidRequest, messageProcessRequest)
 		}
 		id := workflow.NewRunID()
 		started := time.Now()
 		response := runProcess(r.Context(), engine, request)
 		elapsed := time.Since(started)
-		writeJSON(w, processStatus(response), runStarted{RunID: id, Response: response})
 		wf.runs.Record(workflow.Finished{RunID: id, Via: workflow.ViaWorkflow, Started: started, Elapsed: elapsed, Request: request, Response: response})
+		return replyWith(processStatus(response), runStarted{RunID: id, Response: response})
 	}
 }
 
-func writeRunsUnavailable(w http.ResponseWriter) {
-	writeError(w, http.StatusServiceUnavailable, "runs_unavailable", "run recording is not configured")
+func runsUnavailable() workflowReply {
+	return failWith(http.StatusServiceUnavailable, "runs_unavailable", "run recording is not configured")
 }
 
-func writeRunFailure(w http.ResponseWriter, err error) {
+func runFailure(err error) workflowReply {
 	if errors.Is(err, workflow.ErrRunNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", "the run was not found")
-		return
+		return failWith(http.StatusNotFound, "not_found", "the run was not found")
 	}
-	writeError(w, http.StatusBadGateway, codeGraphUnavailable, err.Error())
+	return failWith(http.StatusBadGateway, codeGraphUnavailable, err.Error())
 }
 
-func (wf *Workflow) handleRunList(w http.ResponseWriter, r *http.Request) {
+func (wf *Workflow) handleRunList(r *http.Request) workflowReply {
 	if wf.recorder() == nil {
-		writeRunsUnavailable(w)
-		return
+		return runsUnavailable()
 	}
 	filter, ok := runFilter(r.URL.Query())
 	if !ok {
-		writeError(w, http.StatusBadRequest, codeInvalidRequest, "count must be 1 to 100, continue a non-negative cursor, process a positive id, status completed or failed, and from and to RFC 3339 times")
-		return
+		return failWith(http.StatusBadRequest, codeInvalidRequest, "count must be 1 to 100, continue a non-negative cursor, process a positive id, status completed, failed or unknown, and from and to RFC 3339 times")
 	}
 	list, err := wf.runs.List(r.Context(), filter)
 	if err != nil {
-		writeRunFailure(w, err)
-		return
+		return runFailure(err)
 	}
-	writeJSON(w, http.StatusOK, list)
+	return replyWith(http.StatusOK, list)
 }
-
 func runFilter(values url.Values) (workflow.RunFilter, bool) {
 	filter := workflow.RunFilter{Status: values.Get("status"), From: values.Get("from"), To: values.Get("to")}
 	var countOK, cursorOK, processOK bool
@@ -83,7 +76,7 @@ func runFilter(values url.Values) (workflow.RunFilter, bool) {
 	filter.Process = int64(processID)
 	ok := countOK && cursorOK && processOK && filter.Count >= 1 && filter.Count <= maxRunPage && filter.Continue >= 0 && filter.Process >= 0
 	ok = ok && (!values.Has("process") || filter.Process > 0)
-	ok = ok && (filter.Status == "" || filter.Status == "completed" || filter.Status == "failed")
+	ok = ok && (filter.Status == "" || filter.Status == "completed" || filter.Status == "failed" || filter.Status == workflow.StatusUnknown)
 	return filter, ok && validTime(filter.From) && validTime(filter.To)
 }
 
@@ -95,15 +88,13 @@ func validTime(value string) bool {
 	return err == nil
 }
 
-func (wf *Workflow) handleRun(w http.ResponseWriter, r *http.Request) {
+func (wf *Workflow) handleRun(r *http.Request) workflowReply {
 	if wf.recorder() == nil {
-		writeRunsUnavailable(w)
-		return
+		return runsUnavailable()
 	}
 	record, err := wf.runs.Get(r.Context(), r.PathValue("runId"))
 	if err != nil {
-		writeRunFailure(w, err)
-		return
+		return runFailure(err)
 	}
-	writeJSON(w, http.StatusOK, record)
+	return replyWith(http.StatusOK, record)
 }

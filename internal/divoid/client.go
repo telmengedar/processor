@@ -112,6 +112,7 @@ type row struct {
 	ContentType string          `json:"contentType"`
 	Similarity  float64         `json:"similarity"`
 	Content     string          `json:"content"`
+	Status      string          `json:"status"`
 	Substance   string          `json:"substance"`
 	RootNodeID  *int64          `json:"rootNodeId"`
 	Access      json.RawMessage `json:"access"`

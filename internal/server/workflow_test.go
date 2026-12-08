@@ -114,7 +114,7 @@ func publishedWorkflow(t *testing.T, g *workflowGraph) process.Publication {
 
 var workflowPaths = []struct{ method, path string }{
 	{"GET", "/workflow/catalogue"}, {"GET", "/workflow/processes"}, {"GET", "/workflow/processes/101"},
-	{"POST", "/workflow/processes"}, {"GET", "/workflow/other"}, {"DELETE", "/workflow/catalogue"},
+	{"POST", "/workflow/processes"}, {"POST", "/workflow/validate"}, {"GET", "/workflow/validate"}, {"GET", "/workflow/other"}, {"DELETE", "/workflow/catalogue"},
 }
 
 func TestWorkflowRoutesFailClosedWhenUnconfigured(t *testing.T) {
@@ -261,5 +261,105 @@ func TestWorkflowProcessReadReportsBlueprintIntegrityAndFailures(t *testing.T) {
 	revision = workflow.Revision{}
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &revision) != nil || revision.Integrity.Code != "definition_changed" || revision.Blueprint != nil || len(revision.Members) == 0 {
 		t.Fatalf("tampered: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func validateBody(t *testing.T, b process.Blueprint) string {
+	t.Helper()
+	raw, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestWorkflowValidateAnswersTheVerdictAndTouchesNoGraph(t *testing.T) {
+	t.Parallel()
+	g := newWorkflowGraph()
+	h := workflowHandler(g, workflowToken)
+	bearer := "Bearer " + workflowToken
+
+	valid := workflowGet(h, "POST", "/workflow/validate", bearer, validateBody(t, process.WorkflowRetryExample()))
+	var verdict workflow.Validation
+	if valid.Code != http.StatusOK || json.Unmarshal(valid.Body.Bytes(), &verdict) != nil || !verdict.Valid || verdict.Error != nil {
+		t.Fatalf("valid: %d %s", valid.Code, valid.Body.String())
+	}
+	if !strings.Contains(valid.Body.String(), `"lint":[]`) || !strings.Contains(valid.Body.String(), `"warnings":[]`) {
+		t.Fatalf("empty findings are not arrays: %s", valid.Body.String())
+	}
+
+	broken := process.WorkflowRetryExample()
+	broken.Edges = append(broken.Edges, process.DraftEdge{From: broken.Entry, To: broken.Entry, Default: true})
+	invalid := workflowGet(h, "POST", "/workflow/validate", bearer, validateBody(t, broken))
+	verdict = workflow.Validation{}
+	if invalid.Code != http.StatusOK || json.Unmarshal(invalid.Body.Bytes(), &verdict) != nil || verdict.Valid || verdict.Error == nil || verdict.Error.Code != "invalid_definition" {
+		t.Fatalf("invalid: %d %s", invalid.Code, invalid.Body.String())
+	}
+	if len(verdict.Lint) != 1 || verdict.Lint[0].Code != "self_edge" || verdict.Lint[0].Symbol != broken.Entry {
+		t.Fatalf("lint %+v", verdict.Lint)
+	}
+
+	if g.calls != 0 || len(g.nodes) != 0 || len(g.edges) != 0 {
+		t.Fatalf("validation reached the graph: %d reads, %d nodes, %d edges", g.calls, len(g.nodes), len(g.edges))
+	}
+}
+
+func TestWorkflowValidateRejectsAMalformedRequestWithTheEnvelope(t *testing.T) {
+	t.Parallel()
+	h := workflowHandler(newWorkflowGraph(), workflowToken)
+	bearer := "Bearer " + workflowToken
+	valid := validateBody(t, process.WorkflowRetryExample())
+	described := strings.Replace(valid, `{`, `{"description":"whole process text",`, 1)
+	for name, body := range map[string]string{
+		"not json":                      "not JSON",
+		"empty":                         "",
+		"an array":                      "[]",
+		"a field the blueprint lacks":   described,
+		"trailing document":             valid + valid,
+		"larger than the request bound": `{"name":"` + strings.Repeat("x", maxRequestBodyBytes) + `"}`,
+	} {
+		got := workflowGet(h, "POST", "/workflow/validate", bearer, body)
+		if got.Code != http.StatusBadRequest || errorCode(t, got) != codeInvalidRequest {
+			t.Errorf("%s: %d %.200s", name, got.Code, got.Body.String())
+		}
+	}
+	if described == valid {
+		t.Fatal("scenario broken: the unknown field was not injected")
+	}
+}
+
+func TestWorkflowErrorsCarryTheirOwnMessages(t *testing.T) {
+	t.Parallel()
+	bearer := "Bearer " + workflowToken
+	h := workflowHandler(newWorkflowGraph(), workflowToken)
+	runs := workflow.NewRuns(&runStore{}, 77, nil)
+	t.Cleanup(func() { runs.Close(context.Background()) })
+	withRuns := runsHandler(newWorkflowGraph(), runs)
+	cases := []struct {
+		name    string
+		h       http.Handler
+		method  string
+		path    string
+		token   string
+		body    string
+		code    int
+		message string
+	}{
+		{"unconfigured", workflowHandler(newWorkflowGraph(), ""), "GET", "/workflow/catalogue", bearer, "", 503, "workflow API is not configured"},
+		{"wrong credential", h, "GET", "/workflow/catalogue", "Bearer wrong", "", 401, "workflow credential required"},
+		{"unknown route", h, "GET", "/workflow/other", bearer, "", 404, "no such workflow route"},
+		{"bad process id", h, "GET", "/workflow/processes/0", bearer, "", 400, "process id must be a positive integer"},
+		{"missing process", h, "GET", "/workflow/processes/999", bearer, "", 404, "the process was not found"},
+		{"bad page", h, "GET", "/workflow/processes?count=0", bearer, "", 400, "count must be 1 to 200, continue a non-negative cursor, and name and prefix exclusive"},
+		{"bad blueprint", h, "POST", "/workflow/validate", bearer, "not JSON", 400, "expected a blueprint"},
+		{"runs not configured", h, "GET", "/workflow/runs", bearer, "", 503, "run recording is not configured"},
+		{"missing run", withRuns, "GET", "/workflow/runs/" + workflow.NewRunID(), bearer, "", 404, "the run was not found"},
+		{"bad run filter", withRuns, "GET", "/workflow/runs?count=0", bearer, "", 400, "count must be 1 to 100, continue a non-negative cursor, process a positive id, status completed, failed or unknown, and from and to RFC 3339 times"},
+	}
+	for _, c := range cases {
+		got := workflowGet(c.h, c.method, c.path, c.token, c.body)
+		if got.Code != c.code || errorMessage(t, got) != c.message {
+			t.Errorf("%s: %d %q, want %d %q", c.name, got.Code, errorMessage(t, got), c.code, c.message)
+		}
 	}
 }

@@ -453,8 +453,8 @@ func TestWorkflowRunListFiltersPagesAndSummarisesWithoutTheTrace(t *testing.T) {
 	next := 40
 	idA, idB := workflow.NewRunID(), workflow.NewRunID()
 	store := &runStore{page: workflow.RunPage{Rows: []workflow.RunRow{
-		{Name: "run-" + idA, Content: recordBody(t, idA, "failed", workflow.ViaWorkflow, 5, "visit_limit")},
-		{Name: "renamed by somebody", Content: recordBody(t, idB, "completed", workflow.ViaProcessRuns, 5, "")},
+		{Name: "run-" + idA, Content: recordBody(t, idA, "failed", workflow.ViaWorkflow, 5, "visit_limit"), Status: "failed"},
+		{Name: "renamed by somebody", Content: recordBody(t, idB, "completed", workflow.ViaProcessRuns, 5, ""), Status: "completed"},
 		{Name: "run-" + idB, Content: "not a record"},
 	}, Continue: &next}}
 	runs := workflow.NewRuns(store, 77, nil)
@@ -496,8 +496,8 @@ func TestWorkflowRunReadReturnsTheFullRecordAndTreatsUnknownAndMalformedIdsAsNot
 	t.Parallel()
 	id, other := workflow.NewRunID(), workflow.NewRunID()
 	store := &runStore{page: workflow.RunPage{Rows: []workflow.RunRow{
-		{Name: "run-" + other, Content: recordBody(t, other, "completed", workflow.ViaProcessRuns, 5, "")},
-		{Name: "run-" + id, Content: recordBody(t, id, "failed", workflow.ViaWorkflow, 5, "visit_limit")},
+		{Name: "run-" + other, Content: recordBody(t, other, "completed", workflow.ViaProcessRuns, 5, ""), Status: "completed"},
+		{Name: "run-" + id, Content: recordBody(t, id, "failed", workflow.ViaWorkflow, 5, "visit_limit"), Status: "failed"},
 	}}}
 	runs := workflow.NewRuns(store, 77, nil)
 	t.Cleanup(func() { runs.Close(context.Background()) })
@@ -527,5 +527,41 @@ func TestWorkflowRunReadReturnsTheFullRecordAndTreatsUnknownAndMalformedIdsAsNot
 	store.listErr = errors.New("outage")
 	if got := workflowGet(h, "GET", "/workflow/runs/"+id, bearer, ""); got.Code != http.StatusBadGateway || errorCode(t, got) != codeGraphUnavailable {
 		t.Fatalf("outage read as %d %s", got.Code, got.Body.String())
+	}
+}
+
+func TestARunNodeWithoutAStatusReadsAsUnknownNeverAsTheBodyClaims(t *testing.T) {
+	t.Parallel()
+	id := workflow.NewRunID()
+	store := &runStore{page: workflow.RunPage{Rows: []workflow.RunRow{{Name: "run-" + id, Content: recordBody(t, id, "completed", workflow.ViaWorkflow, 5, "")}}}}
+	runs := workflow.NewRuns(store, 77, nil)
+	t.Cleanup(func() { runs.Close(context.Background()) })
+	h := runsHandler(newWorkflowGraph(), runs)
+	bearer := "Bearer " + workflowToken
+	var list workflow.RunList
+	if got := workflowGet(h, "GET", "/workflow/runs", bearer, ""); got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &list) != nil || len(list.Runs) != 1 || list.Runs[0].Status != workflow.StatusUnknown {
+		t.Fatalf("list: %d %s", got.Code, got.Body.String())
+	}
+	var record workflow.RunRecord
+	if got := workflowGet(h, "GET", "/workflow/runs/"+id, bearer, ""); got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &record) != nil || record.Status != workflow.StatusUnknown {
+		t.Fatalf("read: %d %s", got.Code, got.Body.String())
+	}
+}
+
+func TestWorkflowRunListFiltersByTheUnknownStatusAndRefusesOthers(t *testing.T) {
+	t.Parallel()
+	store := &runStore{}
+	runs := workflow.NewRuns(store, 77, nil)
+	t.Cleanup(func() { runs.Close(context.Background()) })
+	h := runsHandler(newWorkflowGraph(), runs)
+	bearer := "Bearer " + workflowToken
+	if got := workflowGet(h, "GET", "/workflow/runs?status=unknown", bearer, ""); got.Code != http.StatusOK {
+		t.Fatalf("%d %s", got.Code, got.Body.String())
+	}
+	if q := store.lastQuery(); q.Status != workflow.StatusUnknown {
+		t.Fatalf("query %+v", q)
+	}
+	if got := workflowGet(h, "GET", "/workflow/runs?status=pending", bearer, ""); got.Code != http.StatusBadRequest || errorCode(t, got) != codeInvalidRequest {
+		t.Fatalf("%d %s", got.Code, got.Body.String())
 	}
 }

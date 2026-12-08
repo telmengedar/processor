@@ -47,21 +47,23 @@ func TestWriteProcessRunCreatesTheNodeUnderTheRootFillsItAndLinksItToTheRevision
 	})
 	err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "run-x", Status: "completed", Content: []byte(`{"runId":"x"}`), Process: 5})
 	got := seen()
-	if err != nil || len(got) != 4 {
+	if err != nil || len(got) != 3 {
 		t.Fatalf("%v %+v", err, got)
 	}
-	if got[0].method != "POST" || got[0].path != "/api/nodes" || got[0].body != `{"type":"process-run","name":"run-x","rootNodeId":77,"skipEmbedding":true}` {
+	if got[0].method != "POST" || got[0].path != "/api/nodes" || got[0].body != `{"type":"process-run","name":"run-x","rootNodeId":77,"skipEmbedding":true,"status":"completed"}` {
 		t.Fatalf("create %+v", got[0])
 	}
 	if got[1].path != "/api/nodes/55/content" || got[1].contentType != "application/json; charset=utf-8" || got[1].body != `{"runId":"x"}` {
 		t.Fatalf("content %+v", got[1])
 	}
-	if got[2].method != "PATCH" || got[2].path != "/api/nodes/55" || got[2].body != `[{"op":"replace","path":"/status","value":"completed"}]` {
-		t.Fatalf("status %+v", got[2])
+	query, _ := url.ParseQuery(got[2].query)
+	if got[2].path != "/api/nodes/55/links" || got[2].body != "5" || query.Get("linkType") != "Unidirectional" || query.Get("context") != "ran" {
+		t.Fatalf("link %+v", got[2])
 	}
-	query, _ := url.ParseQuery(got[3].query)
-	if got[3].path != "/api/nodes/55/links" || got[3].body != "5" || query.Get("linkType") != "Unidirectional" || query.Get("context") != "ran" {
-		t.Fatalf("link %+v", got[3])
+	for _, e := range got {
+		if e.method == "PATCH" {
+			t.Fatalf("status written after creation: %+v", e)
+		}
 	}
 }
 
@@ -76,7 +78,7 @@ func TestWriteProcessRunLinksNothingForARunThatNeverLoaded(t *testing.T) {
 			t.Fatalf("linked %+v", e)
 		}
 	}
-	if len(seen()) != 3 {
+	if len(seen()) != 2 {
 		t.Fatalf("%+v", seen())
 	}
 }
@@ -117,48 +119,34 @@ func TestWriteProcessRunReportsAFailedLink(t *testing.T) {
 	}
 }
 
-func TestWriteProcessRunRemovesTheShellWhenItsStatusCannotBeSet(t *testing.T) {
+func TestWriteProcessRunWritesNothingMoreWhenTheGraphRefusesTheCreate(t *testing.T) {
 	t.Parallel()
-	client, seen := recordingServer(t, func(e exchange) (int, string) {
-		switch {
-		case e.path == "/api/nodes":
-			return http.StatusOK, `{"id":55}`
-		case e.method == "PATCH":
-			return http.StatusBadRequest, `refused`
-		}
-		return http.StatusOK, ``
-	})
+	client, seen := recordingServer(t, func(e exchange) (int, string) { return http.StatusBadRequest, `refused` })
 	if err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "n", Status: "failed", Content: []byte(`{}`), Process: 5}); err == nil {
-		t.Fatal("a refused status reported success")
+		t.Fatal("a refused create reported success")
 	}
-	got := seen()
-	if last := got[len(got)-1]; last.method != "DELETE" || last.path != "/api/nodes/55" {
-		t.Fatalf("shell not removed: %+v", got)
-	}
-	for _, e := range got {
-		if strings.HasSuffix(e.path, "/links") {
-			t.Fatalf("a run without its status was linked: %+v", e)
-		}
+	if got := seen(); len(got) != 1 {
+		t.Fatalf("a run without a node was followed by more requests: %+v", got)
 	}
 }
 
 func TestListProcessRunsAsksForTheRootsRunsNewestFirstWithTheirBodies(t *testing.T) {
 	t.Parallel()
 	client, seen := recordingServer(t, func(e exchange) (int, string) {
-		return http.StatusOK, `{"result":[{"id":9,"name":"run-a","content":"{\"runId\":\"a\"}"},{"id":8,"name":"run-b"}],"continue":30}`
+		return http.StatusOK, `{"result":[{"id":9,"name":"run-a","content":"{\"runId\":\"a\"}","status":"failed"},{"id":8,"name":"run-b"}],"continue":30}`
 	})
 	page, err := client.ListProcessRuns(context.Background(), workflow.RunQuery{Root: 77, Name: "run-a", Status: "failed", Process: 5, From: "2026-12-01T00:00:00Z", To: "2026-12-09T00:00:00Z", Count: 2, Continue: 10})
 	if err != nil || len(seen()) != 1 {
 		t.Fatalf("%v %+v", err, seen())
 	}
 	q, _ := url.ParseQuery(seen()[0].query)
-	want := map[string]string{"type": "process-run", "rootNodeId": "77", "name": "run-a", "status": "failed", "linkedto": "5", "createdFrom": "2026-12-01T00:00:00Z", "createdTo": "2026-12-09T00:00:00Z", "count": "2", "continue": "10", "sort": "id", "descending": "true", "fields": "id,name,content"}
+	want := map[string]string{"type": "process-run", "rootNodeId": "77", "name": "run-a", "status": "failed", "linkedto": "5", "createdFrom": "2026-12-01T00:00:00Z", "createdTo": "2026-12-09T00:00:00Z", "count": "2", "continue": "10", "sort": "id", "descending": "true", "fields": "id,name,content,status"}
 	for key, value := range want {
 		if q.Get(key) != value {
 			t.Errorf("%s = %q, want %q", key, q.Get(key), value)
 		}
 	}
-	if len(page.Rows) != 2 || page.Rows[0] != (workflow.RunRow{Name: "run-a", Content: `{"runId":"a"}`}) || page.Continue == nil || *page.Continue != 30 {
+	if len(page.Rows) != 2 || page.Rows[0] != (workflow.RunRow{Name: "run-a", Content: `{"runId":"a"}`, Status: "failed"}) || page.Continue == nil || *page.Continue != 30 {
 		t.Fatalf("page %+v", page)
 	}
 	if _, err := client.ListProcessRuns(context.Background(), workflow.RunQuery{Root: 77, Count: 1}); err != nil {
@@ -175,5 +163,17 @@ func TestListProcessRunsReportsAFailingGraphInsteadOfAnEmptyPage(t *testing.T) {
 	client, _ := recordingServer(t, func(e exchange) (int, string) { return http.StatusInternalServerError, `down` })
 	if _, err := client.ListProcessRuns(context.Background(), workflow.RunQuery{Root: 77, Count: 1}); err == nil {
 		t.Fatal("a failing graph listed as empty")
+	}
+}
+
+func TestListProcessRunsAsksForNodesWithoutAStatusWhenTheStatusIsUnknown(t *testing.T) {
+	t.Parallel()
+	client, seen := recordingServer(t, func(e exchange) (int, string) { return http.StatusOK, `{"result":[]}` })
+	if _, err := client.ListProcessRuns(context.Background(), workflow.RunQuery{Root: 77, Status: workflow.StatusUnknown, Count: 1}); err != nil {
+		t.Fatal(err)
+	}
+	q, _ := url.ParseQuery(seen()[0].query)
+	if q.Get("nostatus") != "true" || q.Has("status") {
+		t.Fatalf("query %v", q)
 	}
 }

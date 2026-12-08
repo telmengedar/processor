@@ -26,6 +26,9 @@ const (
 	ViaWorkflow    = "workflow"
 )
 
+// StatusUnknown is the status of a run node that carries none.
+const StatusUnknown = "unknown"
+
 const (
 	runQueueSize  = 64
 	runWriteBound = 30 * time.Second
@@ -58,10 +61,11 @@ type RunQuery struct {
 	Continue int
 }
 
-// RunRow is one run node as the graph lists it.
+// RunRow is one run node as the graph lists it, with the status property of the node.
 type RunRow struct {
 	Name    string
 	Content string
+	Status  string
 }
 
 // RunPage is one page of run rows with the cursor of the next page, if any.
@@ -283,7 +287,7 @@ func (r *Runs) List(ctx context.Context, filter RunFilter) (RunList, error) {
 	}
 	list := RunList{Runs: make([]RunSummary, 0, len(page.Rows)), Continue: page.Continue, Recording: r.Stats()}
 	for _, row := range page.Rows {
-		record, ok := decodeRecord(row.Content)
+		record, ok := decodeRecord(row)
 		if !ok {
 			continue
 		}
@@ -309,19 +313,23 @@ func (r *Runs) Get(ctx context.Context, id string) (RunRecord, error) {
 		if row.Name != runName(id) {
 			continue
 		}
-		if record, ok := decodeRecord(row.Content); ok {
+		if record, ok := decodeRecord(row); ok {
 			return record, nil
 		}
 	}
 	return RunRecord{}, ErrRunNotFound
 }
 
-func decodeRecord(content string) (RunRecord, bool) {
-	d := json.NewDecoder(strings.NewReader(content))
+func decodeRecord(row RunRow) (RunRecord, bool) {
+	d := json.NewDecoder(strings.NewReader(row.Content))
 	d.UseNumber()
 	var record RunRecord
 	if d.Decode(&record) != nil || record.RunID == "" {
 		return RunRecord{}, false
+	}
+	record.Status = row.Status
+	if record.Status == "" {
+		record.Status = StatusUnknown
 	}
 	return record, true
 }

@@ -956,32 +956,49 @@ func envelopeCodes(t *testing.T, surface func(file string) bool) []string {
 		if !surface(name) {
 			continue
 		}
-		ast.Inspect(file, func(node ast.Node) bool {
-			call, ok := node.(*ast.CallExpr)
-			if !ok {
-				return true
+		for _, decl := range file.Decls {
+			forwarder := false
+			if fn, isFunc := decl.(*ast.FuncDecl); isFunc {
+				forwarder = fn.Name.Name == "route"
 			}
-			callee, ok := call.Fun.(*ast.Ident)
-			if !ok || callee.Name != "writeError" || len(call.Args) < 3 {
-				return true
-			}
+			ast.Inspect(decl, func(node ast.Node) bool {
+				call, ok := node.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				callee, ok := call.Fun.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				position := 2
+				switch {
+				case callee.Name == "writeError" && len(call.Args) >= 3:
+				case callee.Name == "failWith" && len(call.Args) >= 3:
+					position = 1
+				default:
+					return true
+				}
 
-			where := fmt.Sprintf("%s:%d", name, fset.Position(call.Args[2].Pos()).Line)
-			if literal, ok := stringValueOf(call.Args[2]); ok {
+				where := fmt.Sprintf("%s:%d", name, fset.Position(call.Args[position].Pos()).Line)
+				if literal, ok := stringValueOf(call.Args[position]); ok {
+					codes = append(codes, literal)
+					return true
+				}
+				if forwarded, isSelector := call.Args[position].(*ast.SelectorExpr); isSelector && forwarder && callee.Name == "writeError" && fmt.Sprint(forwarded.X) == "reply" && forwarded.Sel.Name == "code" {
+					return true
+				}
+				named, ok := call.Args[position].(*ast.Ident)
+				if !ok {
+					t.Fatalf("%s: the code handed to %s is neither a name nor a string, so what this endpoint can emit is unreadable here", where, callee.Name)
+				}
+				literal, resolved := values[named.Name]
+				if !resolved {
+					t.Fatalf("%s: %s does not resolve to a string declared in this package", where, named.Name)
+				}
 				codes = append(codes, literal)
 				return true
-			}
-			named, ok := call.Args[2].(*ast.Ident)
-			if !ok {
-				t.Fatalf("%s: the code handed to writeError is neither a name nor a string, so what this endpoint can emit is unreadable here", where)
-			}
-			literal, resolved := values[named.Name]
-			if !resolved {
-				t.Fatalf("%s: %s does not resolve to a string declared in this package", where, named.Name)
-			}
-			codes = append(codes, literal)
-			return true
-		})
+			})
+		}
 	}
 
 	slices.Sort(codes)
@@ -1085,14 +1102,14 @@ func TestTheEnvelopeGuardCatchesEveryWayAroundWriteError(t *testing.T) {
 type errorEnvelope struct{ Error errorBody ` + "`json:\"error\"`" + ` }
 type errorBody struct{ Code string ` + "`json:\"code\"`" + ` }
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, errorEnvelope{Error: errorBody{Code: code}})
+	writeBody(w, status, errorEnvelope{Error: errorBody{Code: code}})
 }
 `
 	cases := map[string]string{
-		"literal":           `func handle(w http.ResponseWriter) { writeJSON(w, 400, errorEnvelope{}) }`,
-		"filled field wise": `func handle(w http.ResponseWriter) { var e errorEnvelope; e.Error.Code = "x"; writeJSON(w, 400, e) }`,
-		"map literal":       `func handle(w http.ResponseWriter) { writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "x"}}) }`,
-		"map assignment":    `func handle(w http.ResponseWriter) { m := map[string]any{}; m["error"] = "x"; writeJSON(w, 400, m) }`,
+		"literal":           `func handle(w http.ResponseWriter) { writeBody(w, 400, errorEnvelope{}) }`,
+		"filled field wise": `func handle(w http.ResponseWriter) { var e errorEnvelope; e.Error.Code = "x"; writeBody(w, 400, e) }`,
+		"map literal":       `func handle(w http.ResponseWriter) { writeBody(w, 400, map[string]any{"error": map[string]string{"code": "x"}}) }`,
+		"map assignment":    `func handle(w http.ResponseWriter) { m := map[string]any{}; m["error"] = "x"; writeBody(w, 400, m) }`,
 		"tagged struct":     `type other struct { Fail string ` + "`json:\"error\"`" + ` }`,
 		"untagged struct":   `type other struct { Error string }`,
 		"alias":             `type mine = errorBody`,
@@ -1116,152 +1133,213 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	}
 }
 
-func rootIdent(expr ast.Expr) string {
-	for {
-		switch n := expr.(type) {
-		case *ast.SelectorExpr:
-			expr = n.X
-		case *ast.CallExpr:
-			expr = n.Fun
-		case *ast.Ident:
-			return n.Name
-		default:
-			return ""
-		}
-	}
+var bodyWriters = []string{"writeError", "route", "writeProcessResponse"}
+
+var directWrites = map[string][]string{
+	"http": {"Error", "NotFound", "Redirect", "ServeContent", "ServeFile"},
+	"fmt":  {"Fprint", "Fprintf", "Fprintln"},
+	"io":   {"WriteString", "Copy"},
 }
 
-func isCall(expr ast.Expr, pkg, name string) bool {
-	call, ok := expr.(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-	selector, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return false
-	}
-	ident, ok := selector.X.(*ast.Ident)
-	return ok && ident.Name == pkg && selector.Sel.Name == name
-}
+var writerMethods = []string{"Encode", "NewEncoder", "Write", "WriteHeader", "WriteString"}
 
-func readerResult(fn *ast.FuncDecl, name string) bool {
+func mentionsResponseWriter(node ast.Node) bool {
 	found := false
-	ast.Inspect(fn, func(node ast.Node) bool {
-		assign, ok := node.(*ast.AssignStmt)
-		if !ok || len(assign.Rhs) != 1 {
-			return true
-		}
-		for _, left := range assign.Lhs {
-			if ident, ok := left.(*ast.Ident); ok && ident.Name == name {
-				call, isCall := assign.Rhs[0].(*ast.CallExpr)
-				found = isCall && rootIdent(call) == "wf"
-			}
+	ast.Inspect(node, func(n ast.Node) bool {
+		if selector, ok := n.(*ast.SelectorExpr); ok && fmt.Sprint(selector.X) == "http" && selector.Sel.Name == "ResponseWriter" {
+			found = true
 		}
 		return true
 	})
 	return found
 }
 
-func writeJSONLeaks(files map[string]*ast.File) (leaks []string, workflowBodies int) {
+func responseBodyLeaks(files map[string]*ast.File) (reach, workflowHolds []string, lowLevelCalls int) {
 	for name, file := range files {
 		for _, decl := range file.Decls {
 			fn, isFunc := decl.(*ast.FuncDecl)
 			if !isFunc {
+				if workflowSurface(name) && mentionsResponseWriter(decl) {
+					workflowHolds = append(workflowHolds, name+" declares a response writer outside the route adapter")
+				}
 				continue
 			}
+			typed := slices.Contains(bodyWriters, fn.Name.Name)
 			ast.Inspect(fn, func(node ast.Node) bool {
-				call, ok := node.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				callee := ""
-				switch f := call.Fun.(type) {
+				switch n := node.(type) {
 				case *ast.Ident:
-					callee = f.Name
-				case *ast.SelectorExpr:
-					callee = f.Sel.Name
-				}
-				switch {
-				case workflowSurface(name) && slices.Contains([]string{"Encode", "NewEncoder", "Write", "WriteHeader", "WriteString"}, callee):
-					leaks = append(leaks, name+" writes a response body without writeJSON or writeError")
-				case callee == "writeJSON" && len(call.Args) == 3 && !workflowSurface(name):
-					if name != "process.go" && fn.Name.Name != "writeError" {
-						leaks = append(leaks, name+" hands a body to writeJSON outside the process handler file and writeError")
+					if n.Name == "writeBody" && fn.Name.Name != "writeBody" {
+						if typed {
+							lowLevelCalls++
+						} else {
+							reach = append(reach, name+" names writeBody in "+fn.Name.Name+", which is not one of the typed writers")
+						}
 					}
-				case callee == "writeJSON" && len(call.Args) == 3:
-					workflowBodies++
-					body := call.Args[2]
-					literal, isLiteral := body.(*ast.CompositeLit)
-					ident, isIdent := body.(*ast.Ident)
-					switch {
-					case isLiteral && fmt.Sprint(literal.Type) == fmt.Sprint(ast.NewIdent("runStarted")):
-					case isCall(body, "workflow", "NewCatalogue"):
-					case isIdent && readerResult(fn, ident.Name):
-					default:
-						leaks = append(leaks, fmt.Sprintf("%s hands a body to writeJSON that is not a declared workflow response (%s)", name, fn.Name.Name))
+					if n.Name == "writeProcessResponse" && name != "process.go" && fn.Name.Name != "writeProcessResponse" {
+						reach = append(reach, name+" names the engine run response writer outside the process handler file")
+					}
+				case *ast.CompositeLit:
+					if workflowSurface(name) && fmt.Sprint(n.Type) == "workflowReply" && fn.Name.Name != "replyWith" && fn.Name.Name != "failWith" {
+						workflowHolds = append(workflowHolds, name+" builds a workflowReply in "+fn.Name.Name+" instead of through replyWith or failWith")
+					}
+				case *ast.CallExpr:
+					if !workflowSurface(name) {
+						break
+					}
+					callee, pkg := "", ""
+					switch f := n.Fun.(type) {
+					case *ast.Ident:
+						callee = f.Name
+					case *ast.SelectorExpr:
+						callee, pkg = f.Sel.Name, fmt.Sprint(f.X)
+					}
+					if slices.Contains(directWrites[pkg], callee) || pkg != "" && slices.Contains(writerMethods, callee) {
+						workflowHolds = append(workflowHolds, fmt.Sprintf("%s writes a response body with %s.%s (%s)", name, pkg, callee, fn.Name.Name))
 					}
 				}
 				return true
 			})
+			if workflowSurface(name) && fn.Name.Name != "route" && mentionsResponseWriter(fn) {
+				workflowHolds = append(workflowHolds, name+" holds a response writer in "+fn.Name.Name+", which is not the route adapter")
+			}
 		}
 	}
-	slices.Sort(leaks)
-	return leaks, workflowBodies
+	slices.Sort(reach)
+	slices.Sort(workflowHolds)
+	return reach, workflowHolds, lowLevelCalls
 }
 
-func TestWorkflowFilesHandOnlyDeclaredResponseTypesToWriteJSON(t *testing.T) {
+func TestTheGenericBodyWriterIsReachedOnlyFromTheTypedWriters(t *testing.T) {
 	t.Parallel()
 
-	leaks, bodies := writeJSONLeaks(parsePackageSources(t, token.NewFileSet()))
-	if bodies == 0 {
-		t.Fatal("scenario broken: no workflow handler hands a body to writeJSON")
+	reach, _, calls := responseBodyLeaks(parsePackageSources(t, token.NewFileSet()))
+	if len(reach) != 0 {
+		t.Fatalf("the writer that takes any body is reachable beyond the typed writers: %v", reach)
 	}
-	if len(leaks) != 0 {
-		t.Fatalf("a body can leave the workflow surface that is neither an error envelope nor a declared response: %v", leaks)
+	if calls != len(bodyWriters) {
+		t.Fatalf("scenario broken: writeBody is named %d times, once from each of %v", calls, bodyWriters)
 	}
 }
 
-func TestTheResponseBodyGuardCatchesEveryUndeclaredBody(t *testing.T) {
+func TestWorkflowHandlersNeverHoldAResponseWriter(t *testing.T) {
 	t.Parallel()
 
-	const errorKey = `const key = "err" + "or"`
-	cases := map[string]string{
-		"engine response literal":  `func handle(w http.ResponseWriter) { writeJSON(w, 400, process.Response{Error: &process.Error{Code: "unlisted"}}) }`,
-		"engine response variable": `func (wf *Workflow) handle(w http.ResponseWriter, e *process.Engine) { response := e.Run(nil, process.Request{}); writeJSON(w, 400, response) }`,
-		"constant keyed map":       errorKey + "\nfunc handle(w http.ResponseWriter) { writeJSON(w, 400, map[string]any{key: 1}) }",
-		"plain map":                `func handle(w http.ResponseWriter) { writeJSON(w, 200, map[string]any{}) }`,
-		"filled envelope":          `func handle(w http.ResponseWriter) { var e errorEnvelope; writeJSON(w, 400, e) }`,
-		"variable from a helper":   `func handle(w http.ResponseWriter) { body := build(); writeJSON(w, 200, body) }`,
-		"direct encoder":           `func handle(w http.ResponseWriter) { _ = json.NewEncoder(w).Encode(1) }`,
-		"direct write":             `func handle(w http.ResponseWriter) { _, _ = w.Write(nil) }`,
+	_, holds, _ := responseBodyLeaks(parsePackageSources(t, token.NewFileSet()))
+	if len(holds) != 0 {
+		t.Fatalf("a workflow handler can write a body other than by returning a typed reply: %v", holds)
+	}
+}
+
+func TestTheWorkflowBodySetIsTheDeclaredList(t *testing.T) {
+	t.Parallel()
+
+	var got []string
+	file := parsePackageSources(t, token.NewFileSet())["workflow.go"]
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.TYPE {
+			continue
+		}
+		spec := gen.Specs[0].(*ast.TypeSpec)
+		if spec.Name.Name != "workflowBody" {
+			continue
+		}
+		var collect func(expr ast.Expr)
+		collect = func(expr ast.Expr) {
+			if union, ok := expr.(*ast.BinaryExpr); ok {
+				collect(union.X)
+				collect(union.Y)
+				return
+			}
+			got = append(got, fmt.Sprint(expr))
+		}
+		for _, element := range spec.Type.(*ast.InterfaceType).Methods.List {
+			collect(element.Type)
+		}
+	}
+	slices.Sort(got)
+	want := []string{"&{workflow Catalogue}", "&{workflow ProcessList}", "&{workflow Revision}", "&{workflow RunList}", "&{workflow RunRecord}", "&{workflow Validation}", "runStarted"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("the types that may leave through a workflow route are %v, want exactly %v: widening the set is a reviewed edit of the type set and of this list together", got, want)
+	}
+}
+
+func TestWorkflowReplyIsPlainData(t *testing.T) {
+	t.Parallel()
+
+	var fields int
+	for _, decl := range parsePackageSources(t, token.NewFileSet())["workflow.go"].Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.TYPE || gen.Specs[0].(*ast.TypeSpec).Name.Name != "workflowReply" {
+			continue
+		}
+		ast.Inspect(gen, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.Field:
+				fields++
+			case *ast.FuncType, *ast.InterfaceType, *ast.ChanType:
+				t.Errorf("workflowReply carries %T, so a reply could hold behaviour", n)
+			}
+			return true
+		})
+	}
+	if fields == 0 {
+		t.Fatal("scenario broken: workflowReply was not found")
+	}
+}
+
+func TestTheResponseBodyGuardCatchesEveryWayAroundTheTypedWriters(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct{ file, source string }{
+		"generic writer from a workflow handler":    {"workflow_mutant.go", `func handle(r *http.Request) workflowReply { writeBody(nil, 400, process.Response{}) }`},
+		"generic writer aliased in a legacy file":   {"process.go", `func handle() { send := writeBody; send(nil, 200, 1) }`},
+		"generic writer from a legacy file":         {"other.go", `func handle(w http.ResponseWriter) { writeBody(w, 200, 1) }`},
+		"untyped helper in a handler closure":       {"workflow_mutant.go", `func (wf *Workflow) handle() func(http.ResponseWriter) { return func(w http.ResponseWriter) { sendComplete(w, 1) } }`},
+		"untyped helper in a gate closure":          {"workflow_mutant.go", `func (wf *Workflow) gate(next http.HandlerFunc) http.HandlerFunc { return func(w http.ResponseWriter, r *http.Request) { sendComplete(w, process.Response{}) } }`},
+		"writer parameter on a handler":             {"workflow_mutant.go", `func handle(w http.ResponseWriter, r *http.Request) {}`},
+		"writer behind a type alias":                {"workflow_mutant.go", `type sink = http.ResponseWriter`},
+		"reply built outside its constructors":      {"workflow_mutant.go", `func handle(r *http.Request) workflowReply { return workflowReply{} }`},
+		"http.Error with an envelope shaped body":   {"workflow_mutant.go", `func handle() { http.Error(nil, "{}", 400) }`},
+		"fmt.Fprintf on a writer":                   {"workflow_mutant.go", `func handle() { fmt.Fprintf(nil, "{}") }`},
+		"io.WriteString on a writer":                {"workflow_mutant.go", `func handle() { io.WriteString(nil, "{}") }`},
+		"direct encoder":                            {"workflow_mutant.go", `func handle() { _ = json.NewEncoder(nil).Encode(1) }`},
+		"direct write":                              {"workflow_mutant.go", `func handle() { _, _ = rw.Write(nil) }`},
+		"engine response writer in a workflow file": {"workflow_mutant.go", `func handle() { writeProcessResponse(nil, 200, process.Response{}) }`},
+		"engine response writer in a legacy file":   {"other.go", `func handle() { writeProcessResponse(nil, 200, process.Response{}) }`},
 	}
 	fset := token.NewFileSet()
-	clean, err := parser.ParseFile(fset, "workflow_clean.go", `package server
-func (wf *Workflow) handle(w http.ResponseWriter) { list, _ := wf.reader.List(nil, nil); writeJSON(w, 200, list); writeJSON(w, 200, workflow.NewCatalogue()); writeJSON(w, 200, runStarted{}) }
-`, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if leaks, bodies := writeJSONLeaks(map[string]*ast.File{"workflow_clean.go": clean}); len(leaks) != 0 || bodies != 3 {
-		t.Fatalf("the declared bodies are reported as leaks or not seen: %v bodies=%d", leaks, bodies)
-	}
-	for name, source := range cases {
-		file, err := parser.ParseFile(fset, "workflow_mutant.go", "package server\n"+source, 0)
+	parse := func(name, source string) *ast.File {
+		file, err := parser.ParseFile(fset, name, "package server\n"+source, 0)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if leaks, _ := writeJSONLeaks(map[string]*ast.File{"workflow_mutant.go": file}); len(leaks) == 0 {
-			t.Errorf("%s: a body leaves the workflow surface and the guard does not notice", name)
+		return file
+	}
+	clean := map[string]*ast.File{
+		"routes.go": parse("routes.go", `func writeError(w http.ResponseWriter) { writeBody(w, 400, errorEnvelope{}) }
+func writeBody(w http.ResponseWriter, status int, body any) {}`),
+		"workflow.go": parse("workflow.go", `type workflowReply struct{ status int; body sealedBody }
+func replyWith[B any](status int, body B) workflowReply { return workflowReply{status: status} }
+func failWith(status int) workflowReply { return workflowReply{status: status} }
+func (wf *Workflow) route(next workflowAction) http.HandlerFunc { return func(w http.ResponseWriter, r *http.Request) { w.Header().Set("A", "b"); writeBody(w, 200, next(r).body) } }
+func handle(r *http.Request) workflowReply { return replyWith(200, 1) }`),
+		"process.go": parse("process.go", `func writeProcessResponse(w http.ResponseWriter) { writeBody(w, 200, 1) }
+func handle(w http.ResponseWriter) { writeProcessResponse(w, 200, process.Response{}) }`),
+	}
+	if reach, holds, calls := responseBodyLeaks(clean); len(reach) != 0 || len(holds) != 0 || calls != 3 {
+		t.Fatalf("the typed writers are reported as leaks or not seen: %v %v calls=%d", reach, holds, calls)
+	}
+	for name, mutant := range cases {
+		files := map[string]*ast.File{mutant.file: parse(mutant.file, mutant.source)}
+		for key, file := range clean {
+			if key != mutant.file {
+				files[key] = file
+			}
 		}
-	}
-	legacy, err := parser.ParseFile(fset, "other.go", `package server
-func handle(w http.ResponseWriter) { writeJSON(w, 200, process.Response{}) }
-`, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if leaks, _ := writeJSONLeaks(map[string]*ast.File{"other.go": legacy}); len(leaks) == 0 {
-		t.Error("the engine response left the server from a file other than the process handler")
+		if reach, holds, _ := responseBodyLeaks(files); len(reach)+len(holds) == 0 {
+			t.Errorf("%s: a body can reach the wire and the guard does not notice", name)
+		}
 	}
 }
 

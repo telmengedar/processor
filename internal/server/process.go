@@ -24,25 +24,36 @@ func handleProcessRuns(engine *process.Engine, runs *workflow.Runs) http.Handler
 		started := time.Now()
 		response := runProcess(r.Context(), engine, request)
 		elapsed := time.Since(started)
-		w.Header().Set("Content-Type", jsonContentType)
-		w.WriteHeader(processStatus(response))
-		_ = json.NewEncoder(w).Encode(response)
+		writeProcessResponse(w, processStatus(response), response)
 		runs.Record(workflow.Finished{RunID: workflow.NewRunID(), Via: workflow.ViaProcessRuns, Started: started, Elapsed: elapsed, Request: request, Response: response})
 	}
 }
 
 func writeProcessUnavailable(w http.ResponseWriter) {
-	writeJSON(w, http.StatusServiceUnavailable, process.Response{Status: "failed", Trace: []process.Trace{}, Error: &process.Error{Code: "process_unavailable", Message: "process engine is not configured"}})
+	writeProcessResponse(w, http.StatusServiceUnavailable, process.Response{Status: "failed", Trace: []process.Trace{}, Error: &process.Error{Code: "process_unavailable", Message: "process engine is not configured"}})
 }
+
+func writeProcessResponse(w http.ResponseWriter, status int, response process.Response) {
+	writeBody(w, status, response)
+}
+
+const messageProcessRequest = "expected process selector and arguments object"
 
 func decodeProcessRequest(w http.ResponseWriter, r *http.Request) (process.Request, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
-	d := json.NewDecoder(r.Body)
+	request, ok := parseProcessRequest(r.Body)
+	if !ok {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest, messageProcessRequest)
+	}
+	return request, ok
+}
+
+func parseProcessRequest(body io.Reader) (process.Request, bool) {
+	d := json.NewDecoder(body)
 	d.DisallowUnknownFields()
 	d.UseNumber()
 	var request process.Request
 	if d.Decode(&request) != nil || d.Decode(new(any)) != io.EOF || request.Arguments == nil {
-		writeError(w, http.StatusBadRequest, codeInvalidRequest, "expected process selector and arguments object")
 		return process.Request{}, false
 	}
 	return request, true

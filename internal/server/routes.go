@@ -48,13 +48,14 @@ func NewHandlerWithWorkflow(ctx context.Context, turn *loop.Turn, wf *Workflow, 
 	mux.HandleFunc("POST /task-runs/{taskId}/input", handleTaskInput(operator, controller))
 	mux.HandleFunc("DELETE /task-runs/{taskId}", handleTaskCancel(operator, controller))
 	mux.HandleFunc("POST /task-feedback", handleTaskFeedback(operator))
-	mux.HandleFunc("GET /workflow/catalogue", wf.gate(handleWorkflowCatalogue))
-	mux.HandleFunc("GET /workflow/processes", wf.gate(wf.handleProcesses))
-	mux.HandleFunc("GET /workflow/processes/{id}", wf.gate(wf.handleProcess))
-	mux.HandleFunc("POST /workflow/runs", wf.gate(wf.handleRunStart(engine)))
-	mux.HandleFunc("GET /workflow/runs", wf.gate(wf.handleRunList))
-	mux.HandleFunc("GET /workflow/runs/{runId}", wf.gate(wf.handleRun))
-	mux.HandleFunc("/workflow/", wf.gate(handleWorkflowNotFound))
+	mux.HandleFunc("GET /workflow/catalogue", wf.route(handleWorkflowCatalogue))
+	mux.HandleFunc("GET /workflow/processes", wf.route(wf.handleProcesses))
+	mux.HandleFunc("GET /workflow/processes/{id}", wf.route(wf.handleProcess))
+	mux.HandleFunc("POST /workflow/validate", wf.route(handleWorkflowValidate))
+	mux.HandleFunc("POST /workflow/runs", wf.route(wf.handleRunStart(engine)))
+	mux.HandleFunc("GET /workflow/runs", wf.route(wf.handleRunList))
+	mux.HandleFunc("GET /workflow/runs/{runId}", wf.route(wf.handleRun))
+	mux.HandleFunc("/workflow/", wf.route(handleWorkflowNotFound))
 	return mux
 }
 
@@ -310,10 +311,10 @@ func withCause(class string, err, sentinel error) string {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, errorEnvelope{Error: errorBody{Code: code, Message: message}})
+	writeBody(w, status, errorEnvelope{Error: errorBody{Code: code, Message: message}})
 }
 
-func writeJSON(w http.ResponseWriter, status int, body any) {
+func writeBody(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", jsonContentType)
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
