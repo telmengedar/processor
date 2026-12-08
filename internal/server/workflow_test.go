@@ -335,6 +335,10 @@ func TestWorkflowErrorsCarryTheirOwnMessages(t *testing.T) {
 	runs := workflow.NewRuns(&runStore{}, 77, nil)
 	t.Cleanup(func() { runs.Close(context.Background()) })
 	withRuns := runsHandler(newWorkflowGraph(), runs)
+	failing := workflow.NewRuns(&runStore{listErr: errors.New("store down")}, 77, nil)
+	t.Cleanup(func() { failing.Close(context.Background()) })
+	outage := newWorkflowGraph()
+	outage.err = errors.New("outage")
 	cases := []struct {
 		name    string
 		h       http.Handler
@@ -354,6 +358,9 @@ func TestWorkflowErrorsCarryTheirOwnMessages(t *testing.T) {
 		{"bad blueprint", h, "POST", "/workflow/validate", bearer, "not JSON", 400, "expected a blueprint"},
 		{"runs not configured", h, "GET", "/workflow/runs", bearer, "", 503, "run recording is not configured"},
 		{"missing run", withRuns, "GET", "/workflow/runs/" + workflow.NewRunID(), bearer, "", 404, "the run was not found"},
+		{"process list outage", workflowHandler(outage, workflowToken), "GET", "/workflow/processes", bearer, "", 502, "the graph could not be read"},
+		{"run list outage", runsHandler(newWorkflowGraph(), failing), "GET", "/workflow/runs", bearer, "", 502, "the graph could not be read"},
+		{"bad run body", withRuns, "POST", "/workflow/runs", bearer, "not JSON", 400, "expected process selector and arguments object"},
 		{"bad run filter", withRuns, "GET", "/workflow/runs?count=0", bearer, "", 400, "count must be 1 to 100, continue a non-negative cursor, process a positive id, status completed, failed or unknown, and from and to RFC 3339 times"},
 	}
 	for _, c := range cases {

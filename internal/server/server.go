@@ -7,10 +7,12 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/telmengedar/processor/internal/server/runhttp"
 )
 
 // RunBound is the deadline one run is given, and the bound every model call inside it ultimately shares.
-const RunBound = 10 * time.Minute
+const RunBound = runhttp.Bound
 
 const (
 	shutdownGrace     = 11*time.Minute + 15*time.Second
