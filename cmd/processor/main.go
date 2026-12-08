@@ -6,9 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/telmengedar/processor/internal/boot"
 	"github.com/telmengedar/processor/internal/completion"
@@ -25,6 +27,8 @@ import (
 var build string
 
 const unstampedBuild = "unstamped"
+
+const runDrainBound = 10 * time.Second
 
 func main() {
 	os.Exit(run(os.Stderr))
@@ -151,16 +155,35 @@ func run(human io.Writer) int {
 		logger.Error("boot configuration", "error", workflowErr)
 		return 1
 	}
+	workflowRoot, workflowErr := boot.LoadWorkflowRoot()
+	if workflowErr != nil {
+		logger.Error("boot configuration", "error", workflowErr)
+		return 1
+	}
+	var runs *workflow.Runs
+	if workflowRoot > 0 {
+		runs = workflow.NewRuns(graph, workflowRoot, logger)
+	}
 	reader := &workflow.Reader{Graph: graph, Lister: graph}
 	if operatorEnabled {
 		reader.OperatorRoot = operatorProfile.DefinitionRoot
 	}
-	if err := server.Serve(ctx, ln, server.NewHandlerWithWorkflow(ctx, turn, server.NewWorkflow(workflowToken, reader), engine), logger); err != nil {
-		logger.Error("serve", "error", err)
+	if serveErr := serveAndDrain(ctx, ln, server.NewHandlerWithWorkflow(ctx, turn, server.NewWorkflow(workflowToken, reader, runs), engine), runs, logger); serveErr != nil {
+		logger.Error("serve", "error", serveErr)
 		return 1
 	}
 
 	return 0
+}
+
+func serveAndDrain(ctx context.Context, ln net.Listener, handler http.Handler, runs *workflow.Runs, logger *slog.Logger) error {
+	err := server.Serve(ctx, ln, handler, logger)
+	if runs != nil {
+		drain, cancel := context.WithTimeout(context.Background(), runDrainBound)
+		runs.Close(drain)
+		cancel()
+	}
+	return err
 }
 
 func buildLabel() string {

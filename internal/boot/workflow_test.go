@@ -22,3 +22,20 @@ func TestWorkflowCredentialIsOptionalButNeverEmptyOrPadded(t *testing.T) {
 		t.Fatalf("valid credential: %q %v", token, err)
 	}
 }
+
+func TestWorkflowRootIsOptionalButAlwaysAPositiveNodeID(t *testing.T) {
+	os.Unsetenv("PROCESSOR_WORKFLOW_ROOT")
+	if root, err := LoadWorkflowRoot(); err != nil || root != 0 {
+		t.Fatalf("absent root: %d %v", root, err)
+	}
+	for _, bad := range []string{"", " 7", "7 ", "0", "-3", "abc", "1.5"} {
+		t.Setenv("PROCESSOR_WORKFLOW_ROOT", bad)
+		if root, err := LoadWorkflowRoot(); err == nil || root != 0 {
+			t.Fatalf("%q accepted as %d", bad, root)
+		}
+	}
+	t.Setenv("PROCESSOR_WORKFLOW_ROOT", "4711")
+	if root, err := LoadWorkflowRoot(); err != nil || root != 4711 {
+		t.Fatalf("valid root: %d %v", root, err)
+	}
+}

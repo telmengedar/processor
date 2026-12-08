@@ -132,6 +132,21 @@ func TestStepKindFieldRulesMatchTheLoader(t *testing.T) {
 						t.Errorf("%s is listed as required but the loader accepts its absence", field)
 					}
 				}
+				present := 0
+				for field := range samples {
+					b := baseBlueprint(version, kind.Kind)
+					if _, has := body(&b, "s")[field]; !has {
+						continue
+					}
+					present++
+					delete(body(&b, "s"), field)
+					if accepted(b) != nil && !slices.Contains(kind.Required, field) {
+						t.Errorf("%s is not listed as required but the loader refuses a minimal step without it", field)
+					}
+				}
+				if present != len(kind.Required) {
+					t.Errorf("the minimal step carries %d of the table's fields, the table requires %d", present, len(kind.Required))
+				}
 			})
 		}
 		want := []string{"action", "judgement", "return"}

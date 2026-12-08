@@ -80,7 +80,7 @@ func (g *workflowGraph) ListProcesses(_ context.Context, q workflow.ProcessQuery
 const workflowToken = "fixture-workflow-credential"
 
 func workflowHandler(g *workflowGraph, token string) http.Handler {
-	wf := NewWorkflow(token, &workflow.Reader{Graph: g, Lister: g})
+	wf := NewWorkflow(token, &workflow.Reader{Graph: g, Lister: g}, nil)
 	return NewHandlerWithWorkflow(context.Background(), &loop.Turn{}, wf)
 }
 

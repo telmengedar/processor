@@ -34,7 +34,7 @@ func NewHandlerWithWorkflow(ctx context.Context, turn *loop.Turn, wf *Workflow, 
 	if len(engines) > 0 {
 		engine = engines[0]
 	}
-	mux.HandleFunc("POST /process-runs", handleProcessRuns(engine))
+	mux.HandleFunc("POST /process-runs", handleProcessRuns(engine, wf.recorder()))
 	var operator *process.Operator
 	if engine != nil {
 		operator = engine.Operator
@@ -51,6 +51,9 @@ func NewHandlerWithWorkflow(ctx context.Context, turn *loop.Turn, wf *Workflow, 
 	mux.HandleFunc("GET /workflow/catalogue", wf.gate(handleWorkflowCatalogue))
 	mux.HandleFunc("GET /workflow/processes", wf.gate(wf.handleProcesses))
 	mux.HandleFunc("GET /workflow/processes/{id}", wf.gate(wf.handleProcess))
+	mux.HandleFunc("POST /workflow/runs", wf.gate(wf.handleRunStart(engine)))
+	mux.HandleFunc("GET /workflow/runs", wf.gate(wf.handleRunList))
+	mux.HandleFunc("GET /workflow/runs/{runId}", wf.gate(wf.handleRun))
 	mux.HandleFunc("/workflow/", wf.gate(handleWorkflowNotFound))
 	return mux
 }
