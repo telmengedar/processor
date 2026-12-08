@@ -603,3 +603,119 @@ func TestGraphOutagesWhileReadingLoopsAreNeverReportedAsAbsence(t *testing.T) {
 		t.Fatalf("name check: %v", err)
 	}
 }
+
+func TestCreatingALoopWhoseNameIsTakenIsRefusedEvenWhenNewerLoopsMatchTheNameFilter(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	createLoop(t, loops, "Chat", retryBlueprint(t))
+	other := createLoop(t, loops, "Other", retryBlueprint(t))
+	for _, name := range []string{"Chat1", "Chat2", "Chat3"} {
+		createLoop(t, loops, name, retryBlueprint(t))
+	}
+	g.fuzzy, g.pageCap = true, 2
+	g.calls = map[string]int{}
+	b := retryBlueprint(t)
+	if _, err := loops.Create(context.Background(), workflow.NewLoop{Name: "Chat", Blueprint: &b}); !errors.Is(err, workflow.ErrNameTaken) {
+		t.Fatalf("creating: %v", err)
+	}
+	taken := "Chat"
+	if _, err := loops.Patch(context.Background(), other.Loop.ID, workflow.LoopPatch{Name: &taken}); !errors.Is(err, workflow.ErrNameTaken) {
+		t.Fatalf("renaming: %v", err)
+	}
+	if g.calls["list"] < 4 {
+		t.Fatalf("scenario broken: only %d list calls, the name filter never paged", g.calls["list"])
+	}
+}
+
+func TestAFailedBodyWriteWhilePatchingTheNameAndDescriptionLeavesTheNameAsItWas(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	created := createLoop(t, loops, "Chat", retryBlueprint(t))
+	name, description := "Renamed", "changed"
+	g.calls = map[string]int{}
+	g.failAt["content"] = 1
+	_, err := loops.Patch(context.Background(), created.Loop.ID, workflow.LoopPatch{Name: &name, Description: &description})
+	if !errors.Is(err, workflow.ErrGraphUnavailable) || g.calls["rename"] != 2 {
+		t.Fatalf("%v after %d renames", err, g.calls["rename"])
+	}
+	view, err := loops.Get(context.Background(), created.Loop.ID)
+	if err != nil || view.Name != "Chat" || view.Description != "d" {
+		t.Fatalf("%+v %v", view, err)
+	}
+}
+
+func TestPatchingALoopWhilePublishingToItKeepsTheNewRevisionAndThePatch(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	created := createLoop(t, loops, "Chat", retryBlueprint(t))
+	description := "changed"
+	patchErr, publishErr := raceAgainstHeldWrite(t, g, "content", created.Loop.ID,
+		func() error {
+			_, err := loops.Patch(context.Background(), created.Loop.ID, workflow.LoopPatch{Description: &description})
+			return err
+		},
+		func() error {
+			_, err := loops.Publish(context.Background(), created.Loop.ID, workflow.NewRevision{BaseRevision: created.Revision.ID, Blueprint: retryBlueprint(t)})
+			return err
+		})
+	view, err := loops.Get(context.Background(), created.Loop.ID)
+	if patchErr != nil || publishErr != nil || err != nil || view.Description != description || len(view.History) != 2 || view.Current.ID == created.Revision.ID {
+		t.Fatalf("patch %v publish %v get %v: %+v", patchErr, publishErr, err, view)
+	}
+}
+
+func TestRollingBackWhilePublishingToTheLoopRefusesThePublishAsStale(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	created := createLoop(t, loops, "Chat", retryBlueprint(t))
+	second, err := loops.Publish(context.Background(), created.Loop.ID, workflow.NewRevision{BaseRevision: created.Revision.ID, Blueprint: retryBlueprint(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollbackErr, publishErr := raceAgainstHeldWrite(t, g, "content", created.Loop.ID,
+		func() error {
+			_, err := loops.SetCurrent(context.Background(), created.Loop.ID, workflow.CurrentChange{RevisionID: created.Revision.ID, BaseRevision: second.Revision.ID})
+			return err
+		},
+		func() error {
+			_, err := loops.Publish(context.Background(), created.Loop.ID, workflow.NewRevision{BaseRevision: second.Revision.ID, Blueprint: retryBlueprint(t)})
+			return err
+		})
+	var conflict *workflow.RevisionConflict
+	view, err := loops.Get(context.Background(), created.Loop.ID)
+	if rollbackErr != nil || !errors.As(publishErr, &conflict) || err != nil || view.Current.ID != created.Revision.ID || len(view.History) != 2 {
+		t.Fatalf("rollback %v publish %v get %v: %+v", rollbackErr, publishErr, err, view)
+	}
+}
+
+func TestRenamingALoopWhileCreatingOneWithThatNameAdmitsExactlyOne(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	created := createLoop(t, loops, "Chat", retryBlueprint(t))
+	taken := "Taken"
+	renameErr, createErr := raceAgainstHeldWrite(t, g, "rename", created.Loop.ID,
+		func() error {
+			_, err := loops.Patch(context.Background(), created.Loop.ID, workflow.LoopPatch{Name: &taken})
+			return err
+		},
+		func() error {
+			b := retryBlueprint(t)
+			_, err := loops.Create(context.Background(), workflow.NewLoop{Name: taken, Blueprint: &b})
+			return err
+		})
+	named := 0
+	nodes, _ := g.snapshot()
+	for _, n := range nodes {
+		if n.Type == workflow.LoopNodeType && n.Name == taken {
+			named++
+		}
+	}
+	if renameErr != nil || !errors.Is(createErr, workflow.ErrNameTaken) || named != 1 {
+		t.Fatalf("rename %v create %v: %d loops named %q", renameErr, createErr, named, taken)
+	}
+}

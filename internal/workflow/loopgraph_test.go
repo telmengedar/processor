@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
@@ -22,6 +24,9 @@ type loopGraph struct {
 	failAt    map[string]int
 	silentAt  map[string]int
 	discarded []int64
+	fuzzy     bool
+	pageCap   int
+	hold      func(op string, id int64)
 }
 
 func newLoopGraph() *loopGraph {
@@ -49,7 +54,14 @@ func (g *loopGraph) CreateProcessNode(ctx context.Context, nodeType, name string
 	return g.CreateRootedNode(ctx, 0, nodeType, name)
 }
 
+func (g *loopGraph) held(op string, id int64) {
+	if g.hold != nil {
+		g.hold(op, id)
+	}
+}
+
 func (g *loopGraph) SetProcessContent(ctx context.Context, id int64, body string) error {
+	g.held("content", id)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	fail, silent := g.tick("content")
@@ -72,6 +84,7 @@ func (g *loopGraph) LinkProcessNodes(ctx context.Context, e process.Edge) error 
 }
 
 func (g *loopGraph) RenameNode(_ context.Context, id int64, name string) error {
+	g.held("rename", id)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if fail, _ := g.tick("rename"); fail {
@@ -102,12 +115,22 @@ func (g *loopGraph) ListLoops(_ context.Context, q workflow.LoopQuery) (workflow
 	}
 	var rows []workflow.LoopRow
 	for _, n := range g.nodes {
-		if n.Type == workflow.LoopNodeType && n.RootNodeID == q.Root && (q.Name == "" || n.Name == q.Name) {
+		if n.Type == workflow.LoopNodeType && n.RootNodeID == q.Root && (q.Name == "" || n.Name == q.Name || g.fuzzy && strings.HasPrefix(n.Name, q.Name)) {
 			rows = append(rows, workflow.LoopRow{ID: n.ID, Name: n.Name, Content: n.Content})
 		}
 	}
 	slices.SortFunc(rows, func(a, b workflow.LoopRow) int { return int(b.ID - a.ID) })
-	return workflow.LoopPage{Rows: rows[:min(len(rows), q.Count)]}, nil
+	size := q.Count
+	if g.pageCap > 0 {
+		size = min(size, g.pageCap)
+	}
+	start := min(q.Continue, len(rows))
+	end := min(start+size, len(rows))
+	page := workflow.LoopPage{Rows: rows[start:end]}
+	if g.pageCap > 0 && end < len(rows) {
+		page.Continue = &end
+	}
+	return page, nil
 }
 
 func (g *loopGraph) Node(ctx context.Context, id int64, f loop.Filter) (loop.Anchor, bool, error) {
@@ -134,4 +157,37 @@ func newLoops(g *loopGraph, operatorRoots, operatorPins []int64) *workflow.Loops
 func retryBlueprint(t *testing.T) process.Blueprint {
 	t.Helper()
 	return clone(t, process.WorkflowRetryExample())
+}
+
+func raceAgainstHeldWrite(t *testing.T, g *loopGraph, op string, id int64, first, second func() error) (firstErr, secondErr error) {
+	t.Helper()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	g.hold = func(heldOp string, heldID int64) {
+		if heldOp == op && heldID == id {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+	}
+	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
+	go func() { firstDone <- first() }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first write never reached the held write")
+	}
+	go func() { secondDone <- second() }()
+	select {
+	case secondErr = <-secondDone:
+		secondDone = nil
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	firstErr = <-firstDone
+	if secondDone != nil {
+		secondErr = <-secondDone
+	}
+	return firstErr, secondErr
 }

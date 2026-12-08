@@ -14,6 +14,8 @@ import (
 // LoopNodeType is the graph node type every loop is filed as.
 const LoopNodeType = "process-loop"
 
+const namePageSize = 100
+
 // LoopQuery selects one page of loop nodes under a root by exact name.
 type LoopQuery struct {
 	Root     int64
@@ -146,11 +148,12 @@ type Loops struct {
 	names sync.Mutex
 	mu    sync.Mutex
 	locks map[int64]*sync.Mutex
+	users map[int64]int
 }
 
 // NewLoops serves loops filed under root in store, reading revisions through reader.
 func NewLoops(store LoopStore, reader *Reader, root int64) *Loops {
-	return &Loops{Store: store, Reader: reader, Root: root, locks: map[int64]*sync.Mutex{}}
+	return &Loops{Store: store, Reader: reader, Root: root, locks: map[int64]*sync.Mutex{}, users: map[int64]int{}}
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
@@ -162,9 +165,18 @@ func (l *Loops) lock(id int64) func() {
 		m = &sync.Mutex{}
 		l.locks[id] = m
 	}
+	l.users[id]++
 	l.mu.Unlock()
 	m.Lock()
-	return m.Unlock
+	return func() {
+		m.Unlock()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.users[id]--; l.users[id] == 0 {
+			delete(l.users, id)
+			delete(l.locks, id)
+		}
+	}
 }
 
 func decodeLoop(content string) (loopBody, bool) {
@@ -242,13 +254,14 @@ func (l *Loops) view(ctx context.Context, id int64, name string, body loopBody) 
 	return view, nil
 }
 
-// Patch changes a loop's description and name without publishing a revision.
+// Patch changes a loop's description and name without publishing a revision; a failed write leaves the name as it was.
 func (l *Loops) Patch(ctx context.Context, id int64, patch LoopPatch) (LoopView, error) {
 	defer l.lock(id)()
 	body, node, err := l.read(ctx, id)
 	if err != nil {
 		return LoopView{}, err
 	}
+	previous := node.Name
 	if patch.Name != nil && *patch.Name != node.Name {
 		l.names.Lock()
 		defer l.names.Unlock()
@@ -264,22 +277,31 @@ func (l *Loops) Patch(ctx context.Context, id int64, patch LoopPatch) (LoopView,
 		body.Description = *patch.Description
 	}
 	if l.write(ctx, id, body) != nil {
+		if node.Name != previous {
+			_ = l.Store.RenameNode(context.WithoutCancel(ctx), id, previous)
+		}
 		return LoopView{}, ErrGraphUnavailable
 	}
 	return l.view(ctx, id, node.Name, body)
 }
 
 func (l *Loops) nameFree(ctx context.Context, name string, self int64) error {
-	page, err := l.Store.ListLoops(ctx, LoopQuery{Root: l.Root, Name: name, Count: 2})
-	if err != nil {
-		return ErrGraphUnavailable
-	}
-	for _, row := range page.Rows {
-		if row.Name == name && row.ID != self {
-			return ErrNameTaken
+	query := LoopQuery{Root: l.Root, Name: name, Count: namePageSize}
+	for {
+		page, err := l.Store.ListLoops(ctx, query)
+		if err != nil {
+			return ErrGraphUnavailable
 		}
+		for _, row := range page.Rows {
+			if row.Name == name && row.ID != self {
+				return ErrNameTaken
+			}
+		}
+		if page.Continue == nil {
+			return nil
+		}
+		query.Continue = *page.Continue
 	}
-	return nil
 }
 
 // SetCurrent points a loop at a revision of its history, which must load now; naming the current revision again changes nothing.

@@ -21,7 +21,7 @@ func (e *RevisionConflict) Error() string {
 	return fmt.Sprintf("the loop's current revision is %d", e.Current)
 }
 
-// PublicationFailure reports a publication that stopped before the loop's pointer moved, with the node ids it left behind.
+// PublicationFailure reports a publication that stopped before it was acknowledged, with the node ids it left behind; the loop's pointer has not moved unless the final write landed and its answer was lost.
 type PublicationFailure struct {
 	Unverified bool
 	Allocated  []int64

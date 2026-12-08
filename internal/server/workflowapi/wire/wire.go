@@ -37,7 +37,7 @@ var (
 	RevisionConflict = Code{10}
 	// OperatorManaged answers an attempt to adopt a revision that belongs to the task operator.
 	OperatorManaged = Code{11}
-	// PublicationIncomplete answers a publication that stopped before it was whole; the loop is unchanged.
+	// PublicationIncomplete answers a publication that stopped before it was acknowledged; the loop is unchanged unless its final write landed unanswered, in which case a retry on the old base answers revision_conflict with the loop's current revision.
 	PublicationIncomplete = Code{12}
 	// PublicationUnverified answers a published revision the loader did not accept; the loop is unchanged.
 	PublicationUnverified = Code{13}
