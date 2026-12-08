@@ -1159,3 +1159,41 @@ func TestLoadCondenseModelKeyStaysOptional(t *testing.T) {
 		t.Fatalf("cfg.Key = %q, want empty", cfg.Key)
 	}
 }
+
+func TestLoadLANAddrAbsentMeansNoSecondListener(t *testing.T) {
+	t.Parallel()
+
+	addr, enabled, err := loadLANAddr(fixedLookup(validEnv(nil)), "127.0.0.1:8080")
+	if err != nil || enabled || addr != "" {
+		t.Fatalf("absent: addr %q enabled %v err %v, want none", addr, enabled, err)
+	}
+}
+
+func TestLoadLANAddrAcceptsASpecificAddressVerbatim(t *testing.T) {
+	t.Parallel()
+
+	const want = "192.168.178.21:8080"
+	addr, enabled, err := loadLANAddr(fixedLookup(validEnv(map[string]string{"PROCESSOR_LAN_ADDR": want})), "127.0.0.1:8080")
+	if err != nil || !enabled || addr != want {
+		t.Fatalf("valid: addr %q enabled %v err %v, want %q enabled", addr, enabled, err, want)
+	}
+}
+
+func TestLoadLANAddrRefusesWhatCannotBeASeparateSpecificListener(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ value, want string }{
+		"empty":        {"", "set but empty"},
+		"same as main": {"127.0.0.1:8080", "same as PROCESSOR_HTTP_ADDR"},
+		"wildcard v4":  {"0.0.0.0:8080", "wildcard"},
+		"wildcard v6":  {"[::]:8080", "wildcard"},
+		"long v6 any":  {"[0:0:0:0:0:0:0:0]:8080", "wildcard"},
+		"no host":      {":8080", "wildcard"},
+		"no port":      {"192.168.178.21", "not host:port"},
+	} {
+		_, enabled, err := loadLANAddr(fixedLookup(validEnv(map[string]string{"PROCESSOR_LAN_ADDR": c.value})), "127.0.0.1:8080")
+		if enabled || err == nil || !strings.Contains(err.Error(), "PROCESSOR_LAN_ADDR") || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: enabled %v err %v, want a boot error naming the variable and %q", name, enabled, err, c.want)
+		}
+	}
+}

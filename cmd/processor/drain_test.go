@@ -44,7 +44,7 @@ func TestShutdownWritesTheQueuedRunRecordsBeforeTheServiceReturns(t *testing.T) 
 	defer ln.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := serveAndDrain(ctx, ln, http.NewServeMux(), runs, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	if err := serveAndDrain(ctx, endpoint{ln, http.NewServeMux()}, nil, runs, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)
 	}
 	store.mu.Lock()

@@ -46,6 +46,12 @@ func run(human io.Writer) int {
 		return 1
 	}
 
+	lanAddr, lanEnabled, err := boot.LoadLANAddr(addr)
+	if err != nil {
+		logger.Error("boot configuration", "error", err)
+		return 1
+	}
+
 	graphCfg, err := boot.LoadGraph()
 	if err != nil {
 		logger.Error("boot configuration", "error", err)
@@ -170,7 +176,12 @@ func run(human io.Writer) int {
 	if operatorEnabled {
 		reader.OperatorRoot = operatorProfile.DefinitionRoot
 	}
-	if serveErr := serveAndDrain(ctx, ln, composeMux(workflowapi.New(workflowToken, reader, runs, engine), server.NewHandlerWithRuns(ctx, turn, runs, engine)), runs, logger); serveErr != nil {
+	workflowRoutes := workflowapi.New(workflowToken, reader, runs, engine)
+	var lan *endpoint
+	if lanEnabled {
+		lan = listenLAN(lanAddr, composeLANMux(workflowRoutes), logger)
+	}
+	if serveErr := serveAndDrain(ctx, endpoint{ln, composeMux(workflowRoutes, server.NewHandlerWithRuns(ctx, turn, runs, engine))}, lan, runs, logger); serveErr != nil {
 		logger.Error("serve", "error", serveErr)
 		return 1
 	}
@@ -186,8 +197,48 @@ func composeMux(workflowRoutes, legacy http.Handler) http.Handler {
 	return mux
 }
 
-func serveAndDrain(ctx context.Context, ln net.Listener, handler http.Handler, runs *workflow.Runs, logger *slog.Logger) error {
-	err := server.Serve(ctx, ln, handler, logger)
+func composeLANMux(workflowRoutes http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/workflow/", workflowRoutes)
+	mux.Handle("/ui/", ui.Handler())
+	mux.Handle("/", http.NotFoundHandler())
+	return mux
+}
+
+type endpoint struct {
+	ln      net.Listener
+	handler http.Handler
+}
+
+func listenLAN(addr string, handler http.Handler, logger *slog.Logger) *endpoint {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		logger.Error("lan listen failed, serving loopback only", "addr", addr, "error", err)
+		return nil
+	}
+	return &endpoint{ln, handler}
+}
+
+func serveAndDrain(ctx context.Context, main endpoint, lan *endpoint, runs *workflow.Runs, logger *slog.Logger) error {
+	serveCtx, stopServing := context.WithCancel(ctx)
+	defer stopServing()
+
+	var lanDone chan struct{}
+	if lan != nil {
+		lanDone = make(chan struct{})
+		go func() {
+			defer close(lanDone)
+			if err := server.Serve(serveCtx, lan.ln, lan.handler, logger); err != nil {
+				logger.Error("lan serve", "error", err)
+			}
+		}()
+	}
+
+	err := server.Serve(serveCtx, main.ln, main.handler, logger)
+	stopServing()
+	if lanDone != nil {
+		<-lanDone
+	}
 	if runs != nil {
 		drain, cancel := context.WithTimeout(context.Background(), runDrainBound)
 		runs.Close(drain)
