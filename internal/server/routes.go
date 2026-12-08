@@ -15,6 +15,7 @@ import (
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/runconfig"
 	"github.com/telmengedar/processor/internal/server/runhttp"
+	"github.com/telmengedar/processor/internal/workflow"
 )
 
 // NewHandler builds the routes for GET /health and POST /runs over turn.
@@ -23,11 +24,11 @@ func NewHandler(turn *loop.Turn, engines ...*process.Engine) http.Handler {
 }
 
 func NewHandlerWithContext(ctx context.Context, turn *loop.Turn, engines ...*process.Engine) http.Handler {
-	return NewHandlerWithWorkflow(ctx, turn, nil, engines...)
+	return NewHandlerWithRuns(ctx, turn, nil, engines...)
 }
 
-// NewHandlerWithWorkflow builds the routes with the workflow API served by wf; nil leaves every workflow route unavailable.
-func NewHandlerWithWorkflow(ctx context.Context, turn *loop.Turn, wf *Workflow, engines ...*process.Engine) http.Handler {
+// NewHandlerWithRuns builds the routes recording /process-runs into runs; nil records nothing.
+func NewHandlerWithRuns(ctx context.Context, turn *loop.Turn, runs *workflow.Runs, engines ...*process.Engine) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth(turn.Build))
 	mux.HandleFunc("POST /runs", handleRuns(turn))
@@ -35,7 +36,7 @@ func NewHandlerWithWorkflow(ctx context.Context, turn *loop.Turn, wf *Workflow, 
 	if len(engines) > 0 {
 		engine = engines[0]
 	}
-	mux.HandleFunc("POST /process-runs", handleProcessRuns(engine, wf.recorder()))
+	mux.HandleFunc("POST /process-runs", handleProcessRuns(engine, runs))
 	var operator *process.Operator
 	if engine != nil {
 		operator = engine.Operator
@@ -49,7 +50,6 @@ func NewHandlerWithWorkflow(ctx context.Context, turn *loop.Turn, wf *Workflow, 
 	mux.HandleFunc("POST /task-runs/{taskId}/input", handleTaskInput(operator, controller))
 	mux.HandleFunc("DELETE /task-runs/{taskId}", handleTaskCancel(operator, controller))
 	mux.HandleFunc("POST /task-feedback", handleTaskFeedback(operator))
-	mux.Handle("/workflow/", wf.handler(engine))
 	return mux
 }
 

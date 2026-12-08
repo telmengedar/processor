@@ -12,6 +12,7 @@ import (
 
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
+	"github.com/telmengedar/processor/internal/server/workflowapi"
 	"github.com/telmengedar/processor/internal/workflow"
 )
 
@@ -79,9 +80,19 @@ func (g *workflowGraph) ListProcesses(_ context.Context, q workflow.ProcessQuery
 
 const workflowToken = "fixture-workflow-credential"
 
+func composed(g *workflowGraph, token string, runs *workflow.Runs, turn *loop.Turn, engines ...*process.Engine) http.Handler {
+	var engine *process.Engine
+	if len(engines) > 0 {
+		engine = engines[0]
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/workflow/", workflowapi.New(token, &workflow.Reader{Graph: g, Lister: g}, runs, engine))
+	mux.Handle("/", NewHandlerWithRuns(context.Background(), turn, runs, engines...))
+	return mux
+}
+
 func workflowHandler(g *workflowGraph, token string) http.Handler {
-	wf := NewWorkflow(token, &workflow.Reader{Graph: g, Lister: g}, nil)
-	return NewHandlerWithWorkflow(context.Background(), &loop.Turn{}, wf)
+	return composed(g, token, nil, &loop.Turn{})
 }
 
 func workflowGet(h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {
@@ -123,8 +134,6 @@ func TestWorkflowRoutesFailClosedWhenUnconfigured(t *testing.T) {
 	publishedWorkflow(t, g)
 	handlers := map[string]http.Handler{
 		"empty token": workflowHandler(g, ""),
-		"no workflow": NewHandlerWithContext(context.Background(), &loop.Turn{}),
-		"plain":       NewHandler(&loop.Turn{}),
 	}
 	for name, h := range handlers {
 		for _, route := range workflowPaths {
@@ -138,6 +147,20 @@ func TestWorkflowRoutesFailClosedWhenUnconfigured(t *testing.T) {
 	}
 	if g.calls != 0 {
 		t.Fatalf("unconfigured routes reached the graph %d times", g.calls)
+	}
+}
+
+func TestTheLegacyHandlerAloneKnowsNoWorkflowRoute(t *testing.T) {
+	t.Parallel()
+	h := NewHandler(&loop.Turn{})
+	for _, route := range workflowPaths {
+		response := workflowGet(h, route.method, route.path, "Bearer "+workflowToken, "not JSON")
+		if response.Code != http.StatusNotFound || strings.Contains(response.Body.String(), "workflow") {
+			t.Errorf("%s %s: %d %s", route.method, route.path, response.Code, response.Body.String())
+		}
+	}
+	if len(workflowPaths) == 0 {
+		t.Fatal("scenario broken: no workflow paths")
 	}
 }
 
