@@ -30,7 +30,7 @@ func loopFailure(err error) wire.Reply {
 	case errors.Is(err, workflow.ErrOperatorManaged):
 		return wire.Fail(http.StatusConflict, wire.OperatorManaged, "the revision belongs to the task operator")
 	case errors.As(err, &owned):
-		return wire.Fail(http.StatusConflict, wire.RevisionInLoop, err.Error())
+		return wire.FailWith(http.StatusConflict, wire.RevisionInLoop, err.Error(), wire.Details{Loop: owned.Loop})
 	case errors.As(err, &conflict):
 		return wire.FailWith(http.StatusConflict, wire.RevisionConflict, err.Error(), wire.Details{Current: conflict.Current})
 	case errors.As(err, &incomplete) && incomplete.Unverified:

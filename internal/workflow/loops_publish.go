@@ -142,7 +142,7 @@ func (l *Loops) Create(ctx context.Context, request NewLoop) (Published, error) 
 	if err := l.link(ctx, id, first.record.Revision, "revision"); err != nil {
 		return Published{}, l.abandon(ctx, id, first.allocated)
 	}
-	if l.write(ctx, id, body) != nil {
+	if l.write(ctx, id, &body) != nil {
 		return Published{}, l.abandon(ctx, id, first.allocated)
 	}
 	return l.published(ctx, id, request.Name, body, first)
@@ -182,7 +182,7 @@ func (l *Loops) Publish(ctx context.Context, id int64, request NewRevision) (Pub
 		return Published{}, &PublicationFailure{Allocated: next.allocated}
 	}
 	body.History, body.Current = append(body.History, next.record), added
-	if l.write(ctx, id, body) != nil {
+	if l.write(ctx, id, &body) != nil {
 		return Published{}, &PublicationFailure{Allocated: next.allocated}
 	}
 	return l.published(ctx, id, node.Name, body, next)

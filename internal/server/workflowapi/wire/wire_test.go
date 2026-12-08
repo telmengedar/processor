@@ -260,6 +260,7 @@ func TestDetailsAreEncodedOnlyWhenTheyCarryAFactAndNeverOnAnUnsetCode(t *testing
 		want   string
 	}{
 		{"current", FailWith(http.StatusConflict, RevisionConflict, "m", Details{Current: 7}), 409, `{"error":{"code":"revision_conflict","message":"m","details":{"current":7}}}`},
+		{"loop", FailWith(http.StatusConflict, RevisionInLoop, "m", Details{Loop: 5}), 409, `{"error":{"code":"revision_in_loop","message":"m","details":{"loop":5}}}`},
 		{"allocated", FailWith(http.StatusBadGateway, PublicationIncomplete, "m", Details{Allocated: []int64{3, 4}}), 502, `{"error":{"code":"publication_incomplete","message":"m","details":{"allocated":[3,4]}}}`},
 		{"empty details", FailWith(http.StatusConflict, LoopNameTaken, "m", Details{}), 409, `{"error":{"code":"loop_name_taken","message":"m"}}`},
 		{"plain fail", Fail(http.StatusConflict, OperatorManaged, "m"), 409, `{"error":{"code":"operator_managed","message":"m"}}`},

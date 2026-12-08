@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/workflow"
@@ -332,7 +333,7 @@ func TestRunPrintsTheUIAddressServesItAndStopsWhenCancelled(t *testing.T) {
 func TestRunRefusesUnknownFlagsAndStrayArguments(t *testing.T) {
 	t.Parallel()
 
-	for _, args := range [][]string{{"-bogus"}, {"stray"}} {
+	for _, args := range [][]string{{"-bogus"}, {"stray"}, {"-fail-publish=sometimes"}, {"-delay=-1s"}, {"-delay=soon"}} {
 		if code := run(context.Background(), args, io.Discard, io.Discard); code != 2 {
 			t.Errorf("%v exited %d, want 2", args, code)
 		}
@@ -391,7 +392,11 @@ type loopView struct {
 type failure struct {
 	Error struct {
 		Code    string
-		Details struct{ Current int64 }
+		Details struct {
+			Current   int64
+			Loop      int64
+			Allocated []int64
+		}
 	}
 }
 
@@ -574,5 +579,122 @@ func TestPublishingAFirstRevisionSkipsAnExistingRevisionName(t *testing.T) {
 	created, err := workflow.NewLoops(g, &workflow.Reader{Graph: g, Lister: g}, loopRoot).Create(context.Background(), workflow.NewLoop{Name: "Mint", Blueprint: &blueprint})
 	if err != nil || created.Loop.Current.Name != "Mint \u00b7 r2" {
 		t.Fatalf("created %q, %v; want the first free name Mint \u00b7 r2", created.Loop.Current.Name, err)
+	}
+}
+
+type editable struct {
+	loop      loopView
+	blueprint json.RawMessage
+}
+
+func editableChat(t *testing.T, server *httptest.Server) editable {
+	t.Helper()
+	chat := loopNamed(t, server, "Gangolf chat")
+	var revision struct {
+		Version   int
+		Blueprint json.RawMessage
+	}
+	if status := call(t, server, "fixture", "/workflow/processes/"+strconv.FormatInt(chat.Current.ID, 10), &revision); status != http.StatusOK || revision.Version != 2 || len(revision.Blueprint) == 0 {
+		t.Fatalf("the current revision answered %d, version %d, %d blueprint bytes; want an exported version 2 blueprint", status, revision.Version, len(revision.Blueprint))
+	}
+	return editable{chat, revision.Blueprint}
+}
+
+func (e editable) publish(t *testing.T, server *httptest.Server, into any) int {
+	t.Helper()
+	body := `{"baseRevision":` + strconv.FormatInt(e.loop.Current.ID, 10) + `,"blueprint":` + string(e.blueprint) + `,"note":"fixture"}`
+	return send(t, server, http.MethodPost, "/workflow/loops/"+strconv.FormatInt(e.loop.ID, 10)+"/revisions", body, into)
+}
+
+func TestFixtureServerLetsTheExportedCurrentRevisionValidateAndPublishUnedited(t *testing.T) {
+	t.Parallel()
+
+	server := fixtureServer(t, options{token: "fixture"})
+	chat := editableChat(t, server)
+	var verdict struct{ Valid bool }
+	if status := send(t, server, http.MethodPost, "/workflow/validate", string(chat.blueprint), &verdict); status != http.StatusOK || !verdict.Valid {
+		t.Fatalf("validating the unedited export answered %d valid %v, want 200 true", status, verdict.Valid)
+	}
+	var published struct {
+		Loop     loopView
+		Revision struct{ ID int64 }
+	}
+	if status := chat.publish(t, server, &published); status != http.StatusCreated || published.Revision.ID == 0 || published.Loop.Current.ID != published.Revision.ID || len(published.Loop.History) != 4 {
+		t.Fatalf("publishing answered %d with current %d revision %d and %d history entries, want 201 and a fourth revision made current", status, published.Loop.Current.ID, published.Revision.ID, len(published.Loop.History))
+	}
+}
+
+func TestFixtureServerFailsAPublicationIncompleteOrUnverifiedAndMovesNothing(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		flag string
+		code string
+	}{{"incomplete", "publication_incomplete"}, {"unverified", "publication_unverified"}} {
+		server := fixtureServer(t, options{token: "fixture", failPublish: c.flag})
+		chat := editableChat(t, server)
+		var refused failure
+		if status := chat.publish(t, server, &refused); status != http.StatusBadGateway || refused.Error.Code != c.code || len(refused.Error.Details.Allocated) == 0 {
+			t.Fatalf("-fail-publish=%s answered %d %q with %d allocated ids, want 502 %s naming what it left behind", c.flag, status, refused.Error.Code, len(refused.Error.Details.Allocated), c.code)
+		}
+		after := loopNamed(t, server, "Gangolf chat")
+		if after.Current.ID != chat.loop.Current.ID || len(after.History) != len(chat.loop.History) {
+			t.Errorf("-fail-publish=%s moved the loop: current %d with %d entries, was %d with %d", c.flag, after.Current.ID, len(after.History), chat.loop.Current.ID, len(chat.loop.History))
+		}
+		var created struct{ Loop loopView }
+		free := processNamed(t, server, "Counted workflow visit limit")
+		if status := send(t, server, http.MethodPost, "/workflow/loops", `{"name":"Adopted while failing","adopt":`+strconv.FormatInt(free, 10)+`}`, &created); status != http.StatusCreated {
+			t.Errorf("-fail-publish=%s refused an adoption with %d, want it to affect publishing only", c.flag, status)
+		}
+	}
+}
+
+func TestFixtureServerNamesTheOwningLoopWhenARevisionIsAdoptedTwice(t *testing.T) {
+	t.Parallel()
+
+	server := fixtureServer(t, options{token: "fixture"})
+	retry := loopNamed(t, server, "Retry counter")
+	status, refused := adopt(t, server, "Second claim", retry.Current.ID)
+	if status != http.StatusConflict || refused.Error.Code != "revision_in_loop" || refused.Error.Details.Loop != retry.ID {
+		t.Fatalf("answered %d %q naming loop %d, want 409 revision_in_loop naming %d", status, refused.Error.Code, refused.Error.Details.Loop, retry.ID)
+	}
+}
+
+func TestFixtureServerHoldsWorkflowAnswersBackButNotTheUIAndStillAppliesAnAbandonedWrite(t *testing.T) {
+	t.Parallel()
+
+	const delay = 400 * time.Millisecond
+	server := fixtureServer(t, options{token: "fixture", delay: delay})
+	start := time.Now()
+	var list struct{ Loops []loopSummary }
+	if status := call(t, server, "fixture", "/workflow/loops", &list); status != http.StatusOK || len(list.Loops) != 3 || time.Since(start) < delay {
+		t.Fatalf("the loop list answered %d with %d loops after %v, want 200 and 3 loops after at least %v", status, len(list.Loops), time.Since(start), delay)
+	}
+	start = time.Now()
+	if status := call(t, server, "", "/ui/", nil); status != http.StatusOK || time.Since(start) >= delay {
+		t.Fatalf("the UI answered %d after %v, want 200 without the delay", status, time.Since(start))
+	}
+	chat := editableChat(t, server)
+	ctx, cancel := context.WithTimeout(context.Background(), delay/4)
+	defer cancel()
+	body := `{"baseRevision":` + strconv.FormatInt(chat.loop.Current.ID, 10) + `,"blueprint":` + string(chat.blueprint) + `}`
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/workflow/loops/"+strconv.FormatInt(chat.loop.ID, 10)+"/revisions", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer fixture")
+	if response, err := server.Client().Do(request); err == nil {
+		response.Body.Close()
+		t.Fatal("the answer arrived before the client gave up, so no response was lost")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		after := loopNamed(t, server, "Gangolf chat")
+		if len(after.History) == 4 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the abandoned publish never landed: %d history entries", len(after.History))
+		}
 	}
 }
