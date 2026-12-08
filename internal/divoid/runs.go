@@ -13,19 +13,15 @@ import (
 // ProcessRunNodeType is the graph node type every process run record is filed as.
 const ProcessRunNodeType = "process-run"
 
-// WriteProcessRun files one run record under its root and links it to the process revision that ran.
+// WriteProcessRun files one run record under its root with its status set at creation and links it to the process revision that ran.
 func (c *Client) WriteProcessRun(ctx context.Context, run workflow.RunWrite) error {
-	id, err := c.createNode(ctx, ProcessRunNodeType, run.Name, run.Root, true, "process run node", nil)
+	id, err := c.createFrom(ctx, createNodeRequest{Type: ProcessRunNodeType, Name: run.Name, RootNodeID: run.Root, SkipEmbedding: true, Status: run.Status}, "process run node")
 	if err != nil {
 		return err
 	}
 	if err := c.SetProcessContent(ctx, id, string(run.Content)); err != nil {
 		c.discardShell(context.WithoutCancel(ctx), id)
 		return fmt.Errorf("divoid: set process run content: %w", err)
-	}
-	if err := c.SetTaskStatus(ctx, id, run.Status); err != nil {
-		c.discardShell(context.WithoutCancel(ctx), id)
-		return fmt.Errorf("divoid: set process run status: %w", err)
 	}
 	if run.Process <= 0 {
 		return nil
@@ -36,13 +32,17 @@ func (c *Client) WriteProcessRun(ctx context.Context, run workflow.RunWrite) err
 	return nil
 }
 
-// ListProcessRuns pages run nodes under the root newest first, narrowed by name pattern, linked process and creation window.
+// ListProcessRuns pages run nodes under the root newest first with their status, narrowed by exact name, status, linked process and creation window.
 func (c *Client) ListProcessRuns(ctx context.Context, query workflow.RunQuery) (workflow.RunPage, error) {
-	q := url.Values{"type": {ProcessRunNodeType}, "rootNodeId": {strconv.FormatInt(query.Root, 10)}, "fields": {"id,name,content"}, "sort": {"id"}, "descending": {"true"}, "count": {strconv.Itoa(query.Count)}}
+	q := url.Values{"type": {ProcessRunNodeType}, "rootNodeId": {strconv.FormatInt(query.Root, 10)}, "fields": {"id,name,content,status"}, "sort": {"id"}, "descending": {"true"}, "count": {strconv.Itoa(query.Count)}}
 	if query.Name != "" {
 		q.Set("name", query.Name)
 	}
-	if query.Status != "" {
+	switch query.Status {
+	case "":
+	case workflow.StatusUnknown:
+		q.Set("nostatus", "true")
+	default:
 		q.Set("status", query.Status)
 	}
 	if query.Process > 0 {
@@ -66,7 +66,7 @@ func (c *Client) ListProcessRuns(ctx context.Context, query workflow.RunQuery) (
 	}
 	rows := make([]workflow.RunRow, 0, len(page.Result))
 	for _, listed := range page.Result {
-		rows = append(rows, workflow.RunRow{Name: listed.Name, Content: listed.Content})
+		rows = append(rows, workflow.RunRow{Name: listed.Name, Content: listed.Content, Status: listed.Status})
 	}
 	return workflow.RunPage{Rows: rows, Continue: page.Continue}, nil
 }

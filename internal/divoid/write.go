@@ -46,6 +46,8 @@ type createNodeRequest struct {
 
 	SkipEmbedding bool `json:"skipEmbedding,omitempty"`
 	Access        *int `json:"access,omitempty"`
+
+	Status string `json:"status,omitempty"`
 }
 
 type createNodeResponse struct {
@@ -114,7 +116,11 @@ func (c *Client) createRunNode(ctx context.Context, name string, root int64) (in
 }
 
 func (c *Client) createNode(ctx context.Context, nodeType, name string, root int64, skipEmbedding bool, what string, access *int) (int64, error) {
-	reqBody, err := json.Marshal(createNodeRequest{Type: nodeType, Name: name, RootNodeID: root, SkipEmbedding: skipEmbedding, Access: access})
+	return c.createFrom(ctx, createNodeRequest{Type: nodeType, Name: name, RootNodeID: root, SkipEmbedding: skipEmbedding, Access: access}, what)
+}
+
+func (c *Client) createFrom(ctx context.Context, request createNodeRequest, what string) (int64, error) {
+	reqBody, err := json.Marshal(request)
 	if err != nil {
 		return 0, fmt.Errorf("divoid: encode %s create: %w", what, err)
 	}

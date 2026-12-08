@@ -32,14 +32,19 @@ editable Blueprint with a symbol-to-member map and an integrity verdict from the
 routes require `Authorization: Bearer` with the credential in `PROCESSOR_WORKFLOW_TOKEN` and answer `503` while
 it is unset; they never change a process, and `/process-runs` and `/runs` are unaffected.
 
+`POST /workflow/validate` dry-runs a version 2 Blueprint through the same staged import and loader a publication
+would use, writing nothing: it answers whether the Blueprint is valid, the loader's error when it is not, lint
+findings that name the offending symbol, and warnings for tools that need a caller, run only in the operator scope
+or write to the graph.
+
 With `PROCESSOR_WORKFLOW_ROOT` set to a graph node id, every top-level `POST /process-runs` run is recorded under that
 node as a `process-run` node linked to the process revision that ran, written by one background writer after the
 reply, so recording never delays or changes a run; a full queue or an unreachable graph drops the record, so a
 missing record does not prove that no run happened. A record holds the revision identity and content hash, status,
 error, step trace and the arguments and output, each stored truncated beyond 16 KiB. `POST /workflow/runs` takes
 the same request as `/process-runs` and answers `{runId, response}`; `GET /workflow/runs` lists run summaries
-(filters `process`, `status`, `from`, `to`, `count`, `continue`) and `GET /workflow/runs/{runId}` returns one
-record. Without the root these routes answer `503` and nothing is recorded; operator task runs and `/runs` are
+(filters `process`, `status` (`completed`, `failed` or `unknown`), `from`, `to`, `count`, `continue`) and `GET /workflow/runs/{runId}` returns one
+record; a run node whose graph status is missing reads as `unknown`. Without the root these routes answer `503` and nothing is recorded; operator task runs and `/runs` are
 never recorded.
 
 **Configured task operator.** Optional authenticated `POST /task-runs` and `/task-feedback` routes

@@ -53,13 +53,20 @@ type Publication struct {
 }
 
 func Import(ctx context.Context, p Publisher, b Blueprint) (Publication, error) {
-	staged := &draftGraph{nodes: map[int64]loop.Anchor{}}
-	_, err := publish(ctx, staged, b)
-	if err != nil {
+	if err := Validate(ctx, b); err != nil {
 		return Publication{}, err
 	}
 	return publish(ctx, p, b)
 }
+
+// Validate runs the staged import of b, ending in the executor's own Load, against an in-memory graph and writes nowhere else.
+func Validate(ctx context.Context, b Blueprint) error {
+	_, err := publish(ctx, &draftGraph{nodes: map[int64]loop.Anchor{}}, b)
+	return err
+}
+
+// ValidSymbol reports whether s is a legal Blueprint symbol.
+func ValidSymbol(s string) bool { return pathKey.MatchString(s) }
 
 type draftGraph struct {
 	nodes map[int64]loop.Anchor

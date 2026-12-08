@@ -1,0 +1,224 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+
+	"github.com/telmengedar/processor/internal/process"
+)
+
+// UnsupportedVersion is the code of a Blueprint the write side does not accept because it is not version 2.
+const UnsupportedVersion = "unsupported_version"
+
+// Finding is one advisory observation, located at the Blueprint symbol it concerns.
+type Finding struct {
+	Symbol  string `json:"symbol"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Validation is the dry-run verdict on a Blueprint; Valid is the staged import's own answer and lint and warnings never change it.
+type Validation struct {
+	Valid    bool           `json:"valid"`
+	Error    *process.Error `json:"error,omitempty"`
+	Lint     []Finding      `json:"lint"`
+	Warnings []Finding      `json:"warnings"`
+}
+
+type referenceRule struct {
+	member  string
+	targets []string
+}
+
+var referenceRules = map[string]referenceRule{
+	"prompt": {member: "process-prompt-template", targets: []string{"judgement"}},
+	"tool":   {member: "process-tool", targets: []string{"action", "judgement"}},
+	"code":   {member: "process-step-code", targets: []string{"code", "action", "judgement"}},
+}
+
+// Validate dry-runs b through the executor's own staged import and reports lint findings and runtime warnings; nothing is written anywhere.
+func Validate(ctx context.Context, b process.Blueprint) Validation {
+	catalogue := NewCatalogue()
+	result := Validation{Lint: lint(b, catalogue), Warnings: warnings(b, catalogue)}
+	err := process.Validate(ctx, b)
+	var failure *process.Error
+	switch {
+	case b.Version != 2:
+		result.Error = &process.Error{Code: UnsupportedVersion, Message: "workflow definitions are written as version 2"}
+	case errors.As(err, &failure):
+		result.Error = failure
+	case err != nil:
+		result.Error = &process.Error{Code: "invalid_definition", Message: err.Error()}
+	default:
+		result.Valid = true
+	}
+	return result
+}
+
+func lint(b process.Blueprint, catalogue Catalogue) []Finding {
+	findings := []Finding{}
+	add := func(symbol, code, message string) {
+		findings = append(findings, Finding{Symbol: symbol, Code: code, Message: message})
+	}
+	types := map[string]string{}
+	for _, node := range b.Nodes {
+		if !process.ValidSymbol(node.Symbol) {
+			add(node.Symbol, "invalid_symbol", "a symbol starts with a letter or underscore and continues with letters, digits, underscores or hyphens")
+		}
+		if _, repeated := types[node.Symbol]; repeated {
+			add(node.Symbol, "duplicate_symbol", "two nodes carry this symbol")
+		}
+		types[node.Symbol] = node.Type
+	}
+	if _, ok := types[b.Entry]; !ok {
+		add(b.Entry, "unknown_entry", "the entry names no node")
+	}
+	if _, ok := types[b.Exception]; b.Exception != "" && !ok {
+		add(b.Exception, "unknown_exception", "the exception handler names no node")
+	}
+	kinds := map[string]string{}
+	for _, node := range b.Nodes {
+		if node.Type == "process-step" {
+			kinds[node.Symbol], _ = bodyMap(node.Body)["kind"].(string)
+		}
+	}
+	pairs := map[[2]string]bool{}
+	for _, edge := range b.Edges {
+		lintEdge(edge, types, kinds, pairs, add)
+	}
+	table := catalogue.StepKinds[strconv.Itoa(max(b.Version, 1))]
+	keys := map[string]bool{}
+	for _, node := range b.Nodes {
+		if node.Type != "process-step" {
+			continue
+		}
+		lintStep(node, table, add)
+		if key, _ := bodyMap(node.Body)["key"].(string); keys[key] {
+			add(node.Symbol, "duplicate_step_key", "another step carries the key "+strconv.Quote(key))
+		} else {
+			keys[key] = true
+		}
+	}
+	return findings
+}
+
+func lintEdge(edge process.DraftEdge, types, kinds map[string]string, pairs map[[2]string]bool, add func(symbol, code, message string)) {
+	_, fromKnown := types[edge.From]
+	_, toKnown := types[edge.To]
+	if !fromKnown {
+		add(edge.From, "unknown_symbol", "an edge starts at a symbol no node carries")
+	}
+	if !toKnown {
+		add(edge.To, "unknown_symbol", "an edge ends at a symbol no node carries")
+	}
+	if edge.From == edge.To {
+		add(edge.From, "self_edge", "an edge may not connect a node to itself")
+		return
+	}
+	pair := [2]string{min(edge.From, edge.To), max(edge.From, edge.To)}
+	if pairs[pair] {
+		add(edge.From, "repeated_edge_pair", "two edges connect "+edge.From+" and "+edge.To+" in either direction")
+	}
+	pairs[pair] = true
+	if edge.Role == "" || !fromKnown {
+		return
+	}
+	rule, known := referenceRules[edge.Role]
+	switch {
+	case !known:
+		add(edge.From, "invalid_reference_role", "a reference role is prompt, tool or code")
+	case types[edge.From] != rule.member:
+		add(edge.From, "invalid_reference_role", "a "+edge.Role+" reference comes from a "+rule.member+" node")
+	case kinds[edge.To] != "" && !slices.Contains(rule.targets, kinds[edge.To]):
+		add(edge.From, "invalid_reference_role", "a "+edge.Role+" reference cannot enter a "+kinds[edge.To]+" step")
+	}
+}
+
+func lintStep(node process.DraftNode, table []StepKind, add func(symbol, code, message string)) {
+	body := bodyMap(node.Body)
+	kind, _ := body["kind"].(string)
+	index := slices.IndexFunc(table, func(k StepKind) bool { return k.Kind == kind })
+	if index < 0 {
+		add(node.Symbol, "unknown_step_kind", "this version has no step kind "+strconv.Quote(kind))
+		return
+	}
+	for _, field := range table[index].Required {
+		if body[field] == nil {
+			add(node.Symbol, "missing_field", "a "+kind+" step needs "+field)
+		}
+	}
+	for _, field := range table[index].Forbidden {
+		if isSet(body[field]) {
+			add(node.Symbol, "forbidden_field", "a "+kind+" step takes no "+field)
+		}
+	}
+}
+
+func warnings(b process.Blueprint, catalogue Catalogue) []Finding {
+	found := []Finding{}
+	for _, node := range b.Nodes {
+		body := bodyMap(node.Body)
+		switch node.Type {
+		case "process-tool":
+			builtin, _ := body["builtin"].(string)
+			index := slices.IndexFunc(catalogue.BuiltinTools, func(t process.BuiltinTool) bool { return t.Name == builtin })
+			if index < 0 {
+				continue
+			}
+			tool := catalogue.BuiltinTools[index]
+			if tool.NeedsCaller {
+				found = append(found, Finding{Symbol: node.Symbol, Code: "needs_caller", Message: tool.Name + " needs a caller and fails under /process-runs"})
+			}
+			if tool.OperatorOnly {
+				found = append(found, Finding{Symbol: node.Symbol, Code: "operator_only", Message: tool.Name + " grants nothing outside the operator scope"})
+			}
+			if tool.Effectful {
+				found = append(found, Finding{Symbol: node.Symbol, Code: "effectful", Message: tool.Name + " writes to the graph when the process runs" + memoryTarget(body)})
+			}
+		case "process-step":
+			if isSet(body["model"]) {
+				found = append(found, Finding{Symbol: node.Symbol, Code: "model_unverified", Message: "validation does not check that the provider offers the named model"})
+			}
+		}
+	}
+	return found
+}
+
+func memoryTarget(body map[string]any) string {
+	memory, _ := body["memory"].(map[string]any)
+	root, _ := memory["root"].(map[string]any)
+	anchor, _ := memory["anchor"].(map[string]any)
+	rootSymbol, _ := root["nodeRef"].(string)
+	anchorSymbol, _ := anchor["nodeRef"].(string)
+	if rootSymbol == "" || anchorSymbol == "" {
+		return ""
+	}
+	return ", under " + rootSymbol + " anchored at " + anchorSymbol
+}
+
+func bodyMap(body any) map[string]any {
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return nil
+	}
+	var m map[string]any
+	_ = json.Unmarshal(encoded, &m)
+	return m
+}
+
+func isSet(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return false
+	case string:
+		return v != ""
+	case float64:
+		return v != 0
+	case []any:
+		return len(v) > 0
+	}
+	return true
+}
