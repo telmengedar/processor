@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseRoute, processHash } from "../static/js/router.js";
-import { bodyText, ellipsize, formatTime, predicateText, shortHash, transitionLabel } from "../static/js/format.js";
+import { bodyText, ellipsize, formatTime, predicateText, shortHash, transitionDetail, transitionLabel } from "../static/js/format.js";
 
 test("routes parse to their views", () => {
   assert.deepEqual(parseRoute(""), { name: "processes" });
@@ -51,4 +51,12 @@ test("bodies render strings verbatim and objects as indented JSON; ellipsize tru
   assert.equal(bodyText({ a: 1 }), '{\n  "a": 1\n}');
   assert.equal(ellipsize("abcdef", 4), "abc…");
   assert.equal(ellipsize("abc", 4), "abc");
+});
+
+test("transition detail shows the name, the whole predicate and the default flag", () => {
+  const when = { path: "kind", equals: "tool" };
+  assert.equal(transitionDetail({ name: "go", when }), 'go · kind = "tool"');
+  assert.equal(transitionDetail({ when }), 'kind = "tool"');
+  assert.equal(transitionDetail({ name: "exit", default: true }), "exit · default");
+  assert.equal(transitionDetail({}), "unconditional");
 });

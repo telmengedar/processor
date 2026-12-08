@@ -1,6 +1,12 @@
 const PREFIX = "/workflow/";
 
-/** A failed API call, reduced to the kind the views understand. */
+/**
+ * A failed API call, reduced to the kind the views understand.
+ * @param kind The failure kind, such as unauthorized or network.
+ * @param status The HTTP status, 0 when no response arrived.
+ * @param code The error code from the response envelope, empty when absent.
+ * @param message The message to show.
+ */
 export class ApiError extends Error {
   constructor(kind, status, code, message) {
     super(message);
@@ -10,7 +16,11 @@ export class ApiError extends Error {
   }
 }
 
-/** Maps an HTTP status and the error envelope to an ApiError kind. */
+/**
+ * Maps an HTTP status and the error envelope to an ApiError kind.
+ * @param status The HTTP status code.
+ * @param code The error code from the response envelope, empty when absent.
+ */
 export function classify(status, code) {
   if (status === 401) return "unauthorized";
   if (status === 503 && code === "runs_unavailable") return "runs_unavailable";
@@ -22,7 +32,11 @@ export function classify(status, code) {
   return "other";
 }
 
-/** Turns an ApiError into the title, message and retry flag the UI shows. */
+/**
+ * Turns an ApiError into the title, message and retry flag the UI shows.
+ * @param error The failure to describe.
+ * @param subject What was requested, used in the not-found wording.
+ */
 export function describe(error, subject = "item") {
   switch (error.kind) {
     case "unauthorized":
@@ -39,6 +53,8 @@ export function describe(error, subject = "item") {
       return { title: "Cannot be displayed", message: `This cannot be displayed (internal error). ${error.message}`.trim(), retry: false };
     case "invalid_request":
       return { title: "Invalid request", message: error.message, retry: false };
+    case "storage":
+      return { title: "Token not kept", message: "This browser blocks session storage, so the token cannot be kept for this tab.", retry: false };
     case "network":
       return { title: "Service unreachable", message: "Cannot reach the service; is the tunnel open?", retry: true };
     default:
@@ -59,7 +75,12 @@ async function failure(response) {
   return new ApiError(classify(response.status, code), response.status, code, message);
 }
 
-/** Creates the API client. The token only ever travels in the Authorization header of same-origin /workflow/ requests. */
+/**
+ * Creates the API client. The token only ever travels in the Authorization header of same-origin /workflow/ requests.
+ * @param options The client dependencies.
+ * @param options.fetch The fetch function to send requests with.
+ * @param options.tokenStore The store that holds the workflow token.
+ */
 export function createClient({ fetch, tokenStore }) {
   async function request(path, query, token) {
     const params = new URLSearchParams();
@@ -89,7 +110,7 @@ export function createClient({ fetch, tokenStore }) {
   return {
     async verify(token) {
       const catalogue = await request("catalogue", {}, token);
-      tokenStore.set(token);
+      if (!tokenStore.set(token)) throw new ApiError("storage", 0, "", "session storage is unavailable");
       return catalogue;
     },
     processes({ count = 50, cursor, prefix } = {}) {

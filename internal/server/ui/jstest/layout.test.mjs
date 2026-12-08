@@ -132,3 +132,22 @@ test("detours run only through the gaps between rows and the side channels, neve
     }
   }
 });
+
+test("the longest path decides the rank of a join", () => {
+  const revision = smallRevision(["a", "w", "x", "y", "n"], [["a", "w"], ["a", "x"], ["x", "y"], ["y", "n"], ["w", "n"]], "a");
+  const { result } = run(revision);
+  assert.equal(result.nodes.n.rank, 3);
+  for (const edge of result.edges.filter((e) => !e.back)) assert.ok(result.nodes[edge.to].rank > result.nodes[edge.from].rank, `${edge.from} -> ${edge.to}`);
+});
+
+test("several long transitions each get their own channel inside the drawing", () => {
+  const revision = smallRevision(["a", "b", "c", "d", "e"], [["a", "b"], ["b", "c"], ["c", "d"], ["d", "e"], ["a", "d"], ["b", "e"]], "a");
+  const { result } = run(revision);
+  const long = result.edges.filter((edge) => edge.long);
+  assert.equal(long.length, 2);
+  const left = Math.min(...Object.values(result.nodes).map((n) => n.x));
+  const channels = long.map((edge) => edge.points[2][0]);
+  assert.equal(new Set(channels).size, 2);
+  for (const x of channels) assert.ok(x >= 0 && x < left, `channel ${x}`);
+  for (const edge of result.edges) for (const [x] of edge.points) assert.ok(x >= 0, `${edge.from}->${edge.to}`);
+});

@@ -1,17 +1,30 @@
 import { h, s } from "./dom.js";
 import { ellipsize, transitionLabel } from "./format.js";
+import { MIN_NAME_PX, TITLE_PX, fitView, revealView, scaleOf, viewAtScale, zoomView } from "./viewbox.js";
 
 const ZOOM_STEP = 1.25;
-const MIN_ZOOM = 0.2;
-const MAX_ZOOM = 4;
 const DRAG_THRESHOLD = 4;
+const REVEAL_PAD = 14;
+const FLOOR = MIN_NAME_PX / TITLE_PX;
 
-function chipsText(step) {
+function plural(count, word) {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+function memberCounts(step) {
   const parts = [];
-  if (step.prompts.length > 0) parts.push(`prompt: ${step.prompts.map((m) => m.symbol).join(", ")}`);
-  if (step.tools.length > 0) parts.push(`tools: ${step.tools.map((m) => m.symbol).join(", ")}`);
-  if (step.codes.length > 0) parts.push(`code: ${step.codes.map((m) => m.symbol).join(", ")}`);
-  return ellipsize(parts.join("  ·  "), 38);
+  if (step.prompts.length > 0) parts.push(plural(step.prompts.length, "prompt"));
+  if (step.tools.length > 0) parts.push(plural(step.tools.length, "tool"));
+  if (step.codes.length > 0) parts.push(`${step.codes.length} code`);
+  return parts.join(", ");
+}
+
+function memberNames(step) {
+  const lines = [];
+  if (step.prompts.length > 0) lines.push(`prompt: ${step.prompts.map((m) => m.symbol).join(", ")}`);
+  if (step.tools.length > 0) lines.push(`tools: ${step.tools.map((m) => m.symbol).join(", ")}`);
+  if (step.codes.length > 0) lines.push(`code: ${step.codes.map((m) => m.symbol).join(", ")}`);
+  return lines;
 }
 
 function marker(id, cls) {
@@ -19,7 +32,7 @@ function marker(id, cls) {
 }
 
 function curve([a, b]) {
-  const dy = Math.max(24, Math.abs(b[1] - a[1]) / 2);
+  const dy = Math.abs(b[1] - a[1]) / 2;
   const sign = b[1] >= a[1] ? 1 : -1;
   return `M${a[0]} ${a[1]} C${a[0]} ${a[1] + sign * dy} ${b[0]} ${b[1] - sign * dy} ${b[0]} ${b[1]}`;
 }
@@ -37,7 +50,7 @@ function edgeElement(edge, transition) {
   if (label) {
     const [a, b] = [edge.points[0], edge.points[edge.points.length - 1]];
     const at = edge.labelAt || [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    parts.push(s("text", { x: at[0] + 6, y: at[1] - 6 }, ellipsize(label, 28)));
+    parts.push(s("text", { x: at[0] + 6, y: at[1] + 4 }, ellipsize(label, 28)));
   }
   return s("g", { class: classes, "aria-hidden": "true" }, ...parts);
 }
@@ -46,16 +59,17 @@ function nodeElement(step, box, model, onSelect) {
   const classes = ["node", step.symbol === model.entry ? "entry" : "", step.symbol === model.exception ? "exception" : ""].filter(Boolean).join(" ");
   const tag = step.symbol === model.entry ? "ENTRY" : step.symbol === model.exception ? "EXCEPTION" : "";
   const label = `${step.symbol}, ${step.kind || "step"}${tag ? `, ${tag.toLowerCase()}` : ""}`;
-  const chips = chipsText(step);
+  const counts = memberCounts(step);
+  const detail = [step.kind || "step", counts].filter(Boolean).join(" · ");
+  const full = [label, ...memberNames(step)].join("\n");
   const g = s(
     "g",
     { class: classes, role: "button", tabindex: "0", "aria-pressed": "false", "aria-label": label, "data-symbol": step.symbol, transform: `translate(${box.x} ${box.y})` },
-    s("title", {}, label),
+    s("title", {}, full),
     s("rect", { width: box.w, height: box.h, rx: "8" }),
-    s("text", { class: "title", x: 12, y: 24 }, ellipsize(step.symbol, 24)),
-    tag ? s("text", { class: "tag", x: box.w - 10, y: 22, "text-anchor": "end" }, tag) : null,
-    s("text", { class: "kind", x: 12, y: 44 }, step.kind || "step"),
-    chips ? s("text", { class: "chips", x: 12, y: 64 }, chips) : null,
+    s("text", { class: "title", x: 12, y: 23 }, ellipsize(step.symbol, 22)),
+    tag ? s("text", { class: "tag", x: box.w - 10, y: 21, "text-anchor": "end" }, tag) : null,
+    s("text", { class: "kind", x: 12, y: 44 }, ellipsize(detail, 40)),
   );
   g.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
@@ -66,53 +80,33 @@ function nodeElement(step, box, model, onSelect) {
   return g;
 }
 
-function viewport(svg, host, size) {
+function viewport(svg, host, size, onScale) {
   let view = { x: 0, y: 0, w: size.width, h: size.height };
-  const apply = () => svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
+  let homed = false;
+  let pending = null;
   const box = () => host.getBoundingClientRect();
-  const scale = () => box().width / view.w;
-  const home = () => {
-    const rect = box();
-    if (rect.width === 0) return;
-    view = { x: Math.min(0, (size.width - rect.width) / 2), y: 0, w: rect.width, h: rect.height };
+  const apply = () => {
+    svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
+    onScale(scaleOf(view, box()));
+  };
+  const set = (next) => {
+    view = next;
     apply();
   };
-  const fit = () => {
-    const rect = box();
-    if (rect.width === 0) return;
-    const k = Math.min(rect.width / size.width, rect.height / size.height);
-    const w = rect.width / k;
-    view = { x: (size.width - w) / 2, y: 0, w, h: rect.height / k };
-    apply();
-  };
-  const zoom = (factor, anchor) => {
-    const rect = box();
-    const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale() * factor));
-    const w = rect.width / next;
-    const h2 = rect.height / next;
-    const at = anchor || { x: view.x + view.w / 2, y: view.y + view.h / 2 };
-    const fx = (at.x - view.x) / view.w;
-    const fy = (at.y - view.y) / view.h;
-    view = { x: at.x - fx * w, y: at.y - fy * h2, w, h: h2 };
-    apply();
-  };
-  const toUser = (event) => {
-    const rect = box();
-    const k = scale();
-    return { x: view.x + (event.clientX - rect.left) / k, y: view.y + (event.clientY - rect.top) / k };
-  };
+  const ready = () => box().width > 0;
 
   host.addEventListener(
     "wheel",
     (event) => {
       event.preventDefault();
+      const rect = box();
+      const k = scaleOf(view, rect);
       if (event.ctrlKey || event.metaKey) {
-        zoom(event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, toUser(event));
+        const at = { x: view.x + (event.clientX - rect.left) / k, y: view.y + (event.clientY - rect.top) / k };
+        set(zoomView(view, rect, event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, at));
         return;
       }
-      const k = scale();
-      view = { ...view, x: view.x + (event.shiftKey ? event.deltaY : event.deltaX) / k, y: view.y + (event.shiftKey ? 0 : event.deltaY) / k };
-      apply();
+      set({ ...view, x: view.x + (event.shiftKey ? event.deltaY : event.deltaX) / k, y: view.y + (event.shiftKey ? 0 : event.deltaY) / k });
     },
     { passive: false },
   );
@@ -120,7 +114,7 @@ function viewport(svg, host, size) {
   let drag = null;
   host.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
-    drag = { cx: event.clientX, cy: event.clientY, view: { ...view }, moved: false, scale: scale() };
+    drag = { cx: event.clientX, cy: event.clientY, view: { ...view }, moved: false, scale: scaleOf(view, box()) };
   });
   host.addEventListener("pointermove", (event) => {
     if (!drag) return;
@@ -132,8 +126,7 @@ function viewport(svg, host, size) {
       host.classList.add("panning");
       host.setPointerCapture(event.pointerId);
     }
-    view = { ...drag.view, x: drag.view.x - dx / drag.scale, y: drag.view.y - dy / drag.scale };
-    apply();
+    set({ ...drag.view, x: drag.view.x - dx / drag.scale, y: drag.view.y - dy / drag.scale });
   });
   const end = () => {
     if (drag && drag.moved) host.dataset.justPanned = "1";
@@ -153,26 +146,50 @@ function viewport(svg, host, size) {
     true,
   );
 
-  new ResizeObserver(() => {
-    if (!host.dataset.homed && box().width > 0) {
-      host.dataset.homed = "1";
-      home();
+  const fit = () => {
+    if (ready()) set(fitView(size, box(), FLOOR));
+  };
+  const actual = () => {
+    if (ready()) set(viewAtScale(size, box(), 1));
+  };
+  const reveal = (target) => {
+    if (!homed) {
+      pending = target;
+      return;
     }
+    set(revealView(view, box(), target, REVEAL_PAD));
+  };
+
+  new ResizeObserver(() => {
+    if (!ready()) return;
+    if (!homed) {
+      homed = true;
+      fit();
+      if (pending) reveal(pending);
+      pending = null;
+      return;
+    }
+    set({ ...view, w: box().width / scaleOf(view, box()), h: box().height / scaleOf(view, box()) });
   }).observe(host);
-  return { fit, home, zoomIn: () => zoom(ZOOM_STEP), zoomOut: () => zoom(1 / ZOOM_STEP) };
+
+  return { fit, actual, reveal, zoomIn: () => ready() && set(zoomView(view, box(), ZOOM_STEP)), zoomOut: () => ready() && set(zoomView(view, box(), 1 / ZOOM_STEP)) };
 }
 
-/** Draws the laid-out step graph as SVG with zoom, pan and selection; returns the element and a setSelected function. */
+/**
+ * Draws the laid-out step graph as SVG with zoom, pan, selection and keyboard focus; returns the element and the controls the view drives.
+ * @param model The step graph model.
+ * @param placed The layout result for the model.
+ * @param handlers The callbacks the graph raises.
+ * @param handlers.onSelect Called with a step symbol when the user selects a step.
+ */
 export function renderGraph(model, placed, { onSelect }) {
   const svg = s("svg", { role: "group", "aria-label": "Process graph", preserveAspectRatio: "xMidYMin meet" });
-  svg.append(
-    s("defs", {}, marker("arrow", "marker-fill"), marker("arrow-when", "marker-fill when"), marker("arrow-back", "marker-fill back")),
-  );
+  svg.append(s("defs", {}, marker("arrow", "marker-fill"), marker("arrow-when", "marker-fill when"), marker("arrow-back", "marker-fill back")));
   for (const lane of placed.lanes) {
     if (!lane.label) continue;
     svg.append(
-      s("rect", { class: "lane-band", x: 8, y: lane.y, width: placed.width - 16, height: lane.height + 24, rx: "8" }),
-      s("text", { class: "lane-label", x: 20, y: lane.y + 18 }, lane.label),
+      s("rect", { class: "lane-band", x: 8, y: lane.y, width: placed.width - 16, height: lane.height + 20, rx: "8" }),
+      s("text", { class: "lane-label", x: 20, y: lane.y + 17 }, lane.label),
     );
   }
   const transitions = new Map(model.transitions.map((t) => [t.index, t]));
@@ -181,33 +198,52 @@ export function renderGraph(model, placed, { onSelect }) {
   svg.append(edgeLayer);
 
   const nodes = new Map();
+  const host = h("div", { class: "graph-view" }, svg);
+  const readout = h("span", { class: "zoom-readout", "aria-live": "off" }, "100%");
+  const view = viewport(svg, host, { width: placed.width, height: placed.height }, (k) => {
+    readout.textContent = `${Math.round(k * 100)}%`;
+  });
+  const reveal = (symbol) => {
+    if (placed.nodes[symbol]) view.reveal(placed.nodes[symbol]);
+  };
+
   for (const step of model.steps) {
     const element = nodeElement(step, placed.nodes[step.symbol], model, onSelect);
     element.addEventListener("click", () => onSelect(step.symbol));
+    element.addEventListener("focus", () => reveal(step.symbol));
     nodes.set(step.symbol, element);
     svg.append(element);
   }
 
-  const host = h("div", { class: "graph-view" }, svg);
-  const view = viewport(svg, host, { width: placed.width, height: placed.height });
   const tools = h(
     "div",
     { class: "graph-tools" },
     h("button", { type: "button", onclick: view.zoomIn, "aria-label": "Zoom in" }, "+"),
     h("button", { type: "button", onclick: view.zoomOut, "aria-label": "Zoom out" }, "−"),
-    h("button", { type: "button", onclick: view.home }, "100%"),
+    h("button", { type: "button", onclick: view.actual, title: "Show at 100%" }, "100%"),
     h("button", { type: "button", onclick: view.fit }, "Fit"),
-    h("span", { class: "muted" }, "Wheel scrolls, Ctrl+wheel zooms, drag pans; Tab and Enter select a step"),
+    h("span", { class: "muted" }, "Scale ", readout),
+    h("span", { class: "muted hint" }, "Wheel scrolls, Ctrl+wheel zooms, drag pans; Tab, Enter and Esc select and clear"),
   );
   const element = h("div", { class: "graph-wrap" }, tools, host);
 
   return {
     element,
-    setSelected(symbol) {
+    setSelected(symbol, users = []) {
+      const using = new Set(users);
       for (const [key, node] of nodes) {
         node.classList.toggle("selected", key === symbol);
+        node.classList.toggle("uses", using.has(key));
         node.setAttribute("aria-pressed", key === symbol ? "true" : "false");
       }
+    },
+    reveal,
+    focusStep(symbol) {
+      const node = nodes.get(symbol);
+      if (!node) return false;
+      node.focus({ preventScroll: true });
+      reveal(symbol);
+      return true;
     },
   };
 }
