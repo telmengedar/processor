@@ -1654,10 +1654,25 @@ class TextualSourceNoteTests(unittest.TestCase):
         self.assertIn("wrote no call", text)
         self.assertNotIn("predates the field", text)
 
+    def test_a_structured_round_is_narrated_as_a_validated_response_object_and_not_as_a_record_that_predates_the_field(self):
+        text = " ".join(step_trace.source_lines({"tool": "readNode", "source": "structured"}))
+
+        self.assertIn("wrote no call", text)
+        self.assertIn("JSON object matching the response contract", text)
+        self.assertIn("validated it and took its decision from it", text)
+        self.assertNotIn("predates the field", text)
+
+    def test_an_unknown_source_value_is_stated_as_unknown_and_not_as_a_record_that_predates_the_field(self):
+        text = " ".join(step_trace.source_lines({"tool": "recall", "source": "novel"}))
+
+        self.assertIn("'novel'", text)
+        self.assertNotIn("predates the field", text)
+
     def test_the_other_sources_keep_their_own_notes(self):
         self.assertEqual(step_trace.source_lines({"source": "native"}), [])
         self.assertIn("fallback", " ".join(step_trace.source_lines({"source": "content"})))
         self.assertIn("predates the field", " ".join(step_trace.source_lines({})))
+        self.assertIn("predates the field", " ".join(step_trace.source_lines({"tool": "recall"})))
 
 
 if __name__ == "__main__":
