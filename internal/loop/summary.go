@@ -28,13 +28,14 @@ const summaryExactByteBound = 10000
 const RunNamePrefix = "processor-run"
 
 const (
-	summaryNoProvider   = "[provider not recorded]"
-	summaryAbsentField  = "—"
-	summaryUnlimited    = "unlimited"
-	summaryNoTool       = "[tool not recorded]"
-	summaryBlockOmitted = "not rendered here"
-	summaryNoFillModel  = "[model not recorded]"
-	summaryRecallClosed = "recall closed"
+	summaryNoProvider      = "[provider not recorded]"
+	summaryAbsentField     = "—"
+	summaryUnreportedUsage = "?"
+	summaryUnlimited       = "unlimited"
+	summaryNoTool          = "[tool not recorded]"
+	summaryBlockOmitted    = "not rendered here"
+	summaryNoFillModel     = "[model not recorded]"
+	summaryRecallClosed    = "recall closed"
 )
 
 type cutGroup struct {
@@ -390,7 +391,7 @@ func renderSummaryTokens(b *strings.Builder, usage []*Usage) {
 	perCall := make([]string, len(usage))
 	for i, u := range usage {
 		if u == nil {
-			perCall[i] = "?"
+			perCall[i] = summaryUnreportedUsage
 			continue
 		}
 		in += u.InTokens
@@ -420,7 +421,7 @@ func renderSummaryLastResponse(b *strings.Builder, record Record) {
 		return
 	}
 
-	out := "?"
+	out := summaryUnreportedUsage
 	if u := lastUsage(record.Usage); u != nil {
 		out = fmt.Sprintf("%d tok", u.OutTokens)
 	}
