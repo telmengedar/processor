@@ -261,15 +261,22 @@ ERR_CALL_CAP_REACHED = "call cap reached"
 ERR_SUPPLEMENTARY_RECALL_FAILED = "supplementary recall failed"
 ERR_FILE_WRITE_FAILED = "file write failed"
 
-# Live, and the only one of the write causes that still is: internal/loop/turn.go stamps it when the
-# service was started with no working directory at all.
+# internal/loop/turn.go's errNoWorkingDirectory, which dispatchWrite stamps when the loop has no file
+# port. The shipped binary cannot produce it: with no working directory the file tool is not offered,
+# and neither adapter dispatches a call to a tool the request did not offer. Only a model port that
+# ignores the offered set (a test fake) reaches it. It is kept so such a record is named rather than
+# rendered as unrecognised, and it is not an operating case.
 ERR_NO_WORKING_DIRECTORY = "no working directory is configured"
 
 # internal/loop/turn.go's own refusal sentences, mirrored by exact text except the last, which is a
 # format string and is matched on the stable middle of it. These are sentences the LOOP authored and
-# showed the model, not failures of the model's request, and they can land on a round of any tool --
-# which is why they are matched before the tool is looked at. A sentence outside this set is one this
-# script cannot name, and the round is rendered as unrecognised rather than as any of these.
+# wrote into the record; the model is never shown them: no field of any judgement call carries a
+# round's error text. After a refused round or a closed recall the next call is reserved for
+# answering and offers no tool; the reserved-call sentence is written on that reserved call itself,
+# and the turn ends there. They are not failures of the model's request, and they can land on a round
+# of any tool -- which is why they are matched before the tool is looked at. A sentence outside this
+# set is one this script cannot name, and the round is rendered as unrecognised rather than as any
+# of these.
 REFUSAL_RESERVED_CALL = "the turn's last call was reserved for answering, so it offered no tool and dispatched none"
 REFUSAL_RECALL_CLOSED = "recall is closed for this turn: two consecutive rounds returned nothing you had not already been shown"
 REFUSAL_NO_SUCH_NODE = "no part of memory has that id"
@@ -318,8 +325,8 @@ RECALL_SCOPE_RESERVE = 3
 ENV_MODEL_TEMPERATURE = "PROCESSOR_MODEL_TEMPERATURE"
 
 # internal/boot's variable for the root the run's working directory is created beneath. Optional to
-# the binary -- absent, every write is refused with ERR_NO_WORKING_DIRECTORY, which is a legible
-# trace and a useless run -- so this script always sets it, to a directory it creates and NEVER
+# the binary -- absent, the file tool is not offered at all, so the run cannot write, which is a
+# useless run -- so this script always sets it, to a directory it creates and NEVER
 # deletes. The file the run wrote outliving the process is the entire point of tracing a task.
 ENV_WORKSPACE_DIR = "PROCESSOR_WORKSPACE_DIR"
 
