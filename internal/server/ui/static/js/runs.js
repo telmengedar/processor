@@ -1,10 +1,15 @@
 import { ApiError } from "./api.js";
 import { h } from "./dom.js";
 import { bodyText, formatElapsed, formatTime, shortHash } from "./format.js";
+import { renderGraph } from "./graph.js";
+import { layout } from "./layout.js";
+import { buildModel } from "./model.js";
+import { buildOverlay, landedText, nextVisit, overlayVerdict, visitText } from "./overlay.js";
+import { overlayInfo, overlayNotice, takenDetails } from "./overlaypane.js";
 import { createRunPager } from "./pager.js";
 import { badge } from "./parts.js";
 import { runHash, runsHash } from "./router.js";
-import { incompleteNotice, mayBeIncomplete, memberNames, rangeError, runQuery, statusTone, traceStory } from "./runmodel.js";
+import { incompleteNotice, mayBeIncomplete, memberNames, normaliseRun, rangeError, runQuery, statusTone, traceStory } from "./runmodel.js";
 import { stepPanel, traceRow } from "./trace.js";
 
 const PAGE = 20;
@@ -151,21 +156,43 @@ function runHead(record) {
 }
 
 /**
- * Loads the id to name map of the run's process so offered tools can be named; an unreachable revision leaves the ids.
+ * Reads the revision of the run's process once; a failed read is kept as the reason the graph cannot be shown.
  * @param client The API client.
  * @param record The run record with its normalised trace.
  */
-async function toolNames(client, record) {
-  if (!record.trace.some((row) => row.offered.length > 0)) return new Map();
+async function loadRevision(client, record) {
   try {
-    return memberNames(await client.process(record.process.id));
-  } catch {
-    return new Map();
+    return { revision: await client.process(record.process.id), failure: null };
+  } catch (error) {
+    return { revision: null, failure: error instanceof ApiError ? error : new ApiError("network", 0, "", String(error && error.message ? error.message : error)) };
   }
 }
 
-function scrollTo(row, block) {
-  if (row) row.scrollIntoView({ block });
+/**
+ * The run's graph pane: the reading aid, a status line for what a click on the graph landed on, and the graph with the run laid over it; a refused overlay is a notice instead.
+ * @param revision The revision read, or null.
+ * @param verdict The overlay verdict for the run and the revision.
+ * @param record The run record with its normalised trace.
+ * @param pick Called with a step symbol when the user selects a step on the graph.
+ */
+function graphPane(revision, verdict, record, pick) {
+  const heading = h("h2", {}, "Run on its graph");
+  if (!verdict.ok) return { element: h("section", { class: "run-graph" }, heading, overlayNotice(verdict)), graph: null, say() {}, overlay: null };
+  const model = buildModel(revision);
+  const overlay = buildOverlay(model, record);
+  if (!overlay.ok) return { element: h("section", { class: "run-graph" }, heading, overlayNotice(overlay)), graph: null, say() {}, overlay: null };
+  const placed = layout(model);
+  const drawn = renderGraph(model, placed, { onSelect: pick, compact: true, aside: [takenDetails(model, placed, overlay)] });
+  drawn.setOverlay(overlay);
+  const status = h("p", { class: "muted pick-status", role: "status", "aria-live": "polite" });
+  const element = h("section", { class: "run-graph" }, heading, overlayInfo(model, placed, overlay), status, h("div", { class: "run-graph-view" }, drawn.element));
+  return { element, graph: drawn, say: (text) => (status.textContent = text), overlay, model };
+}
+
+function scrollTo(row, block, scroller) {
+  if (!row) return;
+  if (scroller && block === "center") scroller.scrollTop = row.offsetTop - (scroller.clientHeight - row.offsetHeight) / 2;
+  else row.scrollIntoView({ block });
 }
 
 /**
@@ -182,8 +209,10 @@ export async function runView({ client }, route) {
     if (error instanceof ApiError && error.kind === "runs_unavailable") return unavailableNotice();
     throw error;
   }
-  const record = { ...fetched, trace: (fetched.trace || []).map((row) => ({ ...row, context: row.context || [], offered: row.offered || [] })) };
-  const names = await toolNames(client, record);
+  const record = normaliseRun(fetched);
+  const { revision, failure } = await loadRevision(client, record);
+  const verdict = overlayVerdict({ revision, failure, record });
+  const names = revision ? memberNames(revision) : new Map();
   const stories = traceStory(record.trace);
   const panel = h("div");
   const body = h("tbody");
@@ -191,10 +220,28 @@ export async function runView({ client }, route) {
   const rowElements = new Map();
   let current = "";
 
-  function choose(ordinal, { focus = "", remember = true } = {}) {
+  const pane = graphPane(revision, verdict, record, (symbol) => pick(symbol));
+
+  function pick(symbol) {
+    const landed = nextVisit(pane.overlay.visits.get(symbol) || [], current);
+    if (!landed) {
+      pane.say(`${symbol} ${visitText([])}.`);
+      return;
+    }
+    pane.say(landedText(symbol, landed));
+    choose(landed.ordinal, { scroll: false });
+  }
+
+  function choose(ordinal, { focus = "", remember = true, scroll = true } = {}) {
     const key = String(ordinal);
     const row = byOrdinal.get(key);
     current = row ? key : "";
+    if (pane.graph) {
+      pane.graph.setSelected(row ? pane.overlay.rowSymbol.get(key) : "");
+      const taken = row ? pane.overlay.rowTransition.get(key) : undefined;
+      pane.graph.setCurrentEdge(taken === undefined ? -1 : taken);
+      if (row) pane.graph.reveal(pane.overlay.rowSymbol.get(key));
+    }
     panel.replaceChildren(stepPanel({ record, row, stories, names, go: (next, action) => choose(next, { focus: action }) }));
     for (const [candidate, element] of rowElements) {
       const mine = candidate === current;
@@ -209,7 +256,7 @@ export async function runView({ client }, route) {
       const control = panel.querySelector(`[data-action="${focus}"]`);
       (control && !control.disabled ? control : panel.querySelector("h2")).focus({ preventScroll: true });
     }
-    if (remember) scrollTo(rowElements.get(current), "nearest");
+    if (remember && scroll) scrollTo(rowElements.get(current), "nearest", scroller);
   }
 
   record.trace.forEach((row, index) => {
@@ -221,13 +268,16 @@ export async function runView({ client }, route) {
   const trace =
     record.trace.length === 0
       ? h("p", { class: "empty" }, "This run recorded no steps.")
-      : h("table", { class: "trace" }, h("caption", { class: "sr-only" }, "Trace"), h("thead", {}, h("tr", {}, ...heads.map((t) => h("th", { scope: "col" }, t)))), body);
-  const layout = h("div", { class: "process-layout run-layout" }, trace, panel);
+      : h("table", { class: pane.graph ? "trace compact" : "trace" }, h("caption", { class: "sr-only" }, "Trace"), h("thead", {}, h("tr", {}, ...heads.map((t) => h("th", { scope: "col" }, t)))), body);
+  const scroller = pane.graph && record.trace.length > 0 ? h("div", { class: "trace-scroll" }, trace) : null;
+  const title = h("h2", {}, `Trace (${record.trace.length} ${record.trace.length === 1 ? "step" : "steps"})`);
+  const layout = pane.graph ? h("div", { class: "run-workspace" }, pane.element, h("div", { class: "trace-pane" }, title, scroller || trace), h("div", { class: "run-panel" }, panel)) : h("div", { class: "process-layout run-layout" }, trace, panel);
   layout.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.key === "Escape") {
       if (!current) return;
       const inPanel = panel.contains(document.activeElement);
+      if (pane.graph) pane.say("");
       choose("", { focus: inPanel ? "heading" : "" });
       return;
     }
@@ -239,13 +289,8 @@ export async function runView({ client }, route) {
     if (target && !(index < 0 && offset < 0)) choose(target.ordinal, { focus: "row" });
   });
   choose(route.step, { remember: false });
-  if (byOrdinal.has(route.step)) setTimeout(() => scrollTo(rowElements.get(route.step), "center"), 0);
-  return h(
-    "section",
-    {},
-    runHead(record),
-    h("div", { class: "io" }, jsonBlock("Arguments", record.arguments, record.argumentsTruncated), jsonBlock("Output", record.output, record.outputTruncated)),
-    h("h2", {}, `Trace (${record.trace.length} ${record.trace.length === 1 ? "step" : "steps"})`),
-    layout,
-  );
+  if (byOrdinal.has(route.step)) setTimeout(() => scrollTo(rowElements.get(route.step), "center", scroller), 0);
+  const io = h("div", { class: "io" }, jsonBlock("Arguments", record.arguments, record.argumentsTruncated), jsonBlock("Output", record.output, record.outputTruncated));
+  if (pane.graph) return h("section", {}, runHead(record), layout, io);
+  return h("section", {}, runHead(record), io, pane.element, title, layout);
 }

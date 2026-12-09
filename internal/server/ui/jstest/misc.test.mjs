@@ -6,8 +6,8 @@ import { bodyText, ellipsize, formatTime, predicateText, shortHash, transitionDe
 test("routes parse to their views", () => {
   assert.deepEqual(parseRoute(""), { name: "processes" });
   assert.deepEqual(parseRoute("#/processes"), { name: "processes" });
-  assert.deepEqual(parseRoute("#/processes/12"), { name: "process", id: "12", select: "" });
-  assert.deepEqual(parseRoute("#/processes/12?select=read"), { name: "process", id: "12", select: "read" });
+  assert.deepEqual(parseRoute("#/processes/12"), { name: "process", id: "12", select: "", run: "" });
+  assert.deepEqual(parseRoute("#/processes/12?select=read"), { name: "process", id: "12", select: "read", run: "" });
   assert.deepEqual(parseRoute("#/processes/12/runs"), { name: "runs", id: "12", status: "", from: "", to: "" });
   assert.deepEqual(parseRoute("#/runs"), { name: "runs", id: "", status: "", from: "", to: "" });
   assert.deepEqual(parseRoute("#/runs/abc"), { name: "run", runId: "abc", step: "" });
@@ -20,7 +20,7 @@ test("malformed routes are unknown", () => {
 });
 
 test("process hashes round-trip", () => {
-  assert.deepEqual(parseRoute(processHash(5, "a b")), { name: "process", id: "5", select: "a b" });
+  assert.deepEqual(parseRoute(processHash(5, "a b")), { name: "process", id: "5", select: "a b", run: "" });
   assert.equal(processHash(5), "#/processes/5");
 });
 

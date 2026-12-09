@@ -38,3 +38,25 @@ export function smallRevision(symbols, edges, entry, exception = "") {
     provenance: {},
   };
 }
+
+/**
+ * Builds a run record over a revision: one trace row per symbol, each with the edge to the next symbol carrying the context of the matching transition.
+ * @param revision The revision read the run is laid over.
+ * @param symbols The step symbols the run visited, in order.
+ * @param extra Fields that replace those of the record.
+ */
+export function runOver(revision, symbols, extra = {}) {
+  const node = (symbol) => revision.provenance[symbol].node;
+  const trace = symbols.map((symbol, i) => {
+    const next = symbols[i + 1];
+    const row = { ordinal: i + 1, stepId: node(symbol), key: symbol, kind: "action", outcome: next ? "completed" : "returned", elapsedMs: 5, context: [], offered: [] };
+    if (next) {
+      const t = revision.blueprint.edges.find((edge) => !edge.role && edge.from === symbol && edge.to === next);
+      row.edge = { sourceId: node(symbol), targetId: node(next), linkType: "U", context: JSON.stringify({ name: t && t.name, when: t && t.when, default: t && t.default }) };
+    }
+    return row;
+  });
+  return { runId: "run1", process: { id: revision.process.id, name: revision.process.name, hash: revision.process.hash }, via: "workflow", startedAt: "2026-12-02T09:07:00Z", elapsedMs: 900, status: "completed", arguments: {}, output: {}, trace, ...extra };
+}
+
+export const GANGOLF_TOOL_RUN = ["recall_context", "assess_situation", "execute_tool", "refresh_context", "assess_again", "execute_tool", "refresh_context", "assess_again", "load_persona", "compose_response", "check_draft", "return_draft"];

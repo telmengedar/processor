@@ -20,6 +20,9 @@
   --edge-when: #1f5fd1;
   --selected: #fff3cf;
   --uses: #e3edff;
+  --run: #0a6b66;
+  --run-text: #ffffff;
+  --visited: #dcf3f0;
   --mono: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
 }
 
@@ -45,6 +48,9 @@
     --edge-when: #6ea0ff;
     --selected: #3b3320;
     --uses: #1d2c4a;
+    --run: #4fd1c5;
+    --run-text: #08201d;
+    --visited: #143532;
   }
 }
 
@@ -143,21 +149,21 @@ td.num { font-family: var(--mono); }
 .graph-tools .muted { font-size: 12px; }
 .graph-tools .hint { margin-left: auto; }
 .zoom-readout { font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; }
-.graph-view { flex: 1; min-height: 0; overflow: hidden; touch-action: none; cursor: grab; }
+.graph-view { flex: 1; min-height: 0; overflow: hidden; touch-action: none; cursor: grab; position: relative; }
 .graph-view.panning { cursor: grabbing; }
-.graph-view svg { display: block; width: 100%; height: 100%; }
+.graph-view svg { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
 
 .node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
 .node:hover rect { stroke: var(--accent); }
 .node .title { font-weight: 700; font-size: 16px; fill: var(--text); }
-.node .kind { font-size: 12.5px; fill: var(--muted); }
+.node .kind { font-size: 14.5px; fill: var(--muted); }
 .node.entry rect { stroke: var(--entry); stroke-width: 2.5; }
 .node.exception rect { stroke: var(--exception); stroke-width: 2.5; stroke-dasharray: 6 3; }
 .node.uses rect { fill: var(--uses); stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 7 4; }
 .node.selected rect { fill: var(--selected); stroke: var(--accent); stroke-width: 3; }
 .node:focus-visible { outline: none; }
 .node:focus-visible rect { stroke: var(--focus); stroke-width: 4; }
-.node .tag { font-size: 11px; font-weight: 700; }
+.node .tag { font-size: 15px; font-weight: 700; }
 .node.entry .tag { fill: var(--entry); }
 .node.exception .tag { fill: var(--exception); }
 
@@ -166,10 +172,10 @@ td.num { font-family: var(--mono); }
 .edge.default path { stroke: var(--edge-default); stroke-dasharray: 5 4; }
 .edge.back path { stroke: var(--edge-back); stroke-width: 2; }
 .edge.cross path { stroke-dasharray: 2 4; }
-.edge text { font-size: 13px; fill: var(--muted); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.edge text { font-size: 15px; fill: var(--muted); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
 .edge.back text { fill: var(--edge-back); }
 .marker-fill { fill: var(--edge); }
-.lane-label { font-size: 13px; font-weight: 700; fill: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.lane-label { font-size: 15px; font-weight: 700; fill: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
 .lane-band { fill: var(--surface-2); opacity: 0.5; }
 
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; }
@@ -241,3 +247,78 @@ code.lead { margin-left: 8px; }
 .panel dd code, .panel dd { overflow-wrap: anywhere; }
 .panel td { overflow-wrap: anywhere; }
 button.link { border: 0; background: transparent; color: var(--accent); text-decoration: underline; padding: 0; border-radius: 3px; }
+
+.visits, .end-tag, .loop-tag { display: none; }
+.node.visited .visits, .node.ended .end-tag, .node.failed .end-tag, .edge.taken .loop-tag { display: inline; }
+.node .visits rect { fill: var(--run); stroke: none; }
+.visit-count { fill: var(--run-text); font-size: 15px; font-weight: 700; }
+.end-tag { font-size: 15px; font-weight: 700; fill: var(--run); }
+.node.failed .end-tag { fill: var(--bad); }
+.loop-tag { font-size: 15px; font-weight: 700; fill: var(--run); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.overlaid .node:not(.visited) > rect { fill: none; stroke-dasharray: 5 4; }
+.overlaid .node:not(.visited) .title, .overlaid .node:not(.visited) .kind { fill: var(--muted); }
+.overlaid .node.visited > rect { fill: var(--visited); stroke: var(--run); stroke-width: 2.5; }
+.overlaid .node.visited.entry > rect { stroke: var(--entry); }
+.overlaid .node.visited.exception > rect { stroke: var(--exception); }
+.overlaid .node.ended > rect { stroke-width: 4.5; }
+.overlaid .node.failed > rect { stroke: var(--bad); stroke-width: 4.5; }
+.overlaid .node.selected > rect { fill: var(--selected); stroke: var(--accent); stroke-width: 4; }
+.overlaid .edge:not(.taken) path { opacity: 0.45; }
+.overlaid .edge.taken path { stroke: var(--run); stroke-width: 3.2; stroke-dasharray: none; }
+.overlaid .edge.taken.back path { stroke-dasharray: 12 5; }
+.overlaid .edge.taken.current path { stroke: var(--accent); stroke-width: 5; }
+.overlaid .edge.taken text { fill: var(--text); font-weight: 700; }
+.overlay-box { margin: 8px 0; }
+.run-pick { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.run-pick select { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; max-width: 100%; }
+.overlay-report p { margin: 4px 0; }
+.overlay-info .summary { margin: 6px 0; }
+.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0; padding: 0; color: var(--muted); font-size: 13px; }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { display: inline-block; width: 22px; height: 12px; border: 2px solid var(--border); border-radius: 4px; background: var(--surface); }
+.swatch.visited { background: var(--visited); border-color: var(--run); }
+.swatch.taken { height: 0; border-width: 3px 0 0; border-color: var(--run); border-radius: 0; }
+.swatch.loop { height: 0; border-width: 3px 0 0; border-style: dashed; border-color: var(--run); border-radius: 0; }
+.swatch.ended { border-color: var(--run); border-width: 4px; }
+.swatch.failed { border-color: var(--bad); border-width: 4px; }
+.swatch.unvisited { background: none; border-style: dashed; }
+.taken-list { margin: 4px 0; padding-left: 20px; columns: 2; font-family: var(--mono); font-size: 13px; }
+.marker-fill.run { fill: var(--run); }
+
+.run-workspace { --work-h: calc(100vh - 136px); display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 22vw, 340px) clamp(340px, 27vw, 460px); gap: 12px; align-items: start; margin-top: 6px; }
+.run-workspace > * { min-width: 0; max-height: var(--work-h); }
+.run-graph { display: flex; flex-direction: column; }
+.run-graph-view { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+.run-graph h2, .trace-pane h2 { margin: 0 0 4px; font-size: 15px; }
+.graph-wrap.compact { height: auto; min-height: 0; flex: 0 1 auto; }
+.graph-wrap.compact .graph-view { flex: 0 1 calc(var(--drawing-height) + 2px); min-height: 160px; }
+.graph-wrap.compact .graph-tools { padding: 4px 6px; }
+.trace-pane { display: flex; flex-direction: column; }
+.trace-scroll { overflow: auto; min-height: 0; border: 1px solid var(--border); border-radius: 6px; position: relative; }
+.trace-scroll table.trace { border: 0; }
+.trace-scroll th { position: sticky; top: 0; z-index: 1; }
+.trace-scroll tbody tr { scroll-margin-top: 36px; }
+table.trace.compact th:nth-child(3), table.trace.compact td:nth-child(3), table.trace.compact th:nth-child(4), table.trace.compact td:nth-child(4), table.trace.compact th:nth-child(5), table.trace.compact td:nth-child(5), table.trace.compact th:nth-child(7), table.trace.compact td:nth-child(7) { display: none; }
+table.trace.compact th, table.trace.compact td { padding: 5px 8px; }
+.run-panel { overflow: auto; }
+@media (max-width: 1100px) {
+  .run-workspace { grid-template-columns: minmax(0, 1fr); }
+  .run-workspace > * { max-height: none; }
+  .graph-wrap.compact .graph-view { flex-basis: 420px; }
+  .run-panel { overflow: visible; }
+}
+.overlay-info { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; position: relative; }
+.overlay-info .summary { flex: 1 1 auto; margin: 2px 0; }
+.overlay-info .legend { flex-basis: 100%; }
+.row-failed { display: none; }
+table.trace.compact .row-failed { display: inline-block; }
+.overlay-info > p.muted { flex-basis: 100%; margin: 2px 0; }
+.taken-details { margin: 0 0 0 auto; }
+.taken-details summary { cursor: pointer; color: var(--muted); white-space: nowrap; }
+.graph-tools { position: relative; }
+.pick-status { min-height: 22px; margin: 2px 0; font-size: 13px; }
+.run-graph > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.taken-details[open] > ul, .taken-details[open] > p { position: absolute; left: 0; right: 0; top: 100%; z-index: 4; margin: 2px 0 0; padding: 8px 12px 8px 28px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.overlay-report .taken-details { margin: 4px 0; }
+.overlay-report .taken-details[open] > ul, .overlay-report .taken-details[open] > p { position: static; border: 0; padding: 4px 0 4px 20px; }
+.overlay-info .summary b { font-size: 14px; }

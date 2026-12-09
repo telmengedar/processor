@@ -26,7 +26,7 @@ export function parseRoute(hash) {
   const select = params.get("select") || "";
   if (parts.length === 0 || (parts.length === 1 && parts[0] === "processes")) return { name: "processes" };
   if (parts[0] === "processes" && /^[1-9]\d*$/.test(parts[1] || "")) {
-    if (parts.length === 2) return { name: "process", id: parts[1], select };
+    if (parts.length === 2) return { name: "process", id: parts[1], select, run: params.get("run") || "" };
     if (parts.length === 3 && parts[2] === "runs") return { name: "runs", id: parts[1], ...runFilter(params) };
   }
   if (parts.length === 1 && parts[0] === "runs") return { name: "runs", id: "", ...runFilter(params) };
@@ -35,13 +35,18 @@ export function parseRoute(hash) {
 }
 
 /**
- * Builds the hash for the process view, optionally with a selected symbol.
+ * Builds the hash for the process view, optionally with a selected symbol and a run laid over the graph.
  * @param id The process id.
  * @param select The symbol to select, empty for none.
+ * @param overlay The run to lay over the graph; an empty run is left out.
  */
-export function processHash(id, select = "") {
+export function processHash(id, select = "", overlay = {}) {
   const base = `#/processes/${id}`;
-  return select ? `${base}?select=${encodeURIComponent(select)}` : base;
+  const params = new URLSearchParams();
+  if (select) params.set("select", select);
+  if (overlay.run) params.set("run", overlay.run);
+  const query = params.toString();
+  return query ? `${base}?${query}` : base;
 }
 
 /**

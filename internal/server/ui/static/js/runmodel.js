@@ -165,3 +165,11 @@ export function cutFirst(context) {
 export function rangeError(from, to) {
   return from && to && to < from ? "The To date is before the From date; pick a To date on or after the From date." : "";
 }
+
+/**
+ * Fills the lists a trace row may omit so the views can read every row the same way.
+ * @param fetched The run record as the API returned it.
+ */
+export function normaliseRun(fetched) {
+  return { ...fetched, trace: (fetched.trace || []).map((row) => ({ ...row, context: row.context || [], offered: row.offered || [] })) };
+}

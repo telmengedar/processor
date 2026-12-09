@@ -2,7 +2,7 @@
 export const TITLE_PX = 16;
 
 /** The smallest height in pixels Fit may shrink a step name to. */
-export const MIN_NAME_PX = 10;
+export const MIN_NAME_PX = 11;
 
 /** The smallest zoom the graph viewport allows. */
 export const MIN_SCALE = 0.2;

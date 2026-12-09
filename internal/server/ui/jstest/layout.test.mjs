@@ -151,3 +151,61 @@ test("several long transitions each get their own channel inside the drawing", (
   for (const x of channels) assert.ok(x >= 0 && x < left, `channel ${x}`);
   for (const edge of result.edges) for (const [x] of edge.points) assert.ok(x >= 0, `${edge.from}->${edge.to}`);
 });
+
+const RETRY = [["initialize", "attempt"], ["attempt", "check"], ["check", "retry"], ["retry", "attempt"], ["check", "finish"]];
+
+function touches(points, box) {
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const [x1, y1] = points[i];
+    const [x2, y2] = points[i + 1];
+    const [left, right, top, bottom] = [Math.min(x1, x2), Math.max(x1, x2), Math.min(y1, y2), Math.max(y1, y2)];
+    if (right >= box.x && left <= box.x + box.w && bottom >= box.y && top <= box.y + box.h) return true;
+  }
+  return false;
+}
+
+test("a loop-back leaves and enters by the side of its two steps and touches no other box, on the retry and Gangolf shapes", () => {
+  const retry = run(smallRevision(["initialize", "attempt", "check", "retry", "finish"], RETRY, "initialize")).result;
+  const loop = retry.edges.find((edge) => edge.from === "retry" && edge.to === "attempt");
+  assert.equal(loop.back, true);
+  assert.equal(loop.side, "left", "finish shares the row of retry on the right, so the return goes left");
+  assert.equal(loop.points.length, 4);
+  const gangolf = run(gangolfRevision()).result;
+  const tool = gangolf.edges.find((edge) => edge.from === "assess_again" && edge.to === "execute_tool");
+  assert.equal(tool.side, "right");
+  for (const [result, edge] of [[retry, loop], [gangolf, tool]]) {
+    const [from, to] = [result.nodes[edge.from], result.nodes[edge.to]];
+    const others = Object.values(result.nodes).filter((node) => node !== from && node !== to);
+    for (const box of others) assert.equal(touches(edge.points, box), false, `${edge.from}->${edge.to} touches ${box.symbol}`);
+    const [start, end] = [edge.points[0], edge.points[edge.points.length - 1]];
+    const edgeX = edge.side === "right" ? (box) => box.x + box.w : (box) => box.x;
+    assert.deepEqual([start[0], start[1]], [edgeX(from), from.y + from.h / 2]);
+    assert.deepEqual([end[0], end[1]], [edgeX(to), to.y + to.h / 2]);
+    const channel = edge.points[1][0];
+    const all = Object.values(result.nodes);
+    if (edge.side === "right") assert.ok(channel > Math.max(...all.map((box) => box.x + box.w)));
+    else assert.ok(channel < Math.min(...all.map((box) => box.x)));
+    assert.ok(channel >= 0 && channel <= result.width);
+  }
+});
+
+test("the label room of a side loop lies inside the drawing", () => {
+  const retry = run(smallRevision(["initialize", "attempt", "check", "retry", "finish"], RETRY, "initialize")).result;
+  const loop = retry.edges.find((edge) => edge.back);
+  assert.ok(loop.labelAt[0] + 120 <= Math.min(...Object.values(retry.nodes).map((box) => box.x)) + 1);
+  const gangolf = run(gangolfRevision()).result;
+  const tool = gangolf.edges.find((edge) => edge.back);
+  assert.ok(tool.labelAt[0] + 120 <= gangolf.width);
+});
+
+test("a loop-back whose steps have neighbours on both sides falls back to the gap route, still clear of every box", () => {
+  const revision = smallRevision(["a", "b", "c", "d", "e", "f", "h"], [["a", "b"], ["a", "c"], ["a", "d"], ["b", "e"], ["c", "f"], ["d", "h"], ["f", "a"]], "a");
+  const { result } = run(revision);
+  const back = result.edges.find((edge) => edge.from === "f" && edge.to === "a");
+  assert.equal(back.back, true);
+  assert.equal(back.side, undefined);
+  assert.equal(back.points.length, 6);
+  for (const box of Object.values(result.nodes).filter((node) => node.symbol !== "f" && node.symbol !== "a")) {
+    assert.equal(touches(back.points.slice(1, -1), box), false, `touches ${box.symbol}`);
+  }
+});

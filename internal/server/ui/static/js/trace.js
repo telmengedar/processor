@@ -23,7 +23,7 @@ export function traceRow(row, story, select) {
     "tr",
     { "data-ordinal": String(row.ordinal), class: story.next && story.next.loopBack ? "loopback" : "", onclick: () => select(row.ordinal, "row") },
     h("td", { class: "num" }, h("button", { type: "button", "aria-pressed": "false", "aria-label": `Step ${row.ordinal}, ${row.key}` }, String(row.ordinal))),
-    h("td", {}, row.key, story.visits > 1 ? h("span", { class: "visit" }, `${ordinalWord(story.visit)} visit`) : null, row.exception ? badge("exception", "bad lead") : null),
+    h("td", {}, row.key, story.visits > 1 ? h("span", { class: "visit" }, `${ordinalWord(story.visit)} visit`) : null, row.exception ? badge("exception", "bad lead") : null, row.error ? badge("failed", "bad lead row-failed") : null),
     h("td", {}, row.kind),
     h("td", {}, h("span", { class: row.error ? "mismatch" : "" }, row.outcome), row.error ? h("code", { class: "lead" }, row.error.code) : null),
     h("td", { class: "num" }, formatElapsed(row.elapsedMs)),
