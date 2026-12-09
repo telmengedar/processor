@@ -41,6 +41,10 @@ test("the verdict lets a run through only when the revision is loadable, of the 
   assert.match(changed.message, /The process has changed since this run/);
   assert.match(changed.message, /ffffffffff/);
   assert.match(changed.message, /abc/);
+  const shared = "sha256:" + "a".repeat(20);
+  const twins = overlayVerdict({ revision: { ...revision, process: { ...revision.process, hash: shared + "1" } }, failure: null, record: { ...record, process: { ...record.process, hash: shared + "2" } } });
+  assert.equal(twins.code, "hash-mismatch");
+  assert.ok(twins.message.includes(`hash ${shared}2, but this process now has ${shared}1.`));
   const none = overlayVerdict({ revision, failure: null, record: { ...record, process: { ...record.process, hash: "" } } });
   assert.equal(none.code, "no-hash");
   assert.equal(overlayVerdict({ revision, failure: null, record: { ...record, process: { ...record.process, id: 8 } } }).code, "other-process");
@@ -217,13 +221,35 @@ test("an unreadable revision and a trace with a foreign step each give a notice 
   assert.match(text(refused), /step 424242 \(recall_context\), which this revision does not contain/);
 });
 
-test("Escape on the graph clears the selection on both sides", async () => {
+test("Escape on the graph clears the selection on both sides and the status line", async () => {
   const { revision } = modelOf();
-  const view = await runView({ client: clientFor(revision, runOver(revision, GANGOLF_TOOL_RUN)) }, { runId: "run1", step: "3" });
+  const view = await runView({ client: clientFor(revision, runOver(revision, GANGOLF_TOOL_RUN)) }, { runId: "run1", step: "" });
+  nodeOf(view, "execute_tool").click();
   assert.deepEqual(selectedRow(view), ["3"]);
+  assert.equal(statusOf(view), "execute_tool: 1st of 2 visits, trace step 3.");
   findAll(view, (n) => n.classes.has("run-workspace"))[0].press("Escape");
   assert.deepEqual(selectedRow(view), []);
   assert.deepEqual(selectedNodes(view), []);
+  assert.equal(statusOf(view), "");
+});
+
+const endTagOf = (view, symbol) => text(findAll(nodeOf(view, symbol), (n) => n.classes.has("end-tag"))[0]);
+
+test("the end tag on the graph reads FAILED on the failing step, ENDED on a completed run and ENDED ? on any other status", async () => {
+  const { revision } = modelOf();
+  const steps = ["recall_context", "assess_situation"];
+  const open = (record) => runView({ client: clientFor(revision, record) }, { runId: "run1", step: "" });
+  const failing = runOver(revision, steps, { status: "failed" });
+  failing.trace[1].error = { code: "model_failed", message: "m" };
+  const failed = await open(failing);
+  assert.equal(endTagOf(failed, "assess_situation"), "FAILED");
+  assert.equal(endTagOf(failed, "recall_context"), "");
+  const completed = await open(runOver(revision, steps, { status: "completed" }));
+  assert.equal(endTagOf(completed, "assess_situation"), "ENDED");
+  for (const status of ["", "failed", "running"]) {
+    const other = await open(runOver(revision, steps, { status }));
+    assert.equal(endTagOf(other, "assess_situation"), "ENDED ?", status);
+  }
 });
 
 function runsOf(revision, ids) {
