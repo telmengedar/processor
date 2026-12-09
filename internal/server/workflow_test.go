@@ -78,6 +78,25 @@ func (g *workflowGraph) ListProcesses(_ context.Context, q workflow.ProcessQuery
 	return g.rows, g.err
 }
 
+func (g *workflowGraph) FirstLinked(_ context.Context, nodeType string, linked int64) (workflow.LinkedNode, bool, error) {
+	g.calls++
+	var found workflow.LinkedNode
+	var ok bool
+	for _, e := range g.edges {
+		other := int64(0)
+		switch linked {
+		case e.Source:
+			other = e.Target
+		case e.Target:
+			other = e.Source
+		}
+		if other != 0 && g.nodes[other].Type == nodeType && (!ok || other < found.ID) {
+			found, ok = workflow.LinkedNode{ID: other, Content: g.nodes[other].Content}, true
+		}
+	}
+	return found, ok, nil
+}
+
 const workflowToken = "fixture-workflow-credential"
 
 func composed(g *workflowGraph, token string, runs *workflow.Runs, turn *loop.Turn, engines ...*process.Engine) http.Handler {

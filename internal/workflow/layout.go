@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 
 	"github.com/telmengedar/processor/internal/process"
 )
@@ -28,31 +27,18 @@ type layoutBody struct {
 }
 
 func (r *Reader) layoutNode(ctx context.Context, revision int64) (layoutBody, int64, error) {
-	edges, err := r.Graph.Links(ctx, revision)
+	node, found, err := r.Lister.FirstLinked(ctx, LayoutNodeType, revision)
 	if err != nil {
 		return layoutBody{}, 0, ErrGraphUnavailable
 	}
-	var sources []int64
-	for _, edge := range edges {
-		if edge.Target == revision && edge.Context == layoutVerb {
-			sources = append(sources, edge.Source)
-		}
+	if !found {
+		return layoutBody{}, 0, nil
 	}
-	slices.Sort(sources)
-	for _, id := range sources {
-		node, found, err := r.Graph.Node(ctx, id, nil)
-		if err != nil {
-			return layoutBody{}, 0, ErrGraphUnavailable
-		}
-		if found && node.Type == LayoutNodeType {
-			var body layoutBody
-			if json.Unmarshal([]byte(node.Content), &body) != nil || body.Version != layoutVersion {
-				body = layoutBody{}
-			}
-			return body, id, nil
-		}
+	var body layoutBody
+	if json.Unmarshal([]byte(node.Content), &body) != nil || body.Version != layoutVersion {
+		body = layoutBody{}
 	}
-	return layoutBody{}, 0, nil
+	return body, node.ID, nil
 }
 
 func (r *Reader) placed(ctx context.Context, revision int64) (map[int64]process.Position, error) {

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/workflow"
 )
@@ -464,69 +463,26 @@ func TestTheRunListDropsARowThatIsNotARunRecordEvenWhenTheStoreReturnsALayoutBod
 	}
 }
 
-type faultyLookups struct {
-	*loopGraph
-	linksOf int64
-	nodeOf  int64
-}
-
-func (g *faultyLookups) Links(ctx context.Context, id int64) ([]process.Edge, error) {
-	if id == g.linksOf {
-		return nil, errors.New("outage")
-	}
-	return g.loopGraph.Links(ctx, id)
-}
-
-func (g *faultyLookups) Node(ctx context.Context, id int64, f loop.Filter) (loop.Anchor, bool, error) {
-	if id == g.nodeOf {
-		return loop.Anchor{}, false, errors.New("outage")
-	}
-	return g.loopGraph.Node(ctx, id, f)
-}
-
 func TestALayoutLookupThatFailsIsAnOutageNeverAnAbsenceOfPositions(t *testing.T) {
 	t.Parallel()
-	g := &faultyLookups{loopGraph: newLoopGraph()}
-	loops := workflow.NewLoops(g, &workflow.Reader{Graph: g, Lister: g}, loopRoot)
-	reader := &workflow.Reader{Graph: g, Lister: g}
-	created := createLoop(t, loops, "Chat", retryBlueprint(t))
-	id := created.Revision.ID
-	if _, err := loops.SetLayout(context.Background(), id, layoutOf(map[string]process.Position{"attempt": {X: 1, Y: 2}})); err != nil {
+	f := newLookupFixture(t)
+	id := f.created.Revision.ID
+	if _, err := f.loops.SetLayout(context.Background(), id, layoutOf(map[string]process.Position{"attempt": {X: 1, Y: 2}})); err != nil {
 		t.Fatal(err)
 	}
-	var layoutID int64
-	nodes, _ := g.snapshot()
-	for nodeID, n := range nodes {
-		if n.Type == workflow.LayoutNodeType {
-			layoutID = nodeID
-		}
+	if placed := f.placed(t); len(placed) != 1 || len(f.g.layoutIDs()) != 1 {
+		t.Fatalf("scenario broken: %v placed with layout nodes %v", placed, f.g.layoutIDs())
 	}
-	read, err := reader.Revision(context.Background(), id)
-	placed := 0
-	for _, node := range read.Blueprint.Nodes {
-		if node.Position != nil {
-			placed++
-		}
+	nodesBefore, edgesBefore := f.g.snapshot()
+	f.g.failList = true
+	if _, err := f.reader.Revision(context.Background(), id); !errors.Is(err, workflow.ErrGraphUnavailable) {
+		t.Errorf("a failed lookup read as %v", err)
 	}
-	if err != nil || placed != 1 || layoutID == 0 {
-		t.Fatalf("scenario broken: %v with %d placed nodes and layout node %d", err, placed, layoutID)
+	if _, err := f.loops.SetLayout(context.Background(), id, layoutOf(map[string]process.Position{"check": {X: 1, Y: 1}})); !errors.Is(err, workflow.ErrGraphUnavailable) {
+		t.Errorf("a failed lookup on a write answered %v", err)
 	}
-	before, _ := g.snapshot()
-	g.linksOf = id
-	if _, err := reader.Revision(context.Background(), id); !errors.Is(err, workflow.ErrGraphUnavailable) {
-		t.Errorf("a failed link lookup read as %v", err)
-	}
-	if _, err := loops.SetLayout(context.Background(), id, layoutOf(map[string]process.Position{"check": {X: 1, Y: 1}})); !errors.Is(err, workflow.ErrGraphUnavailable) {
-		t.Errorf("a failed link lookup on a write answered %v", err)
-	}
-	g.linksOf, g.nodeOf = 0, layoutID
-	if _, err := reader.Revision(context.Background(), id); !errors.Is(err, workflow.ErrGraphUnavailable) {
-		t.Errorf("a failed layout node read answered %v", err)
-	}
-	if _, err := loops.SetLayout(context.Background(), id, layoutOf(map[string]process.Position{"check": {X: 1, Y: 1}})); !errors.Is(err, workflow.ErrGraphUnavailable) {
-		t.Errorf("a failed layout node read on a write answered %v", err)
-	}
-	if after, _ := g.snapshot(); !maps.Equal(before, after) {
+	nodesAfter, edgesAfter := f.g.snapshot()
+	if !maps.Equal(nodesBefore, nodesAfter) || !slices.Equal(edgesBefore, edgesAfter) {
 		t.Error("a failed lookup was followed by a write")
 	}
 }

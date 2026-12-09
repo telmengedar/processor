@@ -43,9 +43,16 @@ type ProcessPage struct {
 	Continue *int
 }
 
-// ProcessLister lists process nodes visible to the configured graph principal.
+// LinkedNode is one node the graph lists beside another, with its body.
+type LinkedNode struct {
+	ID      int64
+	Content string
+}
+
+// ProcessLister lists process nodes visible to the configured graph principal and finds the lowest-id node of a type linked to a node.
 type ProcessLister interface {
 	ListProcesses(context.Context, ProcessQuery) (ProcessPage, error)
+	FirstLinked(ctx context.Context, nodeType string, linked int64) (LinkedNode, bool, error)
 }
 
 // ProcessSummary is one row of the process list.
