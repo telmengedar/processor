@@ -103,6 +103,28 @@ func run(human io.Writer) int {
 		return 1
 	}
 
+	operatorProfile, operatorToken, operatorEnabled, operatorErr := boot.LoadOperator()
+	if operatorErr != nil {
+		logger.Error("operator configuration unavailable")
+		return 1
+	}
+	if operatorEnabled && operatorProfile.Model != modelCfg.ID {
+		logger.Error("operator model differs from configured model")
+		return 1
+	}
+
+	workflowToken, err := boot.LoadWorkflow()
+	if err != nil {
+		logger.Error("boot configuration", "error", err)
+		return 1
+	}
+
+	workflowRoot, err := boot.LoadWorkflowRoot()
+	if err != nil {
+		logger.Error("boot configuration", "error", err)
+		return 1
+	}
+
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		logger.Error("listen", "addr", addr, "error", err)
@@ -142,31 +164,12 @@ func run(human io.Writer) int {
 	fillPort.Start(ctx)
 
 	engine := &process.Engine{Graph: graph, Model: model.(completion.Model)}
-	operatorProfile, operatorToken, operatorEnabled, operatorErr := boot.LoadOperator()
-	if operatorErr != nil {
-		logger.Error("operator configuration unavailable")
-		return 1
-	}
 	if operatorEnabled {
-		if operatorProfile.Model != modelCfg.ID {
-			logger.Error("operator model differs from configured model")
-			return 1
-		}
 		engine.Operator, operatorErr = process.NewOperator(ctx, engine, graph, operatorProfile, operatorToken)
 		if operatorErr != nil {
 			logger.Error("operator profile qualification failed")
 			return 1
 		}
-	}
-	workflowToken, workflowErr := boot.LoadWorkflow()
-	if workflowErr != nil {
-		logger.Error("boot configuration", "error", workflowErr)
-		return 1
-	}
-	workflowRoot, workflowErr := boot.LoadWorkflowRoot()
-	if workflowErr != nil {
-		logger.Error("boot configuration", "error", workflowErr)
-		return 1
 	}
 	var runs *workflow.Runs
 	if workflowRoot > 0 {

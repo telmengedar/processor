@@ -1,0 +1,57 @@
+# Fast unit-test CI: build, vet, Go unit tests, UI JS tests.
+# Standing rule (DiVoid #39820): per-push CI runs fast unit tests only. No
+# browser, e2e, Docker build, model call or running-server smoke step belongs
+# here, and no single test may exceed 5 s.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      # Several internal/process tests run a python3 subprocess; ubuntu-latest
+      # ships python3, and this step fails loudly if that ever stops being true.
+      - name: Require python3
+        run: python3 --version
+
+      # -skip excludes the two tests that exceed the 5 s per-test ceiling
+      # (measured 6.1 s and 21 s on Linux). They stay runnable locally with a
+      # plain `go test ./...`. Anchored so no other test name can match.
+      - name: Go unit tests
+        run: >-
+          go test -count=1
+          -skip '^(TestSIGTERMDrainsAnInFlightRunInsteadOfDroppingIt|TestPositiveExperienceRejectsUncertainOrForeignEvidence)$'
+          ./...
+
+      - name: UI JS tests
+        run: node --test internal/server/ui/jstest/*.test.mjs
