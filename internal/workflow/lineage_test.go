@@ -464,3 +464,35 @@ func TestTheReaderOfTheLoopServiceReadsTheBodiesTheServiceWritesAndWithoutOneNoR
 		t.Fatalf("%+v %v", revision, err)
 	}
 }
+
+func TestListPastTheEndOfALoopAnswersAnEmptyPageWithoutAskingTheGraphForAnUnrestrictedListing(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	f := forkedLoopIn(t, g, "Chat")
+	g.rows = workflow.ProcessPage{Rows: []workflow.ProcessRow{{ID: 7, Name: "Unrelated"}, {ID: 8, Name: "Other"}}}
+	unrestricted, err := f.reader.List(context.Background(), workflow.ProcessQuery{Count: 5})
+	if err != nil || len(unrestricted.Processes) != 2 || g.calls["processes"] != 1 {
+		t.Fatalf("scenario broken: unrestricted listing %+v %v after %d graph listings", unrestricted, err, g.calls["processes"])
+	}
+	past, err := f.reader.List(context.Background(), workflow.ProcessQuery{Loop: f.loopID, Count: 5, Continue: 3})
+	if err != nil || past.Processes == nil || len(past.Processes) != 0 || past.Continue != nil {
+		t.Fatalf("a page past the end of the loop listed %+v %v", past, err)
+	}
+	if g.calls["processes"] != 1 {
+		t.Fatalf("a page past the end of the loop asked the graph for %d more listings", g.calls["processes"]-1)
+	}
+}
+
+func TestListStopsAtTheFirstRepeatedLoopCursorInsteadOfFollowingItUntilTheGraphFails(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	f := forkedLoopIn(t, g, "Chat")
+	g.stuck, g.pageCap, g.calls = true, 1, map[string]int{}
+	_, err := f.reader.List(context.Background(), workflow.ProcessQuery{Count: 1})
+	if !errors.Is(err, workflow.ErrGraphUnavailable) {
+		t.Fatalf("a loop listing cursor that does not advance: %v", err)
+	}
+	if g.calls["list"] < 2 || g.calls["list"] > 3 {
+		t.Fatalf("the loop listing was followed %d times, want the cursor refused on its first repeat", g.calls["list"])
+	}
+}

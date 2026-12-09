@@ -262,3 +262,23 @@ func TestAnUndecodableOrForeignVersionBodyOnTheLowestIdLayoutNodeReadsAsUnplaced
 		}
 	}
 }
+
+func TestAWriteOverTheLowestIdLayoutNodeWithAnUndecodableOrForeignVersionBodyReplacesThatBodyAndCreatesNoSecondNode(t *testing.T) {
+	t.Parallel()
+	for name, bad := range map[string]string{"undecodable": "not JSON", "other version": `{"version":2,"positions":{}}`} {
+		f := newLookupFixture(t)
+		node := f.layoutBody(t, bad)
+		if len(f.g.layoutIDs()) != 1 || len(f.placed(t)) != 0 {
+			t.Fatalf("%s: scenario broken, read %v with %d layout nodes", name, f.placed(t), len(f.g.layoutIDs()))
+		}
+		if _, err := f.loops.SetLayout(context.Background(), f.created.Revision.ID, layoutOf(map[string]process.Position{"attempt": {X: 4, Y: 5}})); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !slices.Equal(f.g.layoutIDs(), []int64{node}) || f.content(node) == bad {
+			t.Errorf("%s: layout nodes %v, body %q", name, f.g.layoutIDs(), f.content(node))
+		}
+		if placed := f.placed(t); len(placed) != 1 || placed["attempt"] != (process.Position{X: 4, Y: 5}) {
+			t.Errorf("%s: read %v", name, placed)
+		}
+	}
+}
