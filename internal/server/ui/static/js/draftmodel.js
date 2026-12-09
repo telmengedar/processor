@@ -131,16 +131,32 @@ export function fieldKey(symbol, field) {
   return `nodefield:${symbol}:${field}`;
 }
 
+/** The sentence shown under a field that is empty and waiting for its value. */
+export const EMPTY_HINT = 'Empty. Type the value, for example "high" (text in double quotes), 5, true, [1, 2] or {"name": "value"}.';
+
+const SHAPES = 'Write text in double quotes, like "high"; a number as 5; true or false; a list as [1, 2]; an object as {"name": "value"}.';
+
 /**
- * Reads the text of one body field: any JSON value.
+ * Names the element id of the control of one body field; the field name is percent-encoded so that any name yields an id that is safe inside a selector.
+ * @param field The body field name.
+ */
+export function fieldId(field) {
+  return `nf-${encodeURIComponent(field)}`;
+}
+
+/**
+ * Reads the text of one body field: any JSON value. Empty text is not an error but waits for a value; other text that is not JSON gets an explanation in plain words with an example.
  * @param text The edited text.
  */
 export function parseFieldText(text) {
-  if (text.trim() === "") return { ok: false, error: "Enter a value as JSON, or remove the field." };
+  const trimmed = text.trim();
+  if (trimmed === "") return { ok: false, empty: true, error: EMPTY_HINT };
   try {
     return { ok: true, value: JSON.parse(text) };
   } catch (error) {
-    return { ok: false, error: `Not valid JSON: ${error.message}` };
+    if (/^[A-Za-z][\w .-]{0,40}$/.test(trimmed)) return { ok: false, error: `Text must be written in double quotes. Type ${JSON.stringify(trimmed)} instead of ${trimmed}.` };
+    const at = /line (\d+) column (\d+)/.exec(error.message);
+    return { ok: false, error: `This is not a value the form can read. ${SHAPES}${at ? ` The mistake is near line ${at[1]}, column ${at[2]}.` : ""}` };
   }
 }
 

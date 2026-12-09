@@ -74,3 +74,12 @@ export function formOffered(catalogue, version, type) {
   if (type === "process-tool") return builtinsOf(catalogue, version) !== null;
   return false;
 }
+
+/**
+ * Tells whether the builtin a tool names cannot carry the memory field: memory is the authored placement of the memorize builtin and is refused on every other tool.
+ * @param body The body of a tool member.
+ */
+export function memoryNotAllowed(body) {
+  const name = body && typeof body.builtin === "string" ? body.builtin : "";
+  return name !== "" && name !== "memorize";
+}

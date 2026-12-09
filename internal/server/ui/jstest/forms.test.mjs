@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createClient } from "../static/js/api.js";
+import { ApiError, createClient } from "../static/js/api.js";
 import { findAll, installFakeDom } from "./fakedom.mjs";
 
 installFakeDom();
@@ -42,23 +42,25 @@ function loopRead() {
 
 function setup(over = {}) {
   const revision = over.revision || gangolfRevision();
-  const state = { validations: [], reads: { catalogue: 0 } };
+  const state = { validations: [], reads: { catalogue: 0 }, publishes: 0 };
   const client = {
     async catalogue() {
       state.reads.catalogue += 1;
       return over.catalogue || catalogue;
     },
     async loop() {
-      return loopRead();
+      return over.loop ? over.loop(state) : loopRead();
     },
-    async process() {
-      return revision;
+    async process(id) {
+      return over.process ? over.process(id) : revision;
     },
     async validate(blueprint) {
       state.validations.push(blueprint);
       return { valid: true, lint: [], warnings: [] };
     },
     async publish() {
+      state.publishes += 1;
+      if (over.publish) return over.publish();
       return { revision: { id: 99 } };
     },
   };
@@ -194,11 +196,17 @@ test("a required field that is not set is offered and added as an empty area tha
   assert.ok(area, "the output area opened");
   assert.equal(area.value, "");
   assert.equal(nodeOf(workingOf(env), "assess_situation").body.output, undefined, "nothing was written for the empty area");
-  assert.match(text(byId(env.view, "publish-reason")), /Fix the fields marked invalid first/);
-  assert.match(text(byId(env.view, "nf-output-error")), /Enter a value as JSON/);
+  assert.match(text(byId(env.view, "publish-reason")), /Fill in or remove the empty fields first/);
+  assert.doesNotMatch(text(byId(env.view, "publish-reason")), /invalid/);
+  assert.equal(byId(env.view, "nf-output-error").hidden, true, "an empty new field is not an error");
+  assert.match(text(byId(env.view, "nf-output-hint")), /^Empty\./);
+  assert.equal(byId(env.view, "nf-output-hint").hidden, false);
   assert.equal(focused(), area);
   typeInto(env.view, "nf-output", '{"reply": ');
-  assert.match(text(byId(env.view, "nf-output-error")), /Not valid JSON/);
+  assert.equal(byId(env.view, "nf-output-error").hidden, false);
+  assert.match(text(byId(env.view, "nf-output-error")), /not a value the form can read/);
+  assert.equal(byId(env.view, "nf-output-hint").hidden, true);
+  assert.match(text(byId(env.view, "publish-reason")), /Fix the fields marked invalid first/);
   typeInto(env.view, "nf-output", '{"reply": {"source": "transport", "path": "reply"}}');
   assert.equal(text(byId(env.view, "nf-output-error")), "");
   assert.deepEqual(nodeOf(workingOf(env), "assess_situation").body.output, { reply: { source: "transport", path: "reply" } });
@@ -332,19 +340,24 @@ test("typing a tool's name and description writes them, and the published schema
   typeInto(env.view, "nf-description", "Reads one node.");
   const edited = nodeOf(workingOf(env), "read").body;
   assert.deepEqual({ name: edited.name, description: edited.description }, { name: "read_one", description: "Reads one node." });
-  assert.equal(button(env.view, "Use the published schema"), undefined, "read_node publishes no schema");
+  assert.equal(findAll(env.view, (n) => n.tag === "button" && text(n).startsWith("Fill the schema")).length, 0, "read_node publishes no schema");
   choose(env.view, "nf-builtin", "ask");
   typeInto(env.view, "nf-schema", "{");
-  button(env.view, "Use the published schema").click();
+  button(env.view, "Fill the schema from ask").click();
   const ask = catalogue.builtinTools.find((tool) => tool.name === "ask");
   assert.deepEqual(nodeOf(workingOf(env), "read").body.schema, ask.schema);
   assert.equal(env.store.load(3).invalid["nodefield:read:schema"], undefined, "the schema's own pending text was replaced");
   assert.equal(focused(), byId(env.view, "nf-schema"));
+  assert.equal(button(env.view, "Fill the schema from ask"), undefined, "the button leaves once the schema is the builtin's");
+  assert.match(text(env.view), /The schema is the one ask comes with\./);
+  typeInto(env.view, "nf-schema", "{}");
+  assert.ok(button(env.view, "Fill the schema from ask"), "the button is offered again when the schema differs");
 });
 
-test("a tool field the form does not edit is listed under Other fields, and memory is added as an empty area", async () => {
+test("a tool field the form does not edit is listed under Other fields, and memory is added as an empty area for the builtin that carries it", async () => {
   const revision = gangolfRevision();
   nodeOf(revision.blueprint, "read").body.python = "print(1)";
+  nodeOf(revision.blueprint, "read").body.builtin = "memorize";
   const env = await open({ revision }, "read");
   assert.ok(headings(env.view).includes("Other fields"));
   assert.equal(byId(env.view, "nf-python").value, JSON.stringify("print(1)", null, 2));
@@ -451,4 +464,203 @@ test("the client reads the catalogue once per token, keeps no failed read and fo
   const verified = await checked.verify("three");
   assert.equal(await checked.catalogue(), verified, "the token check's answer is the one the pages share");
   assert.equal(calls.length, 4);
+});
+
+const gone = (view, field) => findAll(view, (n) => n.tag === "button" && text(n) === `Restore ${field}`)[0];
+const removeField = (view, field) => findAll(view, (n) => n.tag === "button" && n.getAttribute("aria-label") === `Remove field ${field}`)[0].click();
+
+function memoryTool() {
+  const revision = gangolfRevision();
+  const body = nodeOf(revision.blueprint, "read").body;
+  body.builtin = "memorize";
+  body.memory = { root: { nodeRef: "assessment_template" }, anchor: { nodeRef: "response_template" }, type: "note" };
+  return revision;
+}
+
+test("a removed field can be restored at the place it was, with its exact value, and the draft is unchanged again", async () => {
+  const env = await open();
+  const before = nodeOf(gangolfRevision().blueprint, "assess_situation").body;
+  removeField(env.view, "context");
+  assert.equal(byId(env.view, "nf-context"), undefined);
+  assert.ok(gone(env.view, "context"), "the way back is offered where the field was");
+  assert.equal(focused(), gone(env.view, "context"), "focus moved to the way back, not to the top of the page");
+  assert.match(text(env.view), /Unsaved draft · 1 change · based on r2/);
+  gone(env.view, "context").click();
+  assert.deepEqual(nodeOf(workingOf(env), "assess_situation").body, before);
+  assert.equal(gone(env.view, "context"), undefined);
+  assert.equal(focused(), byId(env.view, "nf-context"));
+  assert.match(text(env.view), /no changes yet/);
+  assert.equal(JSON.parse(byId(env.view, "nf-context").value).length, before.context.length);
+});
+
+test("a restore keeps the other changes of the draft and a tool field comes back the same way", async () => {
+  const env = await open({ revision: memoryTool() }, "read");
+  typeInto(env.view, "nf-name", "read_two");
+  const before = nodeOf(memoryTool().blueprint, "read").body.memory;
+  removeField(env.view, "memory");
+  assert.equal(nodeOf(workingOf(env), "read").body.memory, undefined);
+  assert.equal(focused(), gone(env.view, "memory"));
+  gone(env.view, "memory").click();
+  const body = nodeOf(workingOf(env), "read").body;
+  assert.deepEqual(body.memory, before);
+  assert.equal(body.name, "read_two", "the other edit stays");
+});
+
+test("a removed field is offered back only until the user leaves the step, and a removed pending text comes back as typed", async () => {
+  const env = await open();
+  button(env.view, "Add input").click();
+  typeInto(env.view, "nf-input", "{");
+  removeField(env.view, "input");
+  assert.ok(gone(env.view, "input"));
+  gone(env.view, "input").click();
+  assert.equal(byId(env.view, "nf-input").value, "{", "the typed text returned");
+  assert.equal(env.store.load(3).invalid["nodefield:assess_situation:input"], "{");
+  removeField(env.view, "context");
+  assert.ok(gone(env.view, "context"));
+  findAll(env.view, (n) => n.tag === "button" && n.dataset.symbol === "check_draft")[0].click();
+  findAll(env.view, (n) => n.tag === "button" && n.dataset.symbol === "assess_situation")[0].click();
+  assert.equal(gone(env.view, "context"), undefined, "the way back ended with the visit");
+  assert.equal(nodeOf(workingOf(env), "assess_situation").body.context, undefined, "the removal itself stays");
+});
+
+test("removing an empty new field offers nothing to restore", async () => {
+  const env = await open();
+  button(env.view, "Add model").click();
+  removeField(env.view, "model");
+  assert.equal(gone(env.view, "model"), undefined);
+});
+
+test("the tool panel names the fixed member name and the editable tool name apart, and says what each is for", async () => {
+  const env = await open({}, "read");
+  const terms = findAll(env.view, (n) => n.tag === "dt").map(text);
+  const labels = findAll(env.view, (n) => n.tag === "label").map(text);
+  assert.ok(terms.includes("Member name"));
+  assert.ok(labels.includes("Tool name"));
+  assert.equal(terms.includes("Name") || labels.includes("Name"), false, "no label says only Name");
+  assert.match(text(env.view), /The symbol, the node type and the member name are fixed in this editor\./);
+  assert.match(text(byId(env.view, "nf-name-explain")), /name the model uses to call this tool\. It is not the member name/);
+  assert.match(text(byId(env.view, "nf-description-explain")), /What the model is told/);
+  assert.equal(byId(env.view, "nf-name").value, "read_node");
+});
+
+test("a step panel says its key once, as fixed, and uses the same words as the summary", async () => {
+  const env = await open();
+  assert.match(text(env.view), /Member name/);
+  assert.match(text(env.view), /Step key assess_situation: fixed, it is the symbol above\./);
+});
+
+test("new fields are not errors until they hold text, and the errors explain what to type with an example", async () => {
+  const env = await open();
+  button(env.view, "Add thinking").click();
+  assert.equal(byId(env.view, "nf-thinking-error").hidden, true);
+  assert.equal(byId(env.view, "nf-thinking-hint").hidden, false);
+  typeInto(env.view, "nf-thinking", "high");
+  const message = text(byId(env.view, "nf-thinking-error"));
+  assert.equal(byId(env.view, "nf-thinking-error").hidden, false);
+  assert.match(message, /Text must be written in double quotes\. Type "high" instead of high\./);
+  assert.doesNotMatch(message, /Unexpected|JSON/);
+  typeInto(env.view, "nf-thinking", '{"a": 1,');
+  assert.match(text(byId(env.view, "nf-thinking-error")), /double quotes, like "high"; a number as 5; true or false; a list as \[1, 2\]; an object as \{"name": "value"\}/);
+  assert.doesNotMatch(text(byId(env.view, "nf-thinking-error")), /Unexpected|Expected/);
+  typeInto(env.view, "nf-thinking", "");
+  assert.equal(byId(env.view, "nf-thinking-error").hidden, true, "clearing the text returns to empty, not to an error");
+  assert.equal(byId(env.view, "nf-thinking-hint").hidden, false);
+  typeInto(env.view, "nf-thinking", '"high"');
+  assert.equal(nodeOf(workingOf(env), "assess_situation").body.thinking, "high");
+});
+
+test("the hold names empty fields only while every pending field is empty, and invalid text takes the usual reason", async () => {
+  const env = await open();
+  button(env.view, "Add model").click();
+  assert.match(text(byId(env.view, "publish-reason")), /Fill in or remove the empty fields first/);
+  assert.match(text(env.view), /Some new fields are still empty/);
+  button(env.view, "Add thinking").click();
+  typeInto(env.view, "nf-thinking", "{");
+  assert.match(text(byId(env.view, "publish-reason")), /Fix the fields marked invalid first/);
+  assert.match(text(env.view), /Some fields hold text that is not valid yet/);
+});
+
+test("a field the chosen builtin cannot carry moves under its own heading with a finding, and returns unchanged when the builtin takes it again", async () => {
+  const env = await open({ revision: memoryTool() }, "read");
+  const memory = nodeOf(memoryTool().blueprint, "read").body.memory;
+  assert.equal(headings(env.view).includes("Not allowed for recall"), false);
+  assert.match(text(env.view), /No findings for this node\./);
+  choose(env.view, "nf-builtin", "recall");
+  assert.ok(headings(env.view).includes("Not allowed for recall"));
+  assert.deepEqual(nodeOf(workingOf(env), "read").body.memory, memory, "the value is kept");
+  assert.ok(byId(env.view, "nf-memory"));
+  assert.doesNotMatch(text(env.view), /No findings for this node\./);
+  assert.match(text(env.view), /field_not_allowed: The field memory is not allowed for the builtin recall\. Remove it, or choose the memorize builtin\./);
+  assert.equal(button(env.view, "Add memory"), undefined);
+  choose(env.view, "nf-builtin", "memorize");
+  assert.equal(headings(env.view).includes("Not allowed for memorize"), false);
+  assert.match(text(env.view), /No findings for this node\./);
+  assert.deepEqual(JSON.parse(byId(env.view, "nf-memory").value), memory);
+  choose(env.view, "nf-builtin", "recall");
+  removeField(env.view, "memory");
+  assert.match(text(env.view), /No findings for this node\./);
+  assert.equal(headings(env.view).includes("Not allowed for recall"), false);
+});
+
+test("every pending field key gives a correct label and a control that takes focus, whatever the field name holds", async () => {
+  const env = await open();
+  button(env.view, "Edit as JSON").click();
+  const body = JSON.parse(byId(env.view, "body-edit").value);
+  body['a"b'] = 1;
+  body["x:y"] = 2;
+  typeInto(env.view, "body-edit", JSON.stringify(body));
+  button(env.view, "Edit as form").click();
+  for (const field of ['a"b', "x:y"]) typeInto(env.view, `nf-${encodeURIComponent(field)}`, "{");
+  const links = findAll(byId(env.view, "publish-reason"), (n) => n.tag === "button");
+  assert.deepEqual(links.map(text), ['assess_situation, field a"b', "assess_situation, field x:y"]);
+  for (const [i, field] of ['a"b', "x:y"].entries()) {
+    document.activeElement = null;
+    links[i].click();
+    assert.equal(focused().getAttribute("id"), `nf-${encodeURIComponent(field)}`);
+  }
+});
+
+function clashRevisions() {
+  const theirs = gangolfRevision();
+  nodeOf(theirs.blueprint, "assess_situation").body.exports = { other: { source: "argument", path: "other" } };
+  theirs.process = { id: 14, name: "r3", hash: "sha256:new" };
+  const moved = { ...loopRead(), current: { id: 14, name: "r3", hash: "sha256:new" }, history: [...loopRead().history, { revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }] };
+  return { theirs, moved };
+}
+
+test("the clash's edit control focuses the clashing field when the node is shown as a form", async () => {
+  const { theirs, moved } = clashRevisions();
+  const env = await open({ publish: async () => { throw new ApiError("conflict", 409, "revision_conflict", "moved", { current: 14 }); }, loop: (state) => (state.publishes > 0 ? moved : loopRead()), process: (id) => (id === 14 ? theirs : gangolfRevision()) });
+  typeInto(env.view, "nf-exports", JSON.stringify({ mine: { source: "argument", path: "mine" } }));
+  await env.queued.pop()();
+  await later();
+  button(env.view, "Publish…").click();
+  button(env.view, "Publish revision").click();
+  await later();
+  await later();
+  const edit = button(env.view, "Edit your value");
+  assert.ok(edit, "scenario: a node clash is open");
+  findAll(env.view, (n) => n.tag === "button" && n.dataset.symbol === "check_draft")[0].click();
+  document.activeElement = null;
+  edit.click();
+  assert.equal(focused().getAttribute("id"), "nf-exports");
+});
+
+test("a catalogue read refused with 401 ends the read-only view instead of hiding the badges", async () => {
+  const revision = gangolfRevision();
+  const client = { process: async () => revision, catalogue: async () => { throw new ApiError("unauthorized", 401, "unauthorized", "no"); }, loops: async () => ({ loops: [] }), runs: async () => ({ runs: [] }) };
+  await assert.rejects(processView({ client, fail: () => {}, live: () => true }, { id: "7", select: "", run: "" }), (e) => e instanceof ApiError && e.kind === "unauthorized");
+});
+
+test("removing a field that was only added queues a validation again, so publishing is not left waiting on one", async () => {
+  const env = await open();
+  button(env.view, "Add model").click();
+  env.queued.length = 0;
+  removeField(env.view, "model");
+  assert.equal(env.queued.length, 1, "a validation was queued");
+  const before = env.state.validations.length;
+  await env.queued.pop()();
+  await later();
+  assert.equal(env.state.validations.length, before + 1);
+  assert.doesNotMatch(text(byId(env.view, "publish-reason")), /Validate the current draft first|invalid/);
 });

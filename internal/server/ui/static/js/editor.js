@@ -1,6 +1,6 @@
 import { ApiError } from "./api.js";
 import { conflictPanel, proposalOf } from "./conflictpanel.js";
-import { changeSet, cloneBlueprint, editedSymbols, fieldKey, parseBody, parseFieldText, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withBodyField, withField, withMode, withTransitions } from "./draftmodel.js";
+import { changeSet, cloneBlueprint, editedSymbols, fieldId, fieldKey, parseBody, parseFieldText, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withBodyField, withField, withMode, withTransitions } from "./draftmodel.js";
 import { changeCount, hasWork } from "./draftstore.js";
 import { saveText } from "./download.js";
 import { h, mount } from "./dom.js";
@@ -21,6 +21,7 @@ import { toolFacts } from "./rules.js";
 const DEBOUNCE_MS = 800;
 const STEP_TYPE = "process-step";
 const INVALID_REASON = "Fix the fields marked invalid first.";
+const EMPTY_REASON = "Fill in or remove the empty fields first.";
 
 function defaultSchedule(run, ms) {
   const timer = setTimeout(run, ms);
@@ -79,7 +80,7 @@ export async function editorView(context, route) {
     draft = newDraft(loop, revision);
   }
 
-  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || "", busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: null, failure: null, landed: null, check: null, json: "" };
+  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || "", busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: null, failure: null, landed: null, check: null, json: "", removed: null };
   let cancelTimer = () => {};
   let drawn = null;
   let panel = null;
@@ -130,7 +131,7 @@ export async function editorView(context, route) {
     if (state.busy) return "A request is in flight.";
     if (state.stale) return "The loop moved on. Reapply your changes onto its current revision first.";
     if (state.landed) return "Your earlier publish probably landed. Discard this draft or check the loop first.";
-    if (pendingNow()) return INVALID_REASON;
+    if (pendingNow()) return onlyEmptyFields() ? EMPTY_REASON : INVALID_REASON;
     if (unresolved() > 0) return "Settle every clash first.";
     if (changesNow().length === 0) return "There is nothing to publish yet.";
     if (!state.validation || outdated()) return "Validate the current draft first.";
@@ -138,12 +139,16 @@ export async function editorView(context, route) {
     return "";
   }
 
+  function onlyEmptyFields() {
+    return Object.entries(draft.invalid).every(([key, text]) => key.startsWith("nodefield:") && text.trim() === "");
+  }
+
   function statusText() {
     if (state.busy === "publish") return "Publishing… waiting for the server. Your draft stays in this tab until it answers.";
     if (state.busy === "reapply") return "Reading the loop's new revision to reapply your changes…";
     if (state.busy === "reconcile") return "Checking whether your publish went through…";
     if (state.inFlight > 0) return "Validating…";
-    if (Object.keys(draft.invalid).length > 0) return "Some fields hold text that is not valid yet, so the draft cannot be validated.";
+    if (Object.keys(draft.invalid).length > 0) return onlyEmptyFields() ? "Some new fields are still empty, so the draft cannot be validated." : "Some fields hold text that is not valid yet, so the draft cannot be validated.";
     if (state.validateError) return state.validateError;
     if (!state.validation) return "Not validated yet.";
     if (outdated()) return "Checking your latest change…";
@@ -296,7 +301,7 @@ export async function editorView(context, route) {
       if (!parsed.ok) {
         draft.invalid[key] = text;
         pendingChange();
-        return parsed.error;
+        return parsed.empty ? "" : parsed.error;
       }
       delete draft.invalid[key];
       change(withBodyField(working(), symbol, field, parsed.value));
@@ -308,20 +313,40 @@ export async function editorView(context, route) {
     onFieldAdd(symbol, field) {
       draft.invalid[fieldKey(symbol, field)] = "";
       pendingChange();
-      drawPanel(`nf-${field}`);
+      drawPanel(fieldId(field));
     },
     onFieldRemove(symbol, field) {
       const node = working().nodes.find((n) => n.symbol === symbol);
-      const stay = node.type === STEP_TYPE ? "node-kind" : "nf-name";
-      delete draft.invalid[fieldKey(symbol, field)];
-      if (Object.hasOwn(node.body, field)) {
-        change(withBodyField(working(), symbol, field, undefined), { panel: true, focus: stay });
+      const key = fieldKey(symbol, field);
+      const had = Object.hasOwn(node.body, field);
+      const kept = { hadValue: had, value: had ? cloneBlueprint({ value: node.body[field] }).value : undefined, pending: draft.invalid[key] };
+      if (kept.hadValue || (kept.pending !== undefined && kept.pending.trim() !== "")) {
+        if (!state.removed || state.removed.symbol !== symbol) state.removed = { symbol, items: new Map() };
+        state.removed.items.set(field, kept);
+      }
+      const restore = state.removed && state.removed.items.has(field) ? `restore-${fieldId(field)}` : node.type === STEP_TYPE ? "node-kind" : "nf-name";
+      delete draft.invalid[key];
+      if (had) {
+        change(withBodyField(working(), symbol, field, undefined), { panel: true, focus: restore });
         return;
       }
       pendingChange();
       if (!pendingNow()) queueValidate();
-      drawPanel(stay);
+      drawPanel(restore);
     },
+    onFieldRestore(symbol, field) {
+      const kept = state.removed && state.removed.symbol === symbol ? state.removed.items.get(field) : null;
+      if (!kept) return;
+      state.removed.items.delete(field);
+      if (kept.pending !== undefined) draft.invalid[fieldKey(symbol, field)] = kept.pending;
+      if (kept.hadValue) {
+        change(withBodyField(working(), symbol, field, kept.value), { panel: true, focus: fieldId(field) });
+        return;
+      }
+      pendingChange();
+      drawPanel(fieldId(field));
+    },
+    bodyOf: (symbol) => working().nodes.find((n) => n.symbol === symbol).body,
     onBuiltin(symbol, name) {
       if (name === "") return;
       change(withBodyField(working(), symbol, "builtin", name), { panel: true, focus: "nf-builtin" });
@@ -331,7 +356,7 @@ export async function editorView(context, route) {
       const facts = toolFacts(catalogue, node.body);
       if (!facts || !facts.builtin.schema) return;
       delete draft.invalid[fieldKey(symbol, "schema")];
-      change(withBodyField(working(), symbol, "schema", cloneBlueprint(facts.builtin.schema)), { panel: true, focus: "nf-schema" });
+      change(withBodyField(working(), symbol, "schema", cloneBlueprint(facts.builtin.schema)), { panel: true, focus: fieldId("schema") });
     },
   };
 
@@ -393,7 +418,7 @@ export async function editorView(context, route) {
       mount(slots.panel, h("div", { class: "panel" }, h("h2", { tabindex: "-1" }, "Details"), h("p", { class: "muted" }, "Select a step or member to edit its body, prompt template or transitions.")));
       return;
     }
-    panel = editPanel({ entry, model, steps: stepSymbols(working()), rows: entry.isStep ? transitionRows(working(), entry.symbol) : [], mapped: mappedNow(), edited: editedNow, clashes: openClashesOf(entry.symbol), invalid: draft.invalid, disabled: setHeld(), catalogue, version: working().version, mode: modeStore.get(), handlers });
+    panel = editPanel({ entry, model, steps: stepSymbols(working()), rows: entry.isStep ? transitionRows(working(), entry.symbol) : [], mapped: mappedNow(), edited: editedNow, clashes: openClashesOf(entry.symbol), invalid: draft.invalid, disabled: setHeld(), removed: state.removed && state.removed.symbol === entry.symbol ? state.removed.items : new Map(), catalogue, version: working().version, mode: modeStore.get(), handlers });
     mount(slots.panel, panel.element);
     panel.fit();
     if (focus) {
@@ -440,6 +465,7 @@ export async function editorView(context, route) {
   function choose(symbol, user, focus) {
     const model = modelNow();
     state.selected = model.bySymbol.has(symbol) ? symbol : "";
+    if (state.removed && state.removed.symbol !== state.selected) state.removed = null;
     drawPanel();
     for (const button of slots.list.querySelectorAll("button")) if (button.dataset && button.dataset.symbol !== undefined) button.setAttribute("aria-pressed", button.dataset.symbol === state.selected ? "true" : "false");
     if (user) history.replaceState(null, "", editHash(loopId, state.selected));
@@ -532,10 +558,14 @@ export async function editorView(context, route) {
 
   function pendingFields() {
     return Object.keys(draft.invalid).map((key) => {
-      const [kind, symbol, row] = key.split(":");
+      const first = key.indexOf(":");
+      const second = key.indexOf(":", first + 1);
+      const kind = key.slice(0, first);
+      const symbol = second < 0 ? key.slice(first + 1) : key.slice(first + 1, second);
+      const row = second < 0 ? "" : key.slice(second + 1);
       if (kind === "field") return { key, label: "Max visits", symbol: "", target: "max-visits" };
       if (kind === "body") return { key, label: `${symbol} definition`, symbol, target: "body-edit" };
-      if (kind === "nodefield") return { key, label: `${symbol}, field ${row}`, symbol, target: `nf-${row}` };
+      if (kind === "nodefield") return { key, label: `${symbol}, field ${row}`, symbol, target: fieldId(row) };
       const word = kind === "when" ? "condition" : "name";
       return { key, label: `${symbol} ${word}, transition ${Number(row) + 1}`, symbol, target: `row-${row}-${kind}` };
     });
@@ -565,7 +595,7 @@ export async function editorView(context, route) {
       slots.summary,
       h("p", { class: "validation-status", role: "status", "aria-live": "polite", title: statusText() }, statusText(), " ", state.validation && !state.validation.result.valid && mappedNow().all.length > 0 ? h("button", { type: "button", class: "link", onclick: () => focusFindings() }, "Show the findings") : null, ...unreachableLinks()),
       confirm ? confirm.element : discard ? discard.element : h("div", { class: "actions" }, h("button", { type: "button", id: "validate", disabled: setHeld() || pending > 0, onclick: () => runValidate() }, "Validate"), publish, h("button", { type: "button", id: "discard", disabled: setHeld(), onclick: () => { state.discarding = true; drawSummary("discard"); } }, "Discard draft"), h("button", { type: "button", onclick: () => saveDraft() }, "Download draft")),
-      h("p", { class: "muted", id: "publish-reason" }, block && !state.confirming ? `Publish is held: ${block}` : "", block === INVALID_REASON && !state.confirming ? [" ", ...pendingLinks()] : null),
+      h("p", { class: "muted", id: "publish-reason" }, block && !state.confirming ? `Publish is held: ${block}` : "", (block === INVALID_REASON || block === EMPTY_REASON) && !state.confirming ? [" ", ...pendingLinks()] : null),
       state.json ? h("div", {}, h("p", { class: "muted" }, "Your browser did not offer the file. Copy this JSON instead."), h("textarea", { class: "body-edit", readonly: true, rows: "10", "aria-label": "Draft JSON", "data-json": "1" })) : null,
     );
     if (state.json) slots.summary.querySelectorAll('[data-json="1"]')[0].value = state.json;
@@ -642,12 +672,21 @@ export async function editorView(context, route) {
     toClash(draft.conflicts.indexOf(conflict));
   }
 
+  function clashedField(conflict) {
+    const mine = currentOf(working(), conflict).value;
+    const theirs = conflict.theirsAbsent ? null : conflict.theirs;
+    if (!mine || !theirs || typeof mine.body !== "object" || typeof theirs.body !== "object" || mine.body === null || theirs.body === null) return "";
+    const names = [...new Set([...Object.keys(mine.body), ...Object.keys(theirs.body)])];
+    return names.find((name) => Object.hasOwn(mine.body, name) !== Object.hasOwn(theirs.body, name) || !sameValue(mine.body[name], theirs.body[name])) || "";
+  }
+
   function onEdit(conflict) {
     const symbol = conflict.kind === "field" ? "" : conflict.key.split(">")[0];
     if (symbol) choose(symbol, true);
     const row = conflict.kind === "edge" ? rowKeys(working(), symbol).indexOf(conflict.key) : -1;
     const ids = { field: { entry: "entry-step", exception: "exception-step", maxVisits: "max-visits" }[conflict.key], node: "body-edit", edge: row >= 0 ? `row-${row}-to` : "" };
-    const target = conflict.kind === "node" ? ["body-edit", "node-kind", "nf-name"].map(byId).find(Boolean) : ids[conflict.kind] ? byId(ids[conflict.kind]) : null;
+    const field = conflict.kind === "node" ? clashedField(conflict) : "";
+    const target = conflict.kind === "node" ? [field === "kind" ? "node-kind" : field ? fieldId(field) : "", "body-edit", "node-kind", "nf-name"].filter(Boolean).map(byId).find(Boolean) : ids[conflict.kind] ? byId(ids[conflict.kind]) : null;
     (target || (panel && panel.element.querySelector("h2")) || byId("conflicts-title")).focus();
   }
 

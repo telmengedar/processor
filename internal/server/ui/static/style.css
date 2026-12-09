@@ -439,3 +439,7 @@ html { scroll-padding-top: 220px; }
 .tool-badge { margin-left: 6px; font-size: 12px; }
 .chips-list li { display: flex; align-items: center; gap: 6px; }
 .chip-note { font-size: 12px; }
+.field-area.removed { border-style: dashed; }
+.node-form .form-row .field-hint { grid-column: 1 / -1; margin: 0; }
+.field-area .field-hint { margin: 0; font-size: 13px; }
+.tool-actions { justify-self: start; }

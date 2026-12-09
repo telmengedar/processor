@@ -3,7 +3,12 @@ import { countText, countsOf, rowFindings } from "./findings.js";
 import { h, mount } from "./dom.js";
 import { stepForm, toolForm } from "./nodeform.js";
 import { definition, fieldError, setError, toolBadges } from "./parts.js";
-import { builtinsOf, formOffered, stepKindNames, toolFacts } from "./rules.js";
+import { builtinsOf, formOffered, memoryNotAllowed, stepKindNames, toolFacts } from "./rules.js";
+
+function localFindings(type, body) {
+  if (type !== "process-tool" || body === null || typeof body !== "object" || !Object.hasOwn(body, "memory") || !memoryNotAllowed(body)) return [];
+  return [{ group: "lint", code: "field_not_allowed", message: `The field memory is not allowed for the builtin ${body.builtin}. Remove it, or choose the memorize builtin.` }];
+}
 
 function findingItems(found) {
   return found.map((finding) => h("li", { class: finding.group === "lint" ? "finding lint" : "finding warning" }, h("strong", {}, finding.group === "lint" ? "Error " : "Warning "), h("code", {}, finding.code), `: ${finding.message}`));
@@ -42,6 +47,7 @@ const MODES = [
  * @param options.edited Returns the symbols of the nodes whose definition or transitions differ from the base.
  * @param options.invalid The pending texts that are not valid yet, by key.
  * @param options.disabled Whether the controls are held, as while a publish is in flight.
+ * @param options.removed The fields removed from this node in this visit, by field name, that can still be restored.
  * @param options.catalogue The catalogue the server published; steps and tools open as a form only when it describes them.
  * @param options.version The blueprint version.
  * @param options.mode The tab's choice of how steps and tools are edited, form or json.
@@ -61,9 +67,11 @@ const MODES = [
  * @param options.handlers.onFieldAdd Called with the symbol and a body field to open for input.
  * @param options.handlers.onFieldRemove Called with the symbol and a body field to remove.
  * @param options.handlers.onBuiltin Called with the tool symbol and the builtin chosen.
- * @param options.handlers.onPublishedSchema Called with the tool symbol to take the builtin's published schema.
+ * @param options.handlers.onPublishedSchema Called with the tool symbol to fill its schema from the builtin.
+ * @param options.handlers.bodyOf Called with the symbol; returns the node body as the working blueprint holds it now.
+ * @param options.handlers.onFieldRestore Called with the symbol and a removed body field to bring back with its value.
  */
-export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, catalogue, version, mode, handlers }) {
+export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, removed, catalogue, version, mode, handlers }) {
   const symbol = entry.symbol;
   const own = h("ul", { class: "finding-list" });
   const rowSlots = [];
@@ -82,7 +90,7 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
   }
 
   function refreshFindings(next) {
-    const found = symbolFindings(next, symbol);
+    const found = [...localFindings(entry.type, handlers.bodyOf(symbol)), ...symbolFindings(next, symbol)];
     mount(editedTag, edited().has(symbol) ? h("span", { class: "badge warn lead" }, "✎ edited") : null);
     mount(own, found.length === 0 ? h("li", { class: "muted" }, "No findings for this node.") : findingItems(found));
     if (!entry.isStep) return;
@@ -93,8 +101,8 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
 
   const parts = [
     h("h2", { tabindex: "-1" }, symbol, editedTag),
-    definition(["Type", entry.type], ["Name", entry.name], ["Kind", entry.isStep ? entry.kind : ""], symbol === model.entry ? ["Role", "entry"] : null, symbol === model.exception ? ["Role", "exception handler"] : null),
-    h("p", { class: "muted" }, "The symbol, the node type and the name are fixed in this editor."),
+    definition(["Type", entry.type], ["Member name", entry.name], ["Kind", entry.isStep ? entry.kind : ""], symbol === model.entry ? ["Role", "entry"] : null, symbol === model.exception ? ["Role", "exception handler"] : null),
+    h("p", { class: "muted" }, "The symbol, the node type and the member name are fixed in this editor."),
     clashes.length > 0 ? h("p", { class: "notice caution", role: "status" }, h("strong", {}, "Clash. "), "What you edit here clashes with the newer revision and stays open until you choose. ", h("button", { type: "button", class: "link", onclick: () => handlers.toClash(clashes[0]) }, "Go to the clash")) : null,
   ];
 
@@ -172,7 +180,7 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
     parts.push(h("div", { class: "mode-switch" }, modeButton, modeHint));
   }
   if (shownMode === "form") {
-    parts.push(entry.type === "process-step" ? stepForm({ entry, catalogue, version, kinds: stepKindNames(catalogue, version), invalid, disabled, handlers }) : toolForm({ entry, catalogue, builtins: builtinsOf(catalogue, version), invalid, disabled, handlers }));
+    parts.push(entry.type === "process-step" ? stepForm({ entry, catalogue, version, kinds: stepKindNames(catalogue, version), invalid, removed, disabled, handlers }) : toolForm({ entry, catalogue, builtins: builtinsOf(catalogue, version), invalid, removed, disabled, handlers }));
   } else {
     const pendingBody = invalid[`body:${symbol}`];
     const bodyError = fieldError("body-error", pendingBody !== undefined ? parseBody(entry.body, pendingBody, entry.type).error || "" : "");
