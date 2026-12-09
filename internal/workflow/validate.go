@@ -81,6 +81,9 @@ func lint(b process.Blueprint, catalogue Catalogue) []Finding {
 	table := catalogue.StepKinds[strconv.Itoa(max(b.Version, 1))]
 	keys := map[string]bool{}
 	for _, node := range b.Nodes {
+		if node.Type == "process-tool" {
+			lintTool(node, catalogue.BuiltinTools, add)
+		}
 		if node.Type != "process-step" {
 			continue
 		}
@@ -142,6 +145,25 @@ func lintStep(node process.DraftNode, table []StepKind, add func(symbol, code, m
 	for _, field := range table[index].Forbidden {
 		if isSet(body[field]) {
 			add(node.Symbol, "forbidden_field", "a "+kind+" step takes no "+field)
+		}
+	}
+}
+
+func lintTool(node process.DraftNode, builtins []process.BuiltinTool, add func(symbol, code, message string)) {
+	body := bodyMap(node.Body)
+	name, _ := body["builtin"].(string)
+	index := slices.IndexFunc(builtins, func(t process.BuiltinTool) bool { return t.Name == name })
+	if index < 0 {
+		return
+	}
+	for _, field := range builtins[index].Required {
+		if body[field] == nil {
+			add(node.Symbol, "missing_field", "a "+name+" tool needs "+field)
+		}
+	}
+	for _, field := range builtins[index].Forbidden {
+		if isSet(body[field]) {
+			add(node.Symbol, "forbidden_field", "a "+name+" tool takes no "+field)
 		}
 	}
 }

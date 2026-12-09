@@ -1,20 +1,22 @@
 package process
 
-// BuiltinTool describes one native tool the loader admits for a version.
+// BuiltinTool describes one native tool the loader admits for a version, with the tool-body fields it requires and forbids.
 type BuiltinTool struct {
-	Name         string  `json:"name"`
-	Description  string  `json:"description"`
-	Versions     []int   `json:"versions"`
-	OperatorOnly bool    `json:"operatorOnly"`
-	NeedsCaller  bool    `json:"needsCaller"`
-	Effectful    bool    `json:"effectful"`
-	Schema       *Schema `json:"schema,omitempty"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	Versions     []int    `json:"versions"`
+	OperatorOnly bool     `json:"operatorOnly"`
+	NeedsCaller  bool     `json:"needsCaller"`
+	Effectful    bool     `json:"effectful"`
+	Required     []string `json:"required"`
+	Forbidden    []string `json:"forbidden"`
+	Schema       *Schema  `json:"schema,omitempty"`
 }
 
 // BuiltinTools lists the native tool names the loader admits, in a stable order.
 func BuiltinTools() []BuiltinTool {
 	ask := AskTool().Schema
-	return []BuiltinTool{
+	tools := []BuiltinTool{
 		{Name: "read_node", Description: "Read one memory node by id.", Versions: []int{1, 2}},
 		{Name: "recall", Description: "Recall relevant memory for a query.", Versions: []int{1, 2}},
 		{Name: "select", Description: "Select explicitly supplied data.", Versions: []int{1, 2}},
@@ -26,4 +28,11 @@ func BuiltinTools() []BuiltinTool {
 		{Name: "publish_process", Description: "Publish a proposed process inside the operator scope.", Versions: []int{2}, OperatorOnly: true},
 		{Name: "call_process", Description: "Run a pinned process inside the operator scope.", Versions: []int{2}, OperatorOnly: true},
 	}
+	for i := range tools {
+		tools[i].Required, tools[i].Forbidden = []string{}, []string{"memory"}
+		if tools[i].Name == "memorize" {
+			tools[i].Required, tools[i].Forbidden = []string{"memory"}, []string{}
+		}
+	}
+	return tools
 }
