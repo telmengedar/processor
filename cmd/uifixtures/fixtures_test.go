@@ -335,3 +335,26 @@ func TestRunRefusesUnknownFlagsAndStrayArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestFixtureServerNarrowsRunsByCreationWindowFromInclusiveToExclusive(t *testing.T) {
+	t.Parallel()
+
+	server := fixtureServer(t, options{token: "fixture"})
+	count := func(query string) int {
+		t.Helper()
+		var page runPage
+		if status := call(t, server, "fixture", "/workflow/runs?count=100"+query, &page); status != http.StatusOK || page.Continue != nil {
+			t.Fatalf("runs%s: status %d, cursor %v, want 200 and a single page", query, status, page.Continue)
+		}
+		return len(page.Runs)
+	}
+	total := count("")
+	firstDay, secondDay := count("&to=2026-12-02T00:00:00Z"), count("&from=2026-12-02T00:00:00Z")
+	if firstDay == 0 || secondDay == 0 || firstDay+secondDay != total {
+		t.Fatalf("%d runs on the first day and %d on the second of %d, want both days populated and no run on neither", firstDay, secondDay, total)
+	}
+	const first = "2026-12-01T10:10:00Z"
+	if before, at, after := count("&to="+first), count("&from="+first), count("&to=2026-12-01T10:10:01Z"); before != 0 || at != total || after != 1 {
+		t.Fatalf("to the creation time of the first run gave %d runs (want 0), from it %d (want %d), to a second after it %d (want 1)", before, at, total, after)
+	}
+}

@@ -1,13 +1,10 @@
-/**
- * Creates the cursor pager behind the process list; a response is delivered only while its filter generation is still current.
- * @param fetchPage Loads one page for a prefix and an optional cursor.
- */
-export function createPager(fetchPage) {
+function cursorPager(fetchPage, shape) {
   let generation = 0;
-  let prefix = "";
+  let filter = {};
   let cursor = null;
 
-  async function run(mine, query) {
+  async function run(mine, cursorValue) {
+    const query = { ...filter, cursor: cursorValue };
     let page;
     try {
       page = await fetchPage(query);
@@ -17,18 +14,35 @@ export function createPager(fetchPage) {
     }
     if (mine !== generation) return null;
     cursor = page.continue ?? null;
-    return { processes: page.processes, hasMore: cursor !== null, prefix: query.prefix };
+    return shape(page, query, cursor !== null);
   }
 
   return {
-    reset(nextPrefix) {
+    reset(nextFilter) {
       generation += 1;
-      prefix = nextPrefix;
+      filter = nextFilter;
       cursor = null;
-      return run(generation, { prefix, cursor: undefined });
+      return run(generation, undefined);
     },
     more() {
-      return run(generation, { prefix, cursor });
+      return run(generation, cursor);
     },
   };
+}
+
+/**
+ * Creates the cursor pager behind the process list; a response is delivered only while its filter generation is still current.
+ * @param fetchPage Loads one page for a prefix and an optional cursor.
+ */
+export function createPager(fetchPage) {
+  const pager = cursorPager(fetchPage, (page, query, hasMore) => ({ processes: page.processes, hasMore, prefix: query.prefix }));
+  return { reset: (prefix) => pager.reset({ prefix }), more: pager.more };
+}
+
+/**
+ * Creates the cursor pager behind the runs list; a response is delivered only while its filter generation is still current.
+ * @param fetchPage Loads one page for a query and an optional cursor.
+ */
+export function createRunPager(fetchPage) {
+  return cursorPager(fetchPage, (page, query, hasMore) => ({ runs: page.runs, hasMore, recording: page.recording }));
 }

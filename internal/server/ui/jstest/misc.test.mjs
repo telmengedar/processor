@@ -8,9 +8,9 @@ test("routes parse to their views", () => {
   assert.deepEqual(parseRoute("#/processes"), { name: "processes" });
   assert.deepEqual(parseRoute("#/processes/12"), { name: "process", id: "12", select: "" });
   assert.deepEqual(parseRoute("#/processes/12?select=read"), { name: "process", id: "12", select: "read" });
-  assert.deepEqual(parseRoute("#/processes/12/runs"), { name: "runs", id: "12" });
-  assert.deepEqual(parseRoute("#/runs"), { name: "runs", id: "" });
-  assert.deepEqual(parseRoute("#/runs/abc"), { name: "run", runId: "abc" });
+  assert.deepEqual(parseRoute("#/processes/12/runs"), { name: "runs", id: "12", status: "", from: "", to: "" });
+  assert.deepEqual(parseRoute("#/runs"), { name: "runs", id: "", status: "", from: "", to: "" });
+  assert.deepEqual(parseRoute("#/runs/abc"), { name: "run", runId: "abc", step: "" });
 });
 
 test("malformed routes are unknown", () => {
