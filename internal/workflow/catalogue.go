@@ -109,7 +109,7 @@ func NewCatalogue() Catalogue {
 		MemberTypes:     memberTypes(),
 		DataMembers:     dataMembers(),
 		ReferenceRules:  rules,
-		TransitionRules: map[string]TransitionRules{"1": transitionRules(stepKinds["1"], nil), "2": transitionRules(stepKinds["2"], []string{"name", "default"})},
+		TransitionRules: map[string]TransitionRules{"1": transitionRules(stepKinds["1"], []string{}), "2": transitionRules(stepKinds["2"], []string{"name", "default"})},
 		FieldShapes:     fieldShapes(),
 		Limits:          Limits{Members: process.MaxMembers, Edges: process.MaxTransitions, DefinitionBytes: process.MaxDefinitionBytes, MaxVisitsLow: 1, MaxVisitsHigh: process.MaxVisits, Judgements: process.MaxJudgements, Dispatches: process.MaxDispatches, ContextBytes: process.MaxContextBytes},
 	}

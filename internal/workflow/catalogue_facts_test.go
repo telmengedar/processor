@@ -88,16 +88,30 @@ func TestMemberTypesMatchTheLoader(t *testing.T) {
 	}
 	for _, member := range catalogue.MemberTypes {
 		kind, symbol := hosts[member.Type][0], hosts[member.Type][1]
-		if err := accepted(baseBlueprint(2, kind)); err != nil {
+		b := baseBlueprint(2, kind)
+		if err := accepted(b); err != nil {
 			t.Fatalf("scenario broken: the base %s definition is refused: %v", kind, err)
 		}
-		wrong := baseBlueprint(2, kind)
-		nodeOf(&wrong, symbol).Body = map[string]any{"a": "b"}
-		if member.Body == "json" {
-			nodeOf(&wrong, symbol).Body = "x"
+		valid := nodeOf(&b, symbol).Body
+		_, isText := valid.(string)
+		if isText != (member.Body == "text") {
+			t.Errorf("%s is listed with a %s body but the loader accepts a body of the other kind", member.Type, member.Body)
 		}
-		if accepted(wrong) == nil {
-			t.Errorf("%s is listed with a %s body but the loader accepts the other kind", member.Type, member.Body)
+		wrong := clone(t, b)
+		if member.Body == "json" {
+			encoded, err := json.Marshal(valid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nodeOf(&wrong, symbol).Body = string(encoded)
+			if accepted(wrong) == nil {
+				t.Errorf("%s is listed with a json body but the loader accepts the same content as text", member.Type)
+			}
+			continue
+		}
+		nodeOf(&wrong, symbol).Body = map[string]any{"text": valid}
+		if err := accepted(wrong); err == nil || !strings.Contains(err.Error(), "raw text") {
+			t.Errorf("%s is listed with a text body but the loader's verdict on a JSON body is %v", member.Type, err)
 		}
 	}
 	data := catalogue.DataMembers
@@ -174,9 +188,9 @@ func TestReferenceRulesMatchTheLoader(t *testing.T) {
 	for _, kind := range []string{"code", "action", "judgement", "return"} {
 		t.Run(kind, func(t *testing.T) {
 			accepting, refusing := 0, 0
-			for prompts := range 3 {
-				for tools := range 3 {
-					for codes := range 3 {
+			for prompts := range 4 {
+				for tools := range 4 {
+					for codes := range 4 {
 						counts := map[string]int{"prompt": prompts, "tool": tools, "code": codes}
 						want := referenceCountAllowed(rules, kind, counts)
 						err := accepted(referenceBlueprint(kind, counts))
@@ -571,49 +585,130 @@ func TestFieldShapesCoverExactlyTheFieldsTheLoaderReads(t *testing.T) {
 	}
 }
 
+type shapeProbe struct {
+	field, shape, host string
+	ok, bad            []any
+}
+
+func toolBlueprint() process.Blueprint {
+	b := baseBlueprint(2, "action")
+	b.Nodes[0].Body = map[string]any{"version": 2, "name": "pick", "description": "d", "schema": process.Schema{Type: "object", AdditionalProperties: true}, "builtin": "select"}
+	return b
+}
+
 func TestFieldShapesMatchWhatTheLoaderAccepts(t *testing.T) {
 	t.Parallel()
-	shape := map[string]string{}
-	for _, row := range workflow.NewCatalogue().FieldShapes.Step {
-		shape[row.Field] = row.Shape
+	steps := []shapeProbe{
+		{"version", "locked", "judgement", nil, []any{1}},
+		{"key", "locked", "judgement", []any{"other"}, []any{"a b"}},
+		{"kind", "step-kind", "judgement", nil, []any{"nonsense"}},
+		{"input", "binding-value", "action", []any{bind("argument", "text"), map[string]any{"a": bind("argument", "text")}}, nil},
+		{"output", "binding-map", "return", []any{map[string]any{"reply": "x"}}, nil},
+		{"exports", "binding-map", "action", []any{map[string]any{"a": bind("result", "")}}, []any{"text"}},
+		{"context", "context-list", "judgement", []any{[]any{map[string]any{"key": "c", "value": "x", "required": true}}}, []any{map[string]any{"key": "c"}}},
+		{"model", "model-name", "judgement", []any{"fixture-model"}, []any{3}},
+		{"thinking", "thinking", "judgement", []any{true, false, "medium"}, []any{3, []any{}}},
 	}
-	with := func(kind, field string, value any) error {
-		b := baseBlueprint(2, kind)
-		body(&b, "s")[field] = value
-		return accepted(b)
+	tools := []shapeProbe{
+		{"version", "locked", "", nil, []any{1}},
+		{"name", "text", "", []any{"other"}, []any{"a b"}},
+		{"description", "text", "", []any{"another"}, []any{"  "}},
+		{"schema", "json-schema", "", []any{process.Schema{Type: "object", AdditionalProperties: true}}, []any{"text", process.Schema{Type: "string"}}},
+		{"builtin", "builtin-name", "", []any{"recall", "select"}, []any{"not_a_builtin", ""}},
 	}
-	if shape["exports"] != "binding-map" || with("action", "exports", "text") == nil || with("action", "exports", map[string]any{"a": bind("result", "")}) != nil {
-		t.Error("exports is not a binding map")
+	shapes := workflow.NewCatalogue().FieldShapes
+	check := func(scope string, rows []workflow.FieldShape, probes []shapeProbe, build func(shapeProbe, any) process.Blueprint) {
+		covered := []string{}
+		for _, probe := range probes {
+			covered = append(covered, probe.field)
+			i := slices.IndexFunc(rows, func(r workflow.FieldShape) bool { return r.Field == probe.field })
+			if i < 0 || rows[i].Shape != probe.shape {
+				t.Errorf("%s field %s: catalogue row %+v, the loader's behaviour is that of %s", scope, probe.field, rows[i:min(i+1, len(rows))], probe.shape)
+			}
+			base := build(probe, nil)
+			if err := accepted(base); err != nil {
+				t.Fatalf("scenario broken: the base %s %s is refused: %v", scope, probe.field, err)
+			}
+			for _, value := range probe.ok {
+				if err := accepted(build(probe, value)); err != nil {
+					t.Errorf("%s %s: %v is a %s but the loader refuses it: %v", scope, probe.field, value, probe.shape, err)
+				}
+			}
+			for _, value := range probe.bad {
+				if accepted(build(probe, value)) == nil {
+					t.Errorf("%s %s: %v is not a %s but the loader accepts it", scope, probe.field, value, probe.shape)
+				}
+			}
+		}
+		listed := []string{}
+		for _, row := range rows {
+			listed = append(listed, row.Field)
+		}
+		if !slices.Equal(listed, covered) {
+			t.Errorf("%s rows %v, probed %v", scope, listed, covered)
+		}
 	}
-	if shape["input"] != "binding-value" || with("action", "input", bind("argument", "text")) != nil {
-		t.Error("input does not take a single binding")
-	}
-	if shape["thinking"] != "thinking" || with("judgement", "thinking", true) != nil || with("judgement", "thinking", "medium") != nil || with("judgement", "thinking", 3) == nil {
-		t.Error("thinking is not a boolean or a name")
-	}
-	if shape["model"] != "model-name" || with("judgement", "model", "fixture-model") != nil || with("judgement", "model", 3) == nil {
-		t.Error("model is not a name")
-	}
-	if shape["context"] != "context-list" || with("judgement", "context", []any{map[string]any{"key": "c", "value": "x", "required": true}}) != nil || with("judgement", "context", map[string]any{"key": "c"}) == nil {
-		t.Error("context is not a list of items")
-	}
-	memory := map[string]string{}
-	for _, row := range workflow.NewCatalogue().FieldShapes.Tool {
-		memory[row.Field] = row.Shape
-	}
+	check("step", shapes.Step, steps, func(p shapeProbe, value any) process.Blueprint {
+		b := baseBlueprint(2, p.host)
+		if value != nil {
+			body(&b, "s")[p.field] = value
+		}
+		return b
+	})
+	check("tool", shapes.Tool[:len(shapes.Tool)-1], tools, func(p shapeProbe, value any) process.Blueprint {
+		b := toolBlueprint()
+		if value != nil {
+			b.Nodes[0].Body.(map[string]any)[p.field] = value
+		}
+		return b
+	})
+	last := shapes.Tool[len(shapes.Tool)-1]
 	var memorize process.BuiltinTool
 	for _, builtin := range workflow.NewCatalogue().BuiltinTools {
 		if builtin.Name == "memorize" {
 			memorize = builtin
 		}
 	}
-	if err := accepted(builtinBlueprint(2, memorize)); err != nil || memory["memory"] != "memory-target" {
-		t.Fatalf("scenario broken: a memorize tool with a memory target is refused: %v", err)
+	if err := accepted(builtinBlueprint(2, memorize)); err != nil || last.Field != "memory" || last.Shape != "memory-target" {
+		t.Fatalf("scenario broken: a memorize tool with a memory target is refused or the row is %+v: %v", last, err)
 	}
 	plain := builtinBlueprint(2, process.BuiltinTool{Name: "select"})
 	plain.Nodes[0].Body.(map[string]any)["memory"] = map[string]any{"root": ref("pick"), "anchor": ref("pick"), "type": "fixture"}
 	if accepted(plain) == nil {
 		t.Error("a memory target on a tool that does not memorize was accepted")
+	}
+}
+
+func TestNoListInTheCatalogueMarshalsAsNull(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(workflow.NewCatalogue())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire any
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	visited := 0
+	var walk func(path string, v any)
+	walk = func(path string, v any) {
+		visited++
+		switch x := v.(type) {
+		case nil:
+			t.Errorf("%s is null", path)
+		case map[string]any:
+			for key, value := range x {
+				walk(path+"."+key, value)
+			}
+		case []any:
+			for i, value := range x {
+				walk(fmt.Sprintf("%s[%d]", path, i), value)
+			}
+		}
+	}
+	walk("catalogue", wire)
+	if visited < 200 {
+		t.Fatalf("scenario broken: only %d values were visited", visited)
 	}
 }
 
