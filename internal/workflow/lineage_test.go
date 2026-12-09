@@ -483,7 +483,7 @@ func TestListPastTheEndOfALoopAnswersAnEmptyPageWithoutAskingTheGraphForAnUnrest
 	}
 }
 
-func TestListStopsAtTheFirstRepeatedLoopCursorInsteadOfFollowingItUntilTheGraphFails(t *testing.T) {
+func TestListStopsAtTheFirstRepeatedLoopCursorAfterExactlyTwoLoopListings(t *testing.T) {
 	t.Parallel()
 	g := newLoopGraph()
 	f := forkedLoopIn(t, g, "Chat")
@@ -492,7 +492,7 @@ func TestListStopsAtTheFirstRepeatedLoopCursorInsteadOfFollowingItUntilTheGraphF
 	if !errors.Is(err, workflow.ErrGraphUnavailable) {
 		t.Fatalf("a loop listing cursor that does not advance: %v", err)
 	}
-	if g.calls["list"] < 2 || g.calls["list"] > 3 {
-		t.Fatalf("the loop listing was followed %d times, want the cursor refused on its first repeat", g.calls["list"])
+	if g.calls["list"] != 2 {
+		t.Fatalf("the loop listing was made %d times, want 2: the first page and the page that repeats its cursor", g.calls["list"])
 	}
 }
