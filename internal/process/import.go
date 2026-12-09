@@ -170,7 +170,10 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 		if version == 2 && node.Type != "process-step" && node.Type != "process-tool" {
 			body = node.Body
 		} else {
-			body, err = resolveSymbols(jsonValue(node.Body), r.Members)
+			body, err = resolveSymbols(jsonValue(node.Body), func(symbol string) (int64, bool) {
+				id, ok := r.Members[symbol]
+				return id, ok
+			})
 		}
 		if err != nil {
 			return r, err
@@ -251,11 +254,11 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 	return r, nil
 }
 
-func resolveSymbols(value any, ids map[string]int64) (any, error) {
+func resolveSymbols(value any, lookup func(string) (int64, bool)) (any, error) {
 	switch x := value.(type) {
 	case map[string]any:
 		if symbol, ok := x["nodeRef"].(string); ok && len(x) == 1 {
-			id, ok := ids[symbol]
+			id, ok := lookup(symbol)
 			if !ok {
 				return nil, fmt.Errorf("unknown member reference")
 			}
@@ -263,7 +266,7 @@ func resolveSymbols(value any, ids map[string]int64) (any, error) {
 		}
 		r := map[string]any{}
 		for k, v := range x {
-			value, err := resolveSymbols(v, ids)
+			value, err := resolveSymbols(v, lookup)
 			if err != nil {
 				return nil, err
 			}
@@ -273,7 +276,7 @@ func resolveSymbols(value any, ids map[string]int64) (any, error) {
 	case []any:
 		r := make([]any, len(x))
 		for i, v := range x {
-			value, err := resolveSymbols(v, ids)
+			value, err := resolveSymbols(v, lookup)
 			if err != nil {
 				return nil, err
 			}

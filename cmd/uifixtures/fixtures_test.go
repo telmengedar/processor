@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -638,8 +639,14 @@ func TestFixtureServerValidateNamesTheStepsThatUseTheChatInputsAndOutputs(t *tes
 	if status := send(t, server, http.MethodPost, "/workflow/validate", string(chat.blueprint), &verdict); status != http.StatusOK || !verdict.Valid {
 		t.Fatalf("validating the unedited export answered %d valid %v, want 200 true", status, verdict.Valid)
 	}
-	if !slices.Contains(verdict.Uses.Inputs["message"], "compose_response") || len(verdict.Uses.Inputs["persona"]) == 0 || len(verdict.Uses.Outputs["reply"]) == 0 {
-		t.Fatalf("uses %+v, want compose_response among the steps binding message and some step for persona and for reply", verdict.Uses)
+	want := map[string][]string{
+		"message": {"recall_context", "assess_situation", "assess_again", "compose_response", "check_draft", "repair_response", "check_repair"},
+		"persona": {"load_persona"},
+		"reply":   {"return_draft", "return_repaired"},
+	}
+	got := map[string][]string{"message": verdict.Uses.Inputs["message"], "persona": verdict.Uses.Inputs["persona"], "reply": verdict.Uses.Outputs["reply"]}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("uses %+v, want message, persona and reply used by exactly %v", got, want)
 	}
 }
 

@@ -106,39 +106,55 @@ func TestValidateAgreesWithTheLoaderOnWhichArgumentBindingsAreRefusedAtEveryPlac
 		"list":   func(b any) any { return []any{b} },
 		"nested": func(b any) any { return map[string]any{"k": []any{map[string]any{"j": b}}} },
 	}
+	spellings := map[string]func(string) string{
+		"lower": func(name string) string { return name },
+		"title": func(name string) string { return strings.ToUpper(name[:1]) + name[1:] },
+		"upper": strings.ToUpper,
+	}
 	placements := map[string]struct {
-		base  func() process.Blueprint
 		step  string
-		place func(b *process.Blueprint, value any)
+		place func(b *process.Blueprint, spell func(string) string, value any)
 	}{
-		"input": {func() process.Blueprint { return baseBlueprint(2, "judgement") }, "s", func(b *process.Blueprint, v any) { body(b, "s")["input"] = v }},
-		"output": {func() process.Blueprint { return baseBlueprint(2, "judgement") }, "done", func(b *process.Blueprint, v any) {
-			body(b, "done")["output"] = map[string]any{"reply": v}
+		"input": {"s", func(b *process.Blueprint, spell func(string) string, v any) {
+			respell(body(b, "s"), "input", spell("input"), v)
 		}},
-		"exports": {func() process.Blueprint { return baseBlueprint(2, "judgement") }, "s", func(b *process.Blueprint, v any) { body(b, "s")["exports"] = map[string]any{"e": v} }},
-		"context": {func() process.Blueprint { return baseBlueprint(2, "judgement") }, "s", func(b *process.Blueprint, v any) {
-			body(b, "s")["context"] = []any{map[string]any{"key": "c", "value": v, "required": false}}
+		"output": {"done", func(b *process.Blueprint, spell func(string) string, v any) {
+			respell(body(b, "done"), "output", spell("output"), map[string]any{"reply": v})
+		}},
+		"exports": {"s", func(b *process.Blueprint, spell func(string) string, v any) {
+			respell(body(b, "s"), "exports", spell("exports"), map[string]any{"e": v})
+		}},
+		"context": {"s", func(b *process.Blueprint, spell func(string) string, v any) {
+			respell(body(b, "s"), "context", spell("context"), []any{map[string]any{spell("key"): "c", spell("value"): v, spell("required"): false}})
 		}},
 	}
 	for placement, p := range placements {
-		for shape, wrap := range shapes {
-			for path, input := range map[string]string{"text": "text", "text.a.b": "text", "ghost": "ghost", "ghost.a": "ghost"} {
-				b := p.base()
-				p.place(&b, wrap(bind("argument", path)))
-				got := validate(b)
-				refused := got.Error != nil && strings.Contains(got.Error.Message, "argument must select a declared parameter")
-				if !refused && !got.Valid {
-					t.Fatalf("%s/%s/%s: scenario broken, the draft fails for another reason: %+v", placement, shape, path, got.Error)
-				}
-				if undeclared := input == "ghost"; refused != undeclared {
-					t.Errorf("%s/%s/%s: loader refused=%v, input is undeclared=%v", placement, shape, path, refused, undeclared)
-				}
-				if !slices.Contains(got.Uses.Inputs[input], p.step) {
-					t.Errorf("%s/%s/%s: uses %v lacks %s under %s", placement, shape, path, got.Uses.Inputs, p.step, input)
+		for spelling, spell := range spellings {
+			for shape, wrap := range shapes {
+				for path, input := range map[string]string{"text": "text", "text.a.b": "text", "ghost": "ghost", "ghost.a": "ghost"} {
+					name := placement + "/" + spelling + "/" + shape + "/" + path
+					b := baseBlueprint(2, "judgement")
+					p.place(&b, spell, wrap(bind("argument", path)))
+					got := validate(b)
+					refused := got.Error != nil && strings.Contains(got.Error.Message, "argument must select a declared parameter")
+					if !refused && !got.Valid {
+						t.Fatalf("%s: scenario broken, the draft fails for another reason: %+v", name, got.Error)
+					}
+					if undeclared := input == "ghost"; refused != undeclared {
+						t.Errorf("%s: loader refused=%v, input is undeclared=%v", name, refused, undeclared)
+					}
+					if !slices.Contains(got.Uses.Inputs[input], p.step) {
+						t.Errorf("%s: uses %v lacks %s under %s", name, got.Uses.Inputs, p.step, input)
+					}
 				}
 			}
 		}
 	}
+}
+
+func respell(step map[string]any, name, spelled string, value any) {
+	delete(step, name)
+	step[spelled] = value
 }
 
 func TestValidateDoesNotCountAnyOtherBindingSourceAsAnInputUse(t *testing.T) {
@@ -206,5 +222,38 @@ func TestLintNamesEveryUndeclaredAndOmittedOutputOnceInOrder(t *testing.T) {
 	want := []string{`undeclared_output "y"`, `undeclared_output "z"`, `missing_output "a"`, `missing_output "b"`}
 	if !slices.Equal(codes, want) {
 		t.Errorf("lint %v, want %v", codes, want)
+	}
+}
+
+func TestValidateLeavesAnObjectOutputOnANonReturnStepOutOfUsesAndLint(t *testing.T) {
+	t.Parallel()
+	b := baseBlueprint(2, "action")
+	body(&b, "s")["output"] = map[string]any{"other": "x"}
+	got := validate(b)
+	if got.Valid {
+		t.Fatalf("scenario broken: the loader admits an output on an action: %+v", got)
+	}
+	if !slices.Equal(got.Uses.Outputs["reply"], []string{"done"}) || len(got.Uses.Outputs) != 1 {
+		t.Errorf("outputs %v, want only the return step's reply", got.Uses.Outputs)
+	}
+	if codes := lintCodes(got, "s"); len(codes) != 0 {
+		t.Errorf("lint %v judges the outputs of a step that does not return", codes)
+	}
+}
+
+func TestLintReadsAReturnStepWhateverTheSpellingOfItsKeys(t *testing.T) {
+	t.Parallel()
+	b := baseBlueprint(2, "action")
+	respell(body(&b, "done"), "output", "OUTPUT", map[string]any{"other": "x"})
+	respell(body(&b, "done"), "kind", "Kind", "return")
+	got := validate(b)
+	if !got.Valid {
+		t.Fatalf("scenario broken: the loader refuses a differently spelled return: %+v", got)
+	}
+	if joined := strings.Join(lintCodes(got, "done"), "\n"); !strings.Contains(joined, "undeclared_output") || !strings.Contains(joined, "missing_output") {
+		t.Errorf("lint %q, want undeclared_output and missing_output", joined)
+	}
+	if !slices.Equal(got.Uses.Outputs["other"], []string{"done"}) {
+		t.Errorf("outputs %v, want other supplied by done", got.Uses.Outputs)
 	}
 }

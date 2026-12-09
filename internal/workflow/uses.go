@@ -14,14 +14,17 @@ func usesOf(b process.Blueprint) Uses {
 		if node.Type != "process-step" {
 			continue
 		}
-		body := bodyMap(node.Body)
-		for _, name := range process.ArgumentInputs(body) {
-			found.Inputs[name] = append(found.Inputs[name], node.Symbol)
-		}
-		if body["kind"] != "return" {
+		step, ok := process.DraftStep(node.Body)
+		if !ok {
 			continue
 		}
-		keys, _ := process.ReturnOutputKeys(body)
+		for _, name := range process.ArgumentInputs(step) {
+			found.Inputs[name] = append(found.Inputs[name], node.Symbol)
+		}
+		if step.Kind != "return" {
+			continue
+		}
+		keys, _ := process.ReturnOutputKeys(step)
 		for _, name := range keys {
 			found.Outputs[name] = append(found.Outputs[name], node.Symbol)
 		}

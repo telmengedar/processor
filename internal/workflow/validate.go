@@ -153,9 +153,12 @@ func lintStep(node process.DraftNode, table []StepKind, add func(symbol, code, m
 }
 
 func lintReturn(node process.DraftNode, outputs map[string]process.Declaration, add func(symbol, code, message string)) {
-	body := bodyMap(node.Body)
-	keys, object := process.ReturnOutputKeys(body)
-	if body["kind"] != "return" || !object {
+	step, ok := process.DraftStep(node.Body)
+	if !ok || step.Kind != "return" {
+		return
+	}
+	keys, object := process.ReturnOutputKeys(step)
+	if !object {
 		return
 	}
 	for _, key := range keys {
