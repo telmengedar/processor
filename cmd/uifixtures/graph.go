@@ -52,8 +52,83 @@ func (g *memGraph) Recall(context.Context, loop.RecallRequest) ([]loop.Candidate
 	return nil, nil
 }
 
-func (g *memGraph) FindNodes(context.Context, string, string) ([]loop.Anchor, error) {
-	return nil, nil
+func (g *memGraph) FindNodes(_ context.Context, name, nodeType string) ([]loop.Anchor, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	found := []loop.Anchor{}
+	for _, id := range g.sortedIDs() {
+		if n := g.nodes[id]; n.Name == name && n.Type == nodeType {
+			found = append(found, n)
+		}
+	}
+	return found, nil
+}
+
+func (g *memGraph) sortedIDs() []int64 {
+	ids := make([]int64, 0, len(g.nodes))
+	for id := range g.nodes {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+func (g *memGraph) CreateRootedNode(_ context.Context, root int64, nodeType, name string) (int64, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	id := g.allocate(nodeType, name)
+	n := g.nodes[id]
+	n.RootNodeID = root
+	g.nodes[id] = n
+	return id, nil
+}
+
+func (g *memGraph) RenameNode(_ context.Context, id int64, name string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n, ok := g.nodes[id]
+	if !ok {
+		return errOutage
+	}
+	n.Name = name
+	g.nodes[id] = n
+	return nil
+}
+
+func (g *memGraph) DiscardNode(_ context.Context, id int64) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.nodes, id)
+	delete(g.created, id)
+	kept := g.edges[:0]
+	for _, e := range g.edges {
+		if e.Source != id && e.Target != id {
+			kept = append(kept, e)
+		}
+	}
+	g.edges = kept
+	return nil
+}
+
+func (g *memGraph) ListLoops(_ context.Context, q workflow.LoopQuery) (workflow.LoopPage, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var page workflow.LoopPage
+	ids := g.sortedIDs()
+	for i := len(ids) - 1; i >= 0; i-- {
+		id := ids[i]
+		n := g.nodes[id]
+		if n.Type != workflow.LoopNodeType || n.RootNodeID != q.Root || q.Name != "" && n.Name != q.Name || q.Continue > 0 && id >= int64(q.Continue) {
+			continue
+		}
+		if len(page.Rows) == q.Count {
+			next := int(page.Rows[len(page.Rows)-1].ID)
+			page.Continue = &next
+			break
+		}
+		page.Rows = append(page.Rows, workflow.LoopRow{ID: id, Name: n.Name, Content: n.Content})
+	}
+	return page, nil
 }
 
 func (g *memGraph) Links(_ context.Context, id int64) ([]process.Edge, error) {

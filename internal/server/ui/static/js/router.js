@@ -24,7 +24,9 @@ export function parseRoute(hash) {
   const params = new URLSearchParams(query);
   const parts = path.split("/").filter((part) => part !== "");
   const select = params.get("select") || "";
-  if (parts.length === 0 || (parts.length === 1 && parts[0] === "processes")) return { name: "processes" };
+  if (parts.length === 0 || (parts.length === 1 && parts[0] === "loops")) return { name: "loops" };
+  if (parts.length === 1 && parts[0] === "processes") return { name: "processes" };
+  if (parts.length === 2 && parts[0] === "loops" && /^[1-9]\d*$/.test(parts[1])) return { name: "loop", id: parts[1] };
   if (parts[0] === "processes" && /^[1-9]\d*$/.test(parts[1] || "")) {
     if (parts.length === 2) return { name: "process", id: parts[1], select, run: params.get("run") || "" };
     if (parts.length === 3 && parts[2] === "runs") return { name: "runs", id: parts[1], ...runFilter(params) };
@@ -70,4 +72,12 @@ export function runsHash(id, filter = {}) {
 export function runHash(runId, step = "") {
   const base = `#/runs/${encodeURIComponent(runId)}`;
   return step ? `${base}?step=${step}` : base;
+}
+
+/**
+ * Builds the hash for a loop page.
+ * @param id The loop id.
+ */
+export function loopHash(id) {
+  return `#/loops/${id}`;
 }

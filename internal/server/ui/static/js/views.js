@@ -1,3 +1,4 @@
+import { adoptionControl, adoptionPlacement } from "./adopt.js";
 import { ApiError, describe } from "./api.js";
 import { h } from "./dom.js";
 import { bodyText, formatTime, shortHash, transitionDetail } from "./format.js";
@@ -148,7 +149,7 @@ function declarations(map) {
   return entries.map(([name, d]) => `${name}: ${d.nodeType ? `${d.type} (${d.nodeType})` : d.type}`).join(", ");
 }
 
-function header(revision) {
+function header(revision, control) {
   const { process: identity, integrity } = revision;
   const loadable = integrity.status === "loadable";
   return h(
@@ -171,6 +172,7 @@ function header(revision) {
       h("span", {}, "inputs: ", declarations(revision.inputs)),
       h("span", {}, "outputs: ", declarations(revision.outputs)),
       h("a", { href: `#/processes/${identity.id}/runs` }, "Runs of this process"),
+      control,
     ),
   );
 }
@@ -283,13 +285,15 @@ function picker(model, select) {
  * @param context The view dependencies.
  * @param context.client The API client.
  * @param context.live Returns whether the view is still the one on screen; absent means always.
+ * @param context.fail Called with a failure that ends the view, such as a rejected token during adoption.
  * @param route The parsed route with the process id, the selected symbol and the run to lay over the graph.
  */
-export async function processView({ client, live }, route) {
+export async function processView({ client, live, fail }, route) {
   const revision = await client.process(route.id);
-  const head = header(revision);
+  const adoption = adoptionControl({ client, fail, live }, revision, await adoptionPlacement(client, revision));
+  const head = header(revision, adoption.control);
   if (revision.integrity.status !== "loadable" || !revision.blueprint) {
-    return h("section", {}, head, notLoadable(revision));
+    return h("section", {}, head, adoption.panel, notLoadable(revision));
   }
 
   const model = buildModel(revision);
@@ -351,10 +355,10 @@ export async function processView({ client, live }, route) {
     if (inPanel) panel.querySelector("h2").focus({ preventScroll: true });
   });
   choose(route.select, false, false);
-  return h("section", {}, head, layoutRoot);
+  return h("section", {}, head, adoption.panel, layoutRoot);
 }
 
 /** The view for an unknown route. */
 export function unknownView() {
-  return h("section", { class: "notice" }, h("h2", {}, "Page not found"), h("p", {}, h("a", { href: "#/processes" }, "Go to the processes")));
+  return h("section", { class: "notice" }, h("h2", {}, "Page not found"), h("p", {}, h("a", { href: "#/loops" }, "Go to the loops")));
 }
