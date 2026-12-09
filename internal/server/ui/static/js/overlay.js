@@ -51,7 +51,8 @@ export function overlayVerdict({ revision, failure, record }) {
   }
   if (!recorded) return { ok: false, code: "no-hash", message: "The run recorded no process hash, so it cannot be matched to a revision and is not shown on a graph." };
   if (recorded !== revision.process.hash) {
-    return { ok: false, code: "hash-mismatch", message: `The process has changed since this run: the run recorded revision hash ${shortHash(recorded)}, but this process now has ${shortHash(revision.process.hash)}. Laying the run over the current graph would mark steps and edges it never took, so it is shown without a graph.` };
+    const [was, now] = shortHash(recorded) === shortHash(revision.process.hash) ? [recorded, revision.process.hash] : [shortHash(recorded), shortHash(revision.process.hash)];
+    return { ok: false, code: "hash-mismatch", message: `The process has changed since this run: the run recorded revision hash ${was}, but this process now has ${now}. Laying the run over the current graph would mark steps and edges it never took, so it is shown without a graph.` };
   }
   return { ok: true, code: "", message: "" };
 }
