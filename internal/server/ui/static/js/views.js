@@ -82,7 +82,7 @@ export function errorView(error, subject, retry) {
 export async function processListView({ client, fail }) {
   const loops = await loopIndex(client);
   const body = h("tbody");
-  const table = h("table", {}, h("caption", { class: "sr-only" }, "Processes"), h("thead", {}, h("tr", {}, ...["Name", "Id", "Created", "Loop", ""].map((t) => h("th", { scope: "col" }, t)))), body);
+  const table = h("table", {}, h("caption", { class: "sr-only" }, "Processes"), h("thead", {}, h("tr", {}, ...["Name", "Id", "Created", "Loop"].map((t) => h("th", { scope: "col" }, t)))), body);
   const status = h("p", { class: "muted", "aria-live": "polite" });
   const more = h("button", { type: "button", hidden: true }, "Load more");
   const input = h("input", { type: "search", id: "prefix", placeholder: "Name starts with…", "aria-label": "Filter by name prefix" });
@@ -102,11 +102,10 @@ export async function processListView({ client, fail }) {
         h(
           "tr",
           {},
-          h("td", {}, h("a", { href: processHash(p.id) }, p.name || `process ${p.id}`)),
+          h("td", {}, h("a", { href: processHash(p.id) }, p.name || `process ${p.id}`), ...(p.operatorManaged ? [" ", badge("operator-managed", "warn")] : [])),
           h("td", { class: "num" }, String(p.id)),
           h("td", {}, formatTime(p.created)),
           h("td", {}, ...loopCell(p, loops)),
-          h("td", {}, p.operatorManaged ? badge("operator-managed", "warn") : null),
         ),
       );
     }
