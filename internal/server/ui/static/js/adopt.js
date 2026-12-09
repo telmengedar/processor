@@ -3,18 +3,8 @@ import { h, mount } from "./dom.js";
 import { adoptionFailure, adoptionState } from "./loopmodel.js";
 import { loopHash } from "./router.js";
 
-async function ownerNamed(client, id) {
-  try {
-    const loop = await client.loop(id);
-    return { id, name: loop.name };
-  } catch (error) {
-    if (error instanceof ApiError && error.kind === "unauthorized") throw error;
-    return { id };
-  }
-}
-
 /**
- * Finds out whether a revision may be offered for adoption on this instance: the loop that already owns it, taken from the revision read and named by one read of that loop, and whether loops are configured.
+ * Finds out whether a revision may be offered for adoption on this instance: the loop that already owns it, taken from the revision read, and whether loops are configured.
  * Any failure but a rejected token leaves the answer open, so the server's own refusal still applies.
  * @param client The API client.
  * @param revision The revision read of the process.
@@ -22,7 +12,7 @@ async function ownerNamed(client, id) {
 export async function adoptionPlacement(client, revision) {
   const open = { unavailable: false, owner: null };
   if (!adoptionState(revision).allowed) return open;
-  if (revision.loop) return { unavailable: false, owner: await ownerNamed(client, revision.loop) };
+  if (revision.loop) return { unavailable: false, owner: { id: revision.loop } };
   try {
     await client.loops({ count: 1 });
     return open;
@@ -37,7 +27,6 @@ function reasonOf(revision, placement) {
   const state = adoptionState(revision);
   if (!state.allowed) return h("span", { "data-adoption": "refused" }, state.reason);
   if (placement.unavailable) return h("span", { "data-adoption": "refused" }, "Loops are not configured on this instance, so this revision cannot become a loop.");
-  if (placement.owner) return h("span", { "data-adoption": "owned" }, "Part of loop ", h("a", { href: loopHash(placement.owner.id) }, placement.owner.name || String(placement.owner.id)));
   return null;
 }
 
@@ -55,6 +44,7 @@ function reasonOf(revision, placement) {
 export function adoptionControl({ client, fail, live }, revision, placement = { unavailable: false, owner: null }) {
   const reason = reasonOf(revision, placement);
   if (reason) return { control: reason, panel: null };
+  if (placement.owner) return { control: null, panel: null };
 
   const alive = live || (() => true);
   const identity = revision.process;
