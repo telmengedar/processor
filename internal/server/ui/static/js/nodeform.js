@@ -139,11 +139,11 @@ export function toolForm({ entry, catalogue, builtins, invalid, removed, disable
   const open = (field) => have.includes(field);
   const gone = [...removed.keys()].filter((field) => !have.includes(field));
   const slot = (field) => (open(field) ? area(field) : gone.includes(field) ? card(field) : null);
-  const memoryBlocked = open("memory") && memoryNotAllowed(body);
+  const memoryBlocked = open("memory") && memoryNotAllowed(catalogue, body);
   const schemaPending = invalid[fieldKey(symbol, "schema")];
   mount(fillSlot, fillFor(Boolean(facts && facts.builtin.schema && schemaPending === undefined && Object.hasOwn(body, "schema") && sameValue(body.schema, facts.builtin.schema))));
   const extra = have.filter((field) => field !== "schema" && field !== "memory");
-  const absent = ["schema", "memory"].filter((field) => !open(field) && !gone.includes(field) && !(field === "memory" && memoryNotAllowed(body)));
+  const absent = ["schema", "memory"].filter((field) => !open(field) && !gone.includes(field));
   return h(
     "div",
     { class: "node-form", role: "group", "aria-label": `Fields of tool ${symbol}` },

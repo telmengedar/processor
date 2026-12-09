@@ -3,12 +3,7 @@ import { countText, countsOf, rowFindings } from "./findings.js";
 import { h, mount } from "./dom.js";
 import { stepForm, toolForm } from "./nodeform.js";
 import { definition, fieldError, setError, toolBadges } from "./parts.js";
-import { builtinsOf, formOffered, memoryNotAllowed, stepKindNames, toolFacts } from "./rules.js";
-
-function localFindings(type, body) {
-  if (type !== "process-tool" || body === null || typeof body !== "object" || !Object.hasOwn(body, "memory") || !memoryNotAllowed(body)) return [];
-  return [{ group: "lint", code: "field_not_allowed", message: `The field memory is not allowed for the builtin ${body.builtin}. Remove it, or choose the memorize builtin.` }];
-}
+import { builtinsOf, formOffered, stepKindNames, toolFacts } from "./rules.js";
 
 function findingItems(found) {
   return found.map((finding) => h("li", { class: finding.group === "lint" ? "finding lint" : "finding warning" }, h("strong", {}, finding.group === "lint" ? "Error " : "Warning "), h("code", {}, finding.code), `: ${finding.message}`));
@@ -68,7 +63,6 @@ const MODES = [
  * @param options.handlers.onFieldRemove Called with the symbol and a body field to remove.
  * @param options.handlers.onBuiltin Called with the tool symbol and the builtin chosen.
  * @param options.handlers.onPublishedSchema Called with the tool symbol to fill its schema from the builtin.
- * @param options.handlers.bodyOf Called with the symbol; returns the node body as the working blueprint holds it now.
  * @param options.handlers.onFieldRestore Called with the symbol and a removed body field to bring back with its value.
  */
 export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, removed, catalogue, version, mode, handlers }) {
@@ -90,9 +84,9 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
   }
 
   function refreshFindings(next) {
-    const found = [...localFindings(entry.type, handlers.bodyOf(symbol)), ...symbolFindings(next, symbol)];
+    const found = symbolFindings(next, symbol);
     mount(editedTag, edited().has(symbol) ? h("span", { class: "badge warn lead" }, "✎ edited") : null);
-    mount(own, found.length === 0 ? h("li", { class: "muted" }, "No findings for this node.") : findingItems(found));
+    mount(own, found.length > 0 ? findingItems(found) : next.error ? h("li", { class: "muted" }, "The validator rejected the draft; the reason is in the banner \"The loader rejects this draft\".") : h("li", { class: "muted" }, "No findings for this node."));
     if (!entry.isStep) return;
     mount(chipSlot, refList.map(([member, role]) => chip(member, role, next, edited(), handlers.select, catalogue)));
     const perRow = rowFindings(next, symbol, rows);

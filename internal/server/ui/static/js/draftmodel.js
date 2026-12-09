@@ -123,6 +123,25 @@ export function withBodyField(blueprint, symbol, field, value) {
 }
 
 /**
+ * Puts a removed field back into a node's JSON body at the place it had, after the nearest field before it that is still there, on a copy of the blueprint.
+ * @param blueprint The blueprint to start from.
+ * @param symbol The node symbol.
+ * @param field The body field name.
+ * @param value The value to restore.
+ * @param order The field names of the body as they stood before the removal.
+ */
+export function withRestoredField(blueprint, symbol, field, value, order) {
+  const next = cloneBlueprint(blueprint);
+  const node = next.nodes.find((n) => n.symbol === symbol);
+  if (!node) return next;
+  const names = Object.keys(node.body).filter((name) => name !== field);
+  const at = Math.max(0, ...order.slice(0, Math.max(0, order.indexOf(field))).map((name) => names.indexOf(name) + 1));
+  names.splice(at, 0, field);
+  node.body = Object.fromEntries(names.map((name) => [name, name === field ? value : node.body[name]]));
+  return next;
+}
+
+/**
  * Names the pending-text key of one field of a node body.
  * @param symbol The node symbol.
  * @param field The body field name.

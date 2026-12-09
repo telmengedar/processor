@@ -1,6 +1,6 @@
 import { ApiError } from "./api.js";
 import { conflictPanel, proposalOf } from "./conflictpanel.js";
-import { changeSet, cloneBlueprint, editedSymbols, fieldId, fieldKey, parseBody, parseFieldText, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withBodyField, withField, withMode, withTransitions } from "./draftmodel.js";
+import { changeSet, cloneBlueprint, editedSymbols, fieldId, fieldKey, parseBody, parseFieldText, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withBodyField, withField, withRestoredField, withMode, withTransitions } from "./draftmodel.js";
 import { changeCount, hasWork } from "./draftstore.js";
 import { saveText } from "./download.js";
 import { h, mount } from "./dom.js";
@@ -319,7 +319,7 @@ export async function editorView(context, route) {
       const node = working().nodes.find((n) => n.symbol === symbol);
       const key = fieldKey(symbol, field);
       const had = Object.hasOwn(node.body, field);
-      const kept = { hadValue: had, value: had ? cloneBlueprint({ value: node.body[field] }).value : undefined, pending: draft.invalid[key] };
+      const kept = { hadValue: had, value: had ? cloneBlueprint({ value: node.body[field] }).value : undefined, order: Object.keys(node.body), pending: draft.invalid[key] };
       if (kept.hadValue || (kept.pending !== undefined && kept.pending.trim() !== "")) {
         if (!state.removed || state.removed.symbol !== symbol) state.removed = { symbol, items: new Map() };
         state.removed.items.set(field, kept);
@@ -340,13 +340,12 @@ export async function editorView(context, route) {
       state.removed.items.delete(field);
       if (kept.pending !== undefined) draft.invalid[fieldKey(symbol, field)] = kept.pending;
       if (kept.hadValue) {
-        change(withBodyField(working(), symbol, field, kept.value), { panel: true, focus: fieldId(field) });
+        change(withRestoredField(working(), symbol, field, kept.value, kept.order), { panel: true, focus: fieldId(field) });
         return;
       }
       pendingChange();
       drawPanel(fieldId(field));
     },
-    bodyOf: (symbol) => working().nodes.find((n) => n.symbol === symbol).body,
     onBuiltin(symbol, name) {
       if (name === "") return;
       change(withBodyField(working(), symbol, "builtin", name), { panel: true, focus: "nf-builtin" });

@@ -76,10 +76,12 @@ export function formOffered(catalogue, version, type) {
 }
 
 /**
- * Tells whether the builtin a tool names cannot carry the memory field: memory is the authored placement of the memorize builtin and is refused on every other tool.
+ * Tells where the memory field of a tool is placed: not allowed when it holds a value other than null and the tool names a builtin the catalogue knows other than memorize, the loader's own test.
+ * It only places the field and never judges the draft; the server is the only judge.
+ * @param catalogue The catalogue the server published.
  * @param body The body of a tool member.
  */
-export function memoryNotAllowed(body) {
-  const name = body && typeof body.builtin === "string" ? body.builtin : "";
-  return name !== "" && name !== "memorize";
+export function memoryNotAllowed(catalogue, body) {
+  const facts = toolFacts(catalogue, body);
+  return facts !== null && facts.builtin.name !== "memorize" && body.memory !== undefined && body.memory !== null;
 }

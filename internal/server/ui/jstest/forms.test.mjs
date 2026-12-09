@@ -10,7 +10,7 @@ const { editorView } = await import("../static/js/editor.js");
 const { createDraftStore } = await import("../static/js/draftstore.js");
 const { createModeStore } = await import("../static/js/editmode.js");
 const { createTokenStore } = await import("../static/js/token.js");
-const { builtinsOf, formOffered, stepFieldPlan, stepKindNames, toolFacts } = await import("../static/js/rules.js");
+const { builtinsOf, formOffered, memoryNotAllowed, stepFieldPlan, stepKindNames, toolFacts } = await import("../static/js/rules.js");
 const { processView } = await import("../static/js/views.js");
 const { gangolfRevision } = await import("./fixtures.mjs");
 
@@ -56,7 +56,7 @@ function setup(over = {}) {
     },
     async validate(blueprint) {
       state.validations.push(blueprint);
-      return { valid: true, lint: [], warnings: [] };
+      return over.validate ? over.validate(blueprint) : { valid: true, lint: [], warnings: [] };
     },
     async publish() {
       state.publishes += 1;
@@ -580,26 +580,78 @@ test("the hold names empty fields only while every pending field is empty, and i
   assert.match(text(env.view), /Some fields hold text that is not valid yet/);
 });
 
-test("a field the chosen builtin cannot carry moves under its own heading with a finding, and returns unchanged when the builtin takes it again", async () => {
-  const env = await open({ revision: memoryTool() }, "read");
+const loaderLike = (blueprint) => {
+  const refused = blueprint.nodes.some((n) => n.type === "process-tool" && n.body.builtin !== "memorize" && n.body.memory !== undefined && n.body.memory !== null);
+  return refused ? { valid: false, lint: [], warnings: [], error: { code: "invalid_definition", message: "memory placement on unrelated tool" } } : { valid: true, lint: [], warnings: [] };
+};
+
+const panelOf = (view) => findAll(view, (n) => n.classes.has("edit-panel"))[0];
+const findingItems = (view) => findAll(panelOf(view), (n) => n.classes.has("finding"));
+const validated = async (env) => {
+  await env.queued.pop()();
+  await later();
+};
+
+test("a memory value the builtin cannot carry moves under its own heading with no finding of the editor's own, the panel points to the banner, and it returns unchanged when the builtin takes it again", async () => {
+  const env = await open({ revision: memoryTool(), validate: loaderLike }, "read");
   const memory = nodeOf(memoryTool().blueprint, "read").body.memory;
   assert.equal(headings(env.view).includes("Not allowed for recall"), false);
-  assert.match(text(env.view), /No findings for this node\./);
+  assert.match(text(panelOf(env.view)), /No findings for this node\./);
   choose(env.view, "nf-builtin", "recall");
+  await validated(env);
   assert.ok(headings(env.view).includes("Not allowed for recall"));
   assert.deepEqual(nodeOf(workingOf(env), "read").body.memory, memory, "the value is kept");
   assert.ok(byId(env.view, "nf-memory"));
-  assert.doesNotMatch(text(env.view), /No findings for this node\./);
-  assert.match(text(env.view), /field_not_allowed: The field memory is not allowed for the builtin recall\. Remove it, or choose the memorize builtin\./);
-  assert.equal(button(env.view, "Add memory"), undefined);
+  assert.ok(findAll(env.view, (n) => n.classes.has("loader-banner")).length > 0, "the server's rejection is the banner");
+  assert.equal(findingItems(env.view).length, 0, "no item uses the error or warning style");
+  assert.doesNotMatch(text(panelOf(env.view)), /field_not_allowed|No findings for this node/);
+  assert.match(text(panelOf(env.view)), /The validator rejected the draft; the reason is in the banner "The loader rejects this draft"\./);
   choose(env.view, "nf-builtin", "memorize");
-  assert.equal(headings(env.view).includes("Not allowed for memorize"), false);
-  assert.match(text(env.view), /No findings for this node\./);
+  await validated(env);
+  assert.equal(headings(env.view).filter((t) => t.startsWith("Not allowed")).length, 0);
+  assert.match(text(panelOf(env.view)), /No findings for this node\./);
+  assert.doesNotMatch(text(panelOf(env.view)), /The validator rejected/);
   assert.deepEqual(JSON.parse(byId(env.view, "nf-memory").value), memory);
   choose(env.view, "nf-builtin", "recall");
   removeField(env.view, "memory");
-  assert.match(text(env.view), /No findings for this node\./);
-  assert.equal(headings(env.view).includes("Not allowed for recall"), false);
+  assert.equal(headings(env.view).filter((t) => t.startsWith("Not allowed")).length, 0);
+  assert.ok(gone(env.view, "memory"), "the removed value can be restored");
+});
+
+test("a memory field that holds null is an ordinary field: no heading, no finding, and the draft validates", async () => {
+  const revision = gangolfRevision();
+  nodeOf(revision.blueprint, "read").body.builtin = "ask";
+  nodeOf(revision.blueprint, "read").body.memory = null;
+  const env = await open({ revision, validate: loaderLike }, "read");
+  assert.equal(loaderLike(revision.blueprint).valid, true, "scenario: the loader accepts the null");
+  assert.equal(byId(env.view, "nf-memory").value, "null");
+  assert.equal(headings(env.view).filter((t) => t.startsWith("Not allowed")).length, 0);
+  assert.equal(findingItems(env.view).length, 0);
+  assert.match(text(panelOf(env.view)), /No findings for this node\./);
+  assert.match(text(env.view), /Valid\. 0 findings/);
+  assert.doesNotMatch(text(byId(env.view, "publish-reason")), /memory/);
+});
+
+test("any selected node, a step included, points to the banner while the loader rejects the draft without naming a node, and says no findings when the draft is valid", async () => {
+  const rejecting = { validate: async () => ({ valid: false, lint: [], warnings: [], error: { code: "invalid_definition", message: "entry step missing" } }) };
+  const env = await open(rejecting, "assess_situation");
+  assert.match(text(panelOf(env.view)), /The validator rejected the draft; the reason is in the banner/);
+  assert.doesNotMatch(text(panelOf(env.view)), /No findings for this node/);
+  assert.equal(findingItems(env.view).length, 0);
+  const valid = await open({}, "assess_situation");
+  assert.match(text(panelOf(valid.view)), /No findings for this node\./);
+  assert.doesNotMatch(text(panelOf(valid.view)), /The validator rejected/);
+});
+
+test("the memory field is placed by the loader's own test: a known builtin other than memorize and a value that is not null", () => {
+  const body = (builtin, memory) => ({ builtin, ...(memory === undefined ? {} : { memory }) });
+  assert.equal(memoryNotAllowed(catalogue, body("recall", { type: "x" })), true);
+  assert.equal(memoryNotAllowed(catalogue, body("recall", null)), false, "null loads");
+  assert.equal(memoryNotAllowed(catalogue, body("recall")), false, "an absent field has no value to place");
+  assert.equal(memoryNotAllowed(catalogue, body("memorize", { type: "x" })), false);
+  assert.equal(memoryNotAllowed(catalogue, body("", { type: "x" })), false, "no builtin, no verdict");
+  assert.equal(memoryNotAllowed(catalogue, body("no_such", { type: "x" })), false, "an unknown builtin, no verdict");
+  assert.equal(memoryNotAllowed(null, body("recall", { type: "x" })), false);
 });
 
 test("every pending field key gives a correct label and a control that takes focus, whatever the field name holds", async () => {
@@ -663,4 +715,45 @@ test("removing a field that was only added queues a validation again, so publish
   await later();
   assert.equal(env.state.validations.length, before + 1);
   assert.doesNotMatch(text(byId(env.view, "publish-reason")), /Validate the current draft first|invalid/);
+});
+
+test("a restored field returns to the place it had in the body, so the body text reads as it did before the removal", async () => {
+  const env = await open();
+  const before = Object.keys(nodeOf(gangolfRevision().blueprint, "assess_situation").body);
+  assert.equal(before.indexOf("exports") < before.length - 1 || before.indexOf("context") < before.indexOf("exports"), true, "scenario: the field is not already last");
+  removeField(env.view, "context");
+  gone(env.view, "context").click();
+  const body = nodeOf(workingOf(env), "assess_situation").body;
+  assert.deepEqual(Object.keys(body), before);
+  assert.equal(JSON.stringify(body), JSON.stringify(nodeOf(gangolfRevision().blueprint, "assess_situation").body));
+  removeField(env.view, "exports");
+  removeField(env.view, "context");
+  gone(env.view, "exports").click();
+  gone(env.view, "context").click();
+  assert.deepEqual(Object.keys(nodeOf(workingOf(env), "assess_situation").body), before, "two restores, in either order, keep the original order");
+});
+
+test("the clash text after a restore shows the restored field as unchanged", async () => {
+  const theirs = gangolfRevision();
+  const mineExports = { mine: { source: "argument", path: "mine" } };
+  nodeOf(theirs.blueprint, "assess_situation").body.exports = { theirs: { source: "argument", path: "theirs" } };
+  theirs.process = { id: 14, name: "r3", hash: "sha256:new" };
+  const moved = { ...loopRead(), current: { id: 14, name: "r3", hash: "sha256:new" }, history: [...loopRead().history, { revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }] };
+  const env = await open({ publish: async () => { throw new ApiError("conflict", 409, "revision_conflict", "moved", { current: 14 }); }, loop: (state) => (state.publishes > 0 ? moved : loopRead()), process: (id) => (id === 14 ? theirs : gangolfRevision()) });
+  removeField(env.view, "context");
+  gone(env.view, "context").click();
+  typeInto(env.view, "nf-exports", JSON.stringify(mineExports));
+  await env.queued.pop()();
+  await later();
+  button(env.view, "Publish…").click();
+  button(env.view, "Publish revision").click();
+  await later();
+  await later();
+  const rows = findAll(env.view, (n) => n.classes.has("diff-line"));
+  assert.ok(rows.length > 0, "scenario: a clash with a comparison is open");
+  const changed = rows.filter((row) => !row.classes.has("same")).map(text);
+  assert.equal(changed.some((line) => line.includes("context")), false, "the restored field is not an added or removed block");
+  assert.equal(changed.some((line) => line.includes("theirs")), true, "scenario: the real difference is listed");
+  const mine = findAll(env.view, (n) => n.tag === "pre" && (n.getAttribute("aria-label") || "").startsWith("Mine for"))[0];
+  assert.deepEqual(Object.keys(JSON.parse(text(mine))), Object.keys(nodeOf(gangolfRevision().blueprint, "assess_situation").body));
 });
