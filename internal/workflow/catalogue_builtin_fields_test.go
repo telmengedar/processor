@@ -164,19 +164,32 @@ func TestBuiltinToolsWireFormCarriesTheFieldFactsAsListsAndKeepsTheOldKeys(t *te
 	}
 }
 
-func TestLintReportsEveryNonNullValueOfAForbiddenToolField(t *testing.T) {
+func TestLintReportsAForbiddenToolFieldWhoseValueTheLoaderDecodes(t *testing.T) {
 	t.Parallel()
-	values := map[string]any{"empty string": "", "zero": 0, "empty list": []any{}, "false": false, "text": "x", "empty object": map[string]any{}}
+	b := builtinBlueprint(2, process.BuiltinTool{Name: "select"})
+	b.Nodes[0].Body.(map[string]any)["memory"] = map[string]any{}
+	if accepted(b) == nil {
+		t.Fatal("scenario broken: the loader accepts a non-null memory on select")
+	}
+	want := []workflow.Finding{{Symbol: "pick", Code: "forbidden_field", Message: "a select tool takes no memory"}}
+	if got := toolFindings(b); !slices.Equal(got, want) {
+		t.Errorf("findings %+v, want %+v", got, want)
+	}
+}
+
+func TestLintReadsNoFieldOfAToolBodyTheLoaderCannotDecode(t *testing.T) {
+	t.Parallel()
+	values := map[string]any{"empty string": "", "zero": 0, "empty list": []any{}, "false": false, "text": "x"}
 	for name, value := range values {
 		t.Run(name, func(t *testing.T) {
 			b := builtinBlueprint(2, process.BuiltinTool{Name: "select"})
 			b.Nodes[0].Body.(map[string]any)["memory"] = value
-			if accepted(b) == nil {
-				t.Fatal("scenario broken: the loader accepts a non-null memory on select")
+			got := validate(b)
+			if got.Valid || got.Location == nil || got.Location.Symbol != "pick" {
+				t.Fatalf("scenario broken: the loader does not refuse the tool: %+v", got)
 			}
-			want := []workflow.Finding{{Symbol: "pick", Code: "forbidden_field", Message: "a select tool takes no memory"}}
-			if got := toolFindings(b); !slices.Equal(got, want) {
-				t.Errorf("findings %+v, want %+v", got, want)
+			if findings := toolFindings(b); len(findings) != 0 {
+				t.Errorf("findings %+v, want none for a body the loader cannot decode", findings)
 			}
 		})
 	}

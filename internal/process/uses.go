@@ -8,13 +8,22 @@ import (
 
 // DraftStep decodes a draft step body the way the loader decodes a published one, reporting false when the body is not a readable step.
 func DraftStep(body any) (Step, bool) {
-	resolved, err := resolveSymbols(jsonValue(body), func(string) (int64, bool) { return 1, true })
+	return draftMember[Step](body, func(string) (int64, bool) { return 1, true })
+}
+
+// DraftTool decodes a draft tool body the way the loader decodes a published one, resolving member references through lookup and reporting false when the body is not a readable tool.
+func DraftTool(body any, lookup func(string) (int64, bool)) (Tool, bool) {
+	return draftMember[Tool](body, lookup)
+}
+
+func draftMember[T any](body any, lookup func(string) (int64, bool)) (T, bool) {
+	var member T
+	resolved, err := resolveSymbols(jsonValue(body), lookup)
 	if err != nil {
-		return Step{}, false
+		return member, false
 	}
 	encoded, err := json.Marshal(resolved)
-	var step Step
-	return step, err == nil && decode(string(encoded), &step) == nil
+	return member, err == nil && decode(string(encoded), &member) == nil
 }
 
 // ArgumentInputs lists, sorted and without repeats, the inputs a step selects through the argument source in its input, output, exports and context values.

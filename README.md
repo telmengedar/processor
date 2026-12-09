@@ -50,7 +50,8 @@ the steps (by symbol, in node order) that select it through an `argument` bindin
 context values, and `uses.outputs` maps each output name to the return steps whose object output names it. Names the
 Blueprint no longer declares are listed too, so a renamed or removed declaration keeps its steps; a return output that is
 a binding rather than an object lists nothing.
-When the loader refuses a version 2 draft while checking one member or declaration, the answer also carries `location` beside `error`; a version 1 draft answers `unsupported_version` without one. The location holds the
+When the loader refuses a version 2 draft while checking one member or declaration, the answer also carries
+`location` beside `error`; a version 1 draft answers `unsupported_version` without one. The location holds the
 `symbol` of the node it was checking, the body `field` when it knows it (every refusal of a `memory` on a tool names
 `memory`; an unknown input names the step's `input`, `output`, `exports` or `context`), and the `declaration` name when the
 refusal concerns one. Members are checked in node order, so one draft always draws the same located refusal. An unreachable
