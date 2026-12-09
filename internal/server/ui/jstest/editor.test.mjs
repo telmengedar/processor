@@ -720,7 +720,7 @@ test("a loader rejection about unreachable steps names them and links to their b
   const link = findAll(banner, (n) => n.tag === "button" && text(n) === "repair_response")[0];
   link.click();
   assert.equal(findAll(env.view, (n) => n.tag === "h2" && text(n).startsWith("repair_response")).length, 1);
-  assert.equal(focused().tag, "h2", "focus goes to the detail heading, which is in view");
+  assert.equal(focused().tag, "h2", "focus goes to the detail heading");
   assert.equal(text(focused()).startsWith("repair_response"), true);
 });
 
@@ -1396,7 +1396,7 @@ test("a rejection about unreachable steps names them in the status line with a w
   assert.match(text(line), /Not reachable from the entry: .*repair_response/);
   findAll(line, (n) => n.tag === "button" && text(n) === "repair_response")[0].click();
   assert.equal(findAll(env.view, (n) => n.tag === "h2" && text(n).startsWith("repair_response")).length, 1);
-  assert.equal(focused().tag, "h2", "focus goes to the detail heading, not the graph box");
+  assert.equal(focused().tag, "h2", "focus goes to the detail heading");
   assert.equal(text(focused()).startsWith("repair_response"), true);
 });
 

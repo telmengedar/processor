@@ -392,7 +392,7 @@ export async function editorView(context, route) {
     drawn.setSelected(state.selected, usersOf(model, state.selected));
     const entry = model.bySymbol.get(state.selected);
     if (entry && entry.isStep) drawn.reveal(state.selected);
-    if (focus === "panel" && panel) panel.element.querySelector("h2").focus({ preventScroll: true });
+    if (focus === "panel" && panel) panel.element.querySelector("h2").focus();
   }
 
   function notice(text, tone, name) {
