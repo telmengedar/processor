@@ -161,7 +161,7 @@ test("a validation answer for an older draft is dropped and cannot enable publis
 test("a draft the server judges not valid shows its findings on the box and keeps publish held", async () => {
   const env = await open({ validate: async () => ({ valid: false, lint: [{ symbol: "assess_situation", code: "self_edge", message: "an edge may not connect a node to itself" }], warnings: [{ symbol: "execute_tool", code: "effectful_tool", message: "runs an effectful tool" }], error: { code: "load", message: "boom" } }) }, "assess_situation");
   const all = text(env.view);
-  assert.match(all, /The loader rejects this draft/);
+  assert.match(all, /The server rejects this draft/);
   assert.match(all, /self_edge/);
   assert.match(all, /Show assess_situation/);
   assert.match(all, /1 error/);
@@ -711,7 +711,7 @@ test("a step whose transition changed carries an edited mark and says so to a sc
 
 test("the pending status reads as pending, and a rejection the page cannot place says why in one sentence instead of counting zero findings", async () => {
   const env = await open({ validate: async () => ({ valid: false, lint: [], warnings: [], error: { code: "invalid_definition", message: "invalid directed transition" } }) });
-  assert.match(statusOf(env.view), /the loader rejects this draft \(invalid directed transition\)/);
+  assert.match(statusOf(env.view), /the server rejects this draft \(invalid directed transition\)/);
   assert.doesNotMatch(statusOf(env.view), /0 findings/);
   typeBody(env.view, "Again.");
   assert.match(statusOf(env.view), /Checking your latest change…/);

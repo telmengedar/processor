@@ -5,7 +5,7 @@ import { stepForm, toolForm } from "./nodeform.js";
 import { definition, fieldError, setError, toolBadges } from "./parts.js";
 import { builtinsOf, conditionFacts, dataMembersOf, formOffered, sourcesFor, stepKindNames, toolFacts } from "./rules.js";
 import { conditionForm } from "./shapeforms.js";
-import { fieldHoldsParts, whenParts } from "./shapemodel.js";
+import { fieldHoldsParts, holdReason, whenParts } from "./shapemodel.js";
 
 function findingItems(found) {
   return found.map((finding) => h("li", { class: finding.group === "lint" ? "finding lint" : "finding warning" }, h("strong", {}, finding.group === "lint" ? "Error " : "Warning "), h("code", {}, finding.code), `: ${finding.message}`));
@@ -26,9 +26,9 @@ function chip(member, role, mapped, edited, select, catalogue) {
 }
 
 const MODES = [
-  ["default", "Default: taken when no other transition matches"],
-  ["when", "Condition: taken when the step's output matches"],
-  ["name", "Name: taken when the step's code picks this name"],
+  ["default", "Default", "Taken when no other transition matches."],
+  ["when", "Condition", "Taken when the step's output matches the condition."],
+  ["name", "Name", "Taken when the step's code picks this name."],
 ];
 
 /**
@@ -93,7 +93,13 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
   let root = null;
 
   function refreshHold(pending) {
-    if (root) for (const control of root.querySelectorAll("button")) if (control.getAttribute("data-switch")) control.disabled = disabled || fieldHoldsParts(pending, symbol, control.getAttribute("data-switch"));
+    if (root) {
+      for (const control of root.querySelectorAll("button")) {
+        if (control.getAttribute("data-switch")) control.disabled = disabled || fieldHoldsParts(pending, symbol, control.getAttribute("data-switch"));
+        if (control.getAttribute("data-when")) control.disabled = disabled || pending[`whenvalue:${symbol}:${control.getAttribute("data-when")}`] !== undefined;
+      }
+      for (const note of root.querySelectorAll("p")) if (note.getAttribute("data-hold-hint")) note.textContent = holdReason(pending, symbol, note.getAttribute("data-hold-hint"));
+    }
     if (!modeButton) return;
     const held = nodeHoldsPending(pending, symbol);
     modeButton.disabled = disabled || held;
@@ -103,7 +109,7 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
   function refreshFindings(next) {
     const found = symbolFindings(next, symbol);
     mount(editedTag, edited().has(symbol) ? h("span", { class: "badge warn lead" }, "✎ edited") : null);
-    mount(own, found.length > 0 ? findingItems(found) : next.error ? h("li", { class: "muted" }, "The validator rejected the draft; the reason is in the banner \"The loader rejects this draft\".") : h("li", { class: "muted" }, "No findings for this node."));
+    mount(own, found.length > 0 ? findingItems(found) : next.error ? h("li", { class: "muted" }, "The validator rejected the draft; the reason is in the banner \"The server rejects this draft\".") : h("li", { class: "muted" }, "No findings for this node."));
     if (!entry.isStep) return;
     mount(chipSlot, refList.map(([member, role]) => chip(member, role, next, edited(), handlers.select, catalogue)));
     const perRow = rowFindings(next, symbol, rows);
@@ -141,24 +147,27 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
         { id: `row-${index}-mode`, "data-focus": `row-${index}-mode`, disabled, onchange: () => handlers.onRow(symbol, index, { mode: pick.value }) },
         ...MODES.filter(([value]) => value === "default" || (value === "name") === coded || value === mode).map(([value, text]) => {
           const forbidden = value !== "default" && (value === "name") !== coded;
-          return h("option", { value, selected: value === mode, disabled: forbidden || (value === "default" && defaultAt >= 0 && defaultAt !== index) }, forbidden ? `${text.split(":")[0]}: not allowed here, ${coded ? "this step has code and picks a name" : "this step has no code to pick a name"}; choose another` : text);
+          return h("option", { value, selected: value === mode, disabled: forbidden || (value === "default" && defaultAt >= 0 && defaultAt !== index) }, forbidden ? `${text}: not allowed here, ${coded ? "this step has code and picks a name" : "this step has no code to pick a name"}; choose another` : text);
         }),
       );
       pick.value = mode;
       const detail = [];
+      let toggle = null;
       if (mode === "when") {
         const typedWhen = whenParts(row, pendingWhen);
         const pendingEquals = invalid[`whenvalue:${symbol}:${index}`];
         const words = conditionFacts(catalogue, version);
-        if (words && typedWhen.ok && !json.has(`${symbol}:${index}`)) {
+        if (words && typedWhen.ok && (!json.has(`${symbol}:${index}`) || pendingEquals !== undefined)) {
           const pathError = pendingWhen !== undefined && pendingWhen.trim() !== "" ? parseWhen(pendingWhen).error || "" : "";
-          detail.push(conditionForm({ symbol, index, path: typedWhen.path, equals: typedWhen.equals, pathError, pending: pendingEquals, words, disabled, handlers }), h("button", { type: "button", id: `row-${index}-when-switch`, "data-focus": `row-${index}-when-switch`, disabled: disabled || pendingEquals !== undefined, "aria-label": `Edit condition ${index + 1} as JSON`, onclick: () => handlers.onWhenJson(symbol, index, true) }, "Edit as JSON"));
+          detail.push(conditionForm({ symbol, index, path: typedWhen.path, equals: typedWhen.equals, pathError, pending: pendingEquals, words, disabled, handlers }));
+          toggle = h("button", { type: "button", id: `row-${index}-when-switch`, "data-focus": `row-${index}-when-switch`, "data-when": String(index), disabled: disabled || pendingEquals !== undefined, "aria-label": `Edit condition ${index + 1} as JSON`, onclick: () => handlers.onWhenJson(symbol, index, true) }, "Edit as JSON");
         } else {
           const whenText = pendingWhen !== undefined ? pendingWhen : JSON.stringify(row.when);
           const whenError = fieldError(`row-${index}-when-error`, pendingWhen !== undefined ? parseWhen(pendingWhen).error || "" : "");
           const when = h("input", { type: "text", id: `row-${index}-when`, "data-focus": `row-${index}-when`, autocomplete: "off", spellcheck: "false", placeholder: '{"path": "kind", "equals": "reply"}', disabled, "aria-describedby": `row-${index}-when-error`, oninput: () => setError(whenError, handlers.onWhen(symbol, index, when.value)) });
           when.value = whenText;
-          detail.push(h("label", { for: `row-${index}-when` }, "Condition (JSON)"), when, whenError, words && typedWhen.ok ? h("button", { type: "button", id: `row-${index}-when-switch`, "data-focus": `row-${index}-when-switch`, disabled, "aria-label": `Edit condition ${index + 1} as a form`, onclick: () => handlers.onWhenJson(symbol, index, false) }, "Edit as form") : null);
+          detail.push(h("label", { for: `row-${index}-when` }, "Condition (JSON)"), when, whenError);
+          if (words && typedWhen.ok) toggle = h("button", { type: "button", id: `row-${index}-when-switch`, "data-focus": `row-${index}-when-switch`, disabled, "aria-label": `Edit condition ${index + 1} as a form`, onclick: () => handlers.onWhenJson(symbol, index, false) }, "Edit as form");
         }
       } else if (mode === "name") {
         const pendingName = invalid[`name:${symbol}:${index}`];
@@ -175,8 +184,9 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
           to,
           h("label", { for: `row-${index}-mode` }, "Taken"),
           pick,
+          h("p", { class: "muted field-hint" }, MODES.find(([value]) => value === mode)[2]),
           ...detail,
-          h("button", { type: "button", disabled, "aria-label": `Remove transition ${index + 1} to ${row.to}`, onclick: () => handlers.onRemove(symbol, index) }, "Remove"),
+          h("div", { class: "actions" }, toggle, h("button", { type: "button", disabled, "aria-label": `Remove transition ${index + 1} to ${row.to}`, onclick: () => handlers.onRemove(symbol, index) }, "Remove")),
           slot,
         ),
       );

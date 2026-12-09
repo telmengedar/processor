@@ -3,7 +3,7 @@ import { h, mount } from "./dom.js";
 import { fieldError, setError, toolBadges } from "./parts.js";
 import { fieldFacts, kindDescription, referenceNeeds, sourcesFor, stepFieldPlan, toolFacts, toolFieldBlocked, toolFieldPlan } from "./rules.js";
 import { contextForm, mapForm, memoryForm, modelForm, singleForm, thinkingForm } from "./shapeforms.js";
-import { bindingOf, expressible, fieldHoldsParts } from "./shapemodel.js";
+import { articleFor, bindingOf, expressible, fieldHoldsParts, holdReason, partFieldsOf, starterOf } from "./shapemodel.js";
 
 const IDENTITY = new Set(["version", "key", "kind"]);
 const TOOL_OWN = new Set(["version", "name", "description", "builtin"]);
@@ -12,7 +12,7 @@ const TITLES = { input: "Input", output: "Output", exports: "Exports", context: 
 
 function shown(body, invalid, symbol, skip) {
   const names = Object.keys(body).filter((field) => !skip.has(field));
-  return [...names, ...pendingFieldsOf(invalid, symbol).filter((field) => !names.includes(field) && !skip.has(field))];
+  return [...names, ...[...pendingFieldsOf(invalid, symbol), ...partFieldsOf(invalid, symbol)].filter((field, at, all) => !names.includes(field) && !skip.has(field) && all.indexOf(field) === at)];
 }
 
 function shapeBody({ shape, symbol, field, value, invalid, shapes, disabled, handlers }) {
@@ -32,18 +32,19 @@ function fieldArea({ symbol, field, body, invalid, disabled, handlers, note, onT
   const id = fieldId(field);
   const typed = pending !== undefined && pending.trim() !== "";
   const facts = shapes ? fieldFacts(shapes.catalogue, owner, field) : null;
-  const shaped = facts !== null && FORMS.has(facts.shape) && pending === undefined && Object.hasOwn(body, field);
-  const verdict = shaped ? expressible(facts.shape, body[field]) : null;
-  const wantsJson = shaped && shapes.json.has(`${symbol}:${field}`);
-  const asForm = shaped && verdict.ok && !wantsJson;
   const held = fieldHoldsParts(invalid, symbol, field);
+  const shaped = facts !== null && FORMS.has(facts.shape) && pending === undefined && (Object.hasOwn(body, field) || held);
+  const value = Object.hasOwn(body, field) ? body[field] : starterOf(facts ? facts.shape : "", field)?.value;
+  const verdict = shaped ? (value === undefined ? { ok: true } : expressible(facts.shape, value)) : null;
+  const wantsJson = shaped && shapes.json.has(`${symbol}:${field}`) && !held;
+  const asForm = shaped && verdict.ok && !wantsJson;
   const title = TITLES[field] || field;
   const about = facts ? h("p", { class: "muted field-hint", id: `${id}-about` }, facts.description) : null;
   const heading = [title, h("code", { class: "muted field-key" }, ` ${field}`), note ? h("span", { class: "muted" }, ` ${note}`) : null];
   const remove = h("button", { type: "button", disabled, "aria-label": `Remove field ${field}`, onclick: () => handlers.onFieldRemove(symbol, field) }, "Remove");
   if (asForm) {
     const switchJson = h("button", { type: "button", id: `${id}-switch`, "data-focus": `${id}-switch`, "data-switch": field, disabled: disabled || held, "aria-label": `Edit ${field} as JSON`, onclick: () => handlers.onFieldJson(symbol, field, true) }, "Edit as JSON");
-    return h("div", { class: "field-area shaped", role: "group", "aria-labelledby": `${id}-title`, "aria-describedby": `${id}-about` }, h("span", { class: "label", id: `${id}-title` }, ...heading), about, shapeBody({ shape: facts.shape, symbol, field, value: body[field], invalid, shapes, disabled, handlers }), h("div", { class: "actions" }, switchJson, remove), held ? h("p", { class: "muted field-hint" }, "Fix or clear the entries marked invalid before the field can be shown as JSON.") : null);
+    return h("div", { class: "field-area shaped", role: "group", "aria-labelledby": `${id}-title`, "aria-describedby": `${id}-about` }, h("span", { class: "label", id: `${id}-title` }, ...heading), about, shapeBody({ shape: facts.shape, symbol, field, value, invalid, shapes, disabled, handlers }), h("div", { class: "actions" }, switchJson, remove), h("p", { class: "muted field-hint", "data-hold-hint": field }, holdReason(invalid, symbol, field)));
   }
   const error = fieldError(`${id}-error`, typed ? parseFieldText(pending).error : "");
   const hint = h("p", { class: "muted field-hint", id: `${id}-hint`, hidden: pending === undefined || typed }, EMPTY_HINT);
@@ -104,7 +105,7 @@ export function stepForm({ entry, catalogue, version, kinds, shapes, invalid, re
   const card = (field) => removedCard({ symbol, field, disabled, handlers });
   const have = shown(body, invalid, symbol, IDENTITY);
   const gone = [...removed.keys()].filter((field) => !have.includes(field));
-  const select = h("select", { id: "node-kind", "data-focus": "node-kind", disabled, onchange: () => handlers.onKind(symbol, select.value) }, ...[...(kinds.includes(kind) ? [] : [kind]), ...kinds].map((name) => h("option", { value: name, selected: name === kind }, name === "" ? "Choose a kind" : kindDescription(catalogue, version, name) ? `${name}: ${kindDescription(catalogue, version, name)}` : name)));
+  const select = h("select", { id: "node-kind", "data-focus": "node-kind", disabled, onchange: () => handlers.onKind(symbol, select.value) }, ...[...(kinds.includes(kind) ? [] : [kind]), ...kinds].map((name) => h("option", { value: name, title: kindDescription(catalogue, version, name), selected: name === kind }, name === "" ? "Choose a kind" : name)));
   select.value = kind;
   const inForm = plan.known ? have.filter((field) => plan.allowed.includes(field)) : [];
   const blocked = plan.known ? have.filter((field) => plan.forbidden.includes(field)) : [];
@@ -124,7 +125,7 @@ export function stepForm({ entry, catalogue, version, kinds, shapes, invalid, re
     kindNote({ catalogue, version, kind, entry }),
     section("Fields", plan.known ? "" : "This kind is not in the catalogue, so no field can be offered for it.", rows),
     addButtons(symbol, optional, disabled, handlers),
-    section(`Not allowed for ${kind}`, "The loader rejects these fields for this kind. They stay until you remove them.", [...blocked.map((field) => area(field)), ...gone.filter((field) => plan.known && plan.forbidden.includes(field)).map(card)]),
+    section(`Not allowed for ${kind}`, "The server rejects these fields for this kind. They stay until you remove them.", [...blocked.map((field) => area(field)), ...gone.filter((field) => plan.known && plan.forbidden.includes(field)).map(card)]),
     section("Other fields", "The catalogue does not name these fields for any kind.", [...others.map((field) => area(field)), ...gone.filter((field) => !plan.known || !plan.named.includes(field)).map(card)]),
   );
 }
@@ -133,14 +134,13 @@ function kindNote({ catalogue, version, kind, entry }) {
   const about = kindDescription(catalogue, version, kind);
   const attached = { prompt: entry.prompts.length, tool: entry.tools.length, code: entry.codes.length };
   const unmet = referenceNeeds(catalogue, kind).filter((need) => (attached[need.role] || 0) < need.min);
-  const needs = unmet.map((need) => `a ${kind} step needs ${need.min === 1 ? "one" : need.min} ${need.word}, and this step has ${attached[need.role] ? attached[need.role] : "none"} attached`);
-  return h("div", { class: "kind-note", role: "status", id: "kind-note" }, about ? h("p", { class: "muted" }, about) : null, needs.length > 0 ? h("p", { class: "kind-needs" }, `${needs.join("; ")}. This editor cannot attach members yet.`.replace(/^a/, "A")) : null);
+  const needs = unmet.map((need) => `${articleFor(kind)} ${kind} step needs ${need.min === 1 ? "one" : need.min} ${need.word}, and this step has ${attached[need.role] ? attached[need.role] : "none"} attached`);
+  return h("div", { class: "kind-note", role: "status", id: "kind-note" }, about ? h("p", { class: "muted" }, about) : null, needs.length > 0 ? h("p", { class: "kind-needs" }, `${needs.join("; ")}. This editor cannot attach members yet.`.replace(/^an? /, (article) => `${article[0].toUpperCase()}${article.slice(1)}`)) : null);
 }
 
 function builtinLabel(tool) {
   const flags = [tool.effectful ? "effectful" : "", tool.needsCaller ? "needs caller" : "", tool.operatorOnly ? "operator only" : ""].filter(Boolean);
-  const text = tool.description ? `${tool.name}: ${tool.description}` : tool.name;
-  return flags.length > 0 ? `${text} (${flags.join(", ")})` : text;
+  return flags.length > 0 ? `${tool.name} (${flags.join(", ")})` : tool.name;
 }
 
 function missingCard(symbol, field, disabled, handlers) {
@@ -184,7 +184,8 @@ export function toolForm({ entry, catalogue, builtins, shapes, invalid, removed,
   const select = h("select", { id: "nf-builtin", "data-focus": "nf-builtin", disabled, "aria-describedby": "nf-builtin-note", onchange: () => handlers.onBuiltin(symbol, select.value) }, ...options.map(([value, text]) => h("option", { value, selected: value === chosen }, text)));
   select.value = chosen;
   const have = shown(body, invalid, symbol, TOOL_OWN);
-  const open = (field) => have.includes(field);
+  const memoryShaped = fieldFacts(shapes.catalogue, "tool", "memory") !== null;
+  const open = (field) => have.includes(field) && !(field === "memory" && body.memory === null && memoryShaped);
   const gone = [...removed.keys()].filter((field) => !have.includes(field));
   const blocked = (field) => open(field) && toolFieldBlocked(catalogue, body, field);
   const missing = (field) => !open(field) && !gone.includes(field) && plan !== null && plan.required.includes(field);
@@ -206,7 +207,7 @@ export function toolForm({ entry, catalogue, builtins, shapes, invalid, removed,
     fillSlot,
     slot("memory"),
     addButtons(symbol, absent, disabled, handlers),
-    section(`Not allowed for ${chosen}`, "This builtin cannot carry this field, and the loader rejects the draft while it stays. It stays until you remove it.", notAllowed.map((field) => area(field))),
+    section(`Not allowed for ${chosen}`, "This builtin cannot carry this field, and the server rejects the draft while it stays. It stays until you remove it.", notAllowed.map((field) => area(field))),
     section("Other fields", "The catalogue does not describe these fields for a tool.", [...extra.map((field) => area(field)), ...gone.filter((field) => !TOOL_OWN.has(field) && !named.includes(field)).map(card)]),
   );
 }

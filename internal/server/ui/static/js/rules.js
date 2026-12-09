@@ -76,9 +76,8 @@ export function formOffered(catalogue, version, type) {
 }
 
 /**
- * Tells which fields the builtin a tool names requires and forbids, from the catalogue's own list for that builtin.
- * Returns null when the catalogue is absent or the body names no builtin it knows, so no placement is known.
- * It only places fields and never judges the draft; the server is the only judge.
+ * Lists the fields the catalogue says the builtin of a tool requires and forbids, only to place them; the server is the only judge.
+ * Returns null when the catalogue is absent or the body names no builtin it knows.
  * @param catalogue The catalogue the server published.
  * @param body The body of a tool member.
  */

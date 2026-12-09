@@ -17,7 +17,7 @@ const { gangolfRevision } = await import("./fixtures.mjs");
 const served = JSON.parse(readFileSync(fileURLToPath(new URL("./catalogue.json", import.meta.url)), "utf8"));
 const legacyKeys = ["stepKinds", "builtinTools", "declarationTypes", "limits"];
 const catalogue = Object.fromEntries(legacyKeys.map((key) => [key, served[key]]));
-const kindTexts = catalogue.stepKinds["2"].map((entry) => `${entry.kind}: ${entry.description}`);
+const kindTexts = catalogue.stepKinds["2"].map((entry) => entry.kind);
 const text = (node) => node.textContent;
 const byId = (root, id) => findAll(root, (n) => n.getAttribute("id") === id)[0];
 const button = (root, label) => findAll(root, (n) => n.tag === "button" && text(n) === label)[0];
@@ -325,7 +325,7 @@ test("a tool opens as a form with its builtin, description and warning badges, a
   assert.equal(byId(env.view, "nf-builtin").value, "memorize");
   assert.equal(byId(env.view, "nf-name").value, "read_node");
   assert.match(text(findAll(env.view, (n) => n.classes.has("builtin-note"))[0]), /Write a memory node under the authored root and anchor\.\s+effectful/);
-  const labelled = (name, flag) => { const tool = catalogue.builtinTools.find((t) => t.name === name); return `${name}: ${tool.description} (${flag})`; };
+  const labelled = (name, flag) => `${name} (${flag})`;
   assert.ok(optionTexts(env.view, "nf-builtin").includes(labelled("memorize", "effectful")));
   assert.ok(optionTexts(env.view, "nf-builtin").includes(labelled("ask", "needs caller")));
   assert.ok(optionTexts(env.view, "nf-builtin").includes(labelled("call_process", "operator only")));
@@ -608,7 +608,7 @@ test("a memory value the builtin cannot carry moves under its own heading with n
   assert.ok(findAll(env.view, (n) => n.classes.has("loader-banner")).length > 0, "the server's rejection is the banner");
   assert.equal(findingItems(env.view).length, 0, "no item uses the error or warning style");
   assert.doesNotMatch(text(panelOf(env.view)), /field_not_allowed|No findings for this node/);
-  assert.match(text(panelOf(env.view)), /The validator rejected the draft; the reason is in the banner "The loader rejects this draft"\./);
+  assert.match(text(panelOf(env.view)), /The validator rejected the draft; the reason is in the banner "The server rejects this draft"\./);
   choose(env.view, "nf-builtin", "memorize");
   await validated(env);
   assert.equal(headings(env.view).filter((t) => t.startsWith("Not allowed")).length, 0);

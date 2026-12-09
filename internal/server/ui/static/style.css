@@ -469,3 +469,7 @@ html { scroll-padding-top: 220px; }
 .sf-part input[type="text"], .sf-part select, .sf-part textarea, .sf-row > input[type="text"] { width: 100%; min-width: 0; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
 .sf-part textarea { font-family: var(--mono); font-size: 13px; min-height: 4em; }
 .sf-check { display: flex; align-items: center; gap: 6px; }
+.edit-panel .row > .sf-value, .edit-panel .row > .actions, .edit-panel .row > .field-hint { grid-column: 1 / -1; }
+.edit-panel .row > .field-hint { margin: 0; }
+.sf-check { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 2px 6px; align-items: center; }
+.sf-check .field-hint { margin: 0; font-size: 13px; }

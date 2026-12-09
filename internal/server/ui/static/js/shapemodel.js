@@ -75,6 +75,7 @@ function valueReason(value) {
 export function expressible(shape, value) {
   if (shape === "binding-value") {
     if (bindingOf(value)) return { ok: true };
+    if (isObject(value) && Object.hasOwn(value, "source")) return { ok: false, reason: "This value has a source but is not exactly a source and a path, so it is shown as JSON." };
     if (isObject(value)) return mapReason(value);
     return holdsSource(value) ? { ok: false, reason: "This value holds a binding that is not just a source and a path." } : { ok: true };
   }
@@ -246,16 +247,65 @@ function safeParse(text) {
 }
 
 /**
- * Gives the value a form field starts with when the user adds it, and the control to focus: an empty set, an empty list, an empty text, off, or an empty memory target.
+ * Gives what a form field starts with when the user adds it: the value, the control to focus and the parts that wait empty until the user fills them.
  * Returns null for a shape that has no form, which is added as an empty text area instead.
  * @param shape The shape the catalogue names for the field.
  * @param field The body field.
  */
 export function starterOf(shape, field) {
-  if (shape === "binding-map" || shape === "binding-value") return { value: {}, focus: partId(field, "add", "entry") };
-  if (shape === "context-list") return { value: [], focus: partId(field, "add", "item") };
-  if (shape === "model-name") return { value: "", focus: partId(field, 0, "text") };
-  if (shape === "thinking") return { value: false, focus: partId(field, 0, "kind") };
-  if (shape === "memory-target") return { value: {}, focus: partId(field, 0, "root") };
+  if (shape === "binding-map" || shape === "binding-value") return { value: {}, focus: partId(field, "add", "entry"), empty: [] };
+  if (shape === "context-list") return { value: [], focus: partId(field, "add", "item"), empty: [] };
+  if (shape === "model-name") return { value: undefined, focus: partId(field, 0, "text"), empty: [[0, "text"]] };
+  if (shape === "thinking") return { value: false, focus: partId(field, 0, "kind"), empty: [] };
+  if (shape === "memory-target") return { value: {}, focus: partId(field, 0, "root"), empty: [[0, "root"], [0, "anchor"], [0, "type"]] };
   return null;
+}
+
+/**
+ * Re-keys the pending parts of one field after a row was inserted: the rows from the insertion point on move down.
+ * @param invalid The pending texts by key.
+ * @param symbol The node symbol.
+ * @param field The body field.
+ * @param at The index the restored row takes.
+ */
+export function unshiftParts(invalid, symbol, field, at) {
+  const next = { ...invalid };
+  const own = ownParts(invalid, symbol, field);
+  for (const key of own) delete next[key];
+  for (const key of own) {
+    const { index, part } = readPartKey(key);
+    next[partKey(symbol, field, index >= at ? index + 1 : index, part)] = invalid[key];
+  }
+  return next;
+}
+
+/**
+ * Lists the body fields of a node that hold pending parts, in key order and without repeats.
+ * @param invalid The pending texts by key.
+ * @param symbol The node symbol.
+ */
+export function partFieldsOf(invalid, symbol) {
+  const prefix = `part:${symbol}:`;
+  return [...new Set(Object.keys(invalid).filter((key) => key.startsWith(prefix)).map((key) => readPartKey(key).field))];
+}
+
+/**
+ * Says why a field cannot be shown as JSON yet: its form holds text that is empty or text that is not valid.
+ * Returns an empty text when the field holds no pending part.
+ * @param invalid The pending texts by key.
+ * @param symbol The node symbol.
+ * @param field The body field.
+ */
+export function holdReason(invalid, symbol, field) {
+  const keys = ownParts(invalid, symbol, field);
+  if (keys.length === 0) return "";
+  return keys.every((key) => invalid[key].trim() === "") ? "Fill in or remove the empty entries first; the field cannot be shown as JSON while they are empty." : "Fix the entries marked invalid first; the field cannot be shown as JSON while they are not valid.";
+}
+
+/**
+ * Names the article that goes before a word, an before a vowel and a otherwise.
+ * @param word The word that follows.
+ */
+export function articleFor(word) {
+  return /^[aeiou]/i.test(word) ? "an" : "a";
 }

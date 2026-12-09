@@ -1,7 +1,7 @@
 import { ApiError } from "./api.js";
 import { conflictPanel, proposalOf } from "./conflictpanel.js";
 import { INTERFACE_TEXT, changeSet, cloneBlueprint, declKey, declNodeKey, declarationEntries, editedSymbols, fieldId, fieldKey, interfaceChanged, parseBody, parseDeclName, parseFieldText, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftDecl, shiftInvalid, stepSymbols, transitionRows, unshiftDecl, sameValue, withBody, withBodyField, withDeclarations, withField, withRestoredField, withMode, withTransitions } from "./draftmodel.js";
-import { dropParts, partId, partKey, shiftParts, starterOf, whenParts } from "./shapemodel.js";
+import { dropParts, entriesOf, mapOf, partId, partKey, shiftParts, starterOf, unshiftParts, whenParts } from "./shapemodel.js";
 import { changeCount, hasWork } from "./draftstore.js";
 import { saveText } from "./download.js";
 import { h, mount } from "./dom.js";
@@ -82,7 +82,7 @@ export async function editorView(context, route) {
     draft = newDraft(loop, revision);
   }
 
-  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || "", busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: null, failure: null, landed: null, check: null, json: "", removed: null, removedDecls: { inputs: new Map(), outputs: new Map() }, declOpen: false, fieldJson: new Set() };
+  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || "", busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: null, failure: null, landed: null, check: null, json: "", removed: null, removedDecls: { inputs: new Map(), outputs: new Map() }, declOpen: false, fieldJson: new Set(), rowsGone: new Map(), shapeMemory: new Map(), goneCount: 0 };
   let cancelTimer = () => {};
   let drawn = null;
   let panel = null;
@@ -157,8 +157,8 @@ export async function editorView(context, route) {
     const { valid, lint, warnings, error } = state.validation.result;
     const extras = `${lint.length} ${lint.length === 1 ? "finding" : "findings"}, ${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}`;
     if (valid) return `Valid. ${extras}.`;
-    if (lint.length === 0 && error) return `Not valid: the loader rejects this draft (${error.message}).`;
-    return `Not valid: the loader rejects this draft. ${extras}.`;
+    if (lint.length === 0 && error) return `Not valid: the server rejects this draft (${error.message}).`;
+    return `Not valid: the server rejects this draft. ${extras}.`;
   }
 
   async function runValidate() {
@@ -235,6 +235,15 @@ export async function editorView(context, route) {
 
   function kindOf(body) {
     return body && typeof body === "object" ? String(body.kind || "") : "";
+  }
+
+  function forgetMemory(symbol, field) {
+    for (const key of [...state.shapeMemory.keys()]) if (key.startsWith(`${symbol}:${field}:`)) state.shapeMemory.delete(key);
+  }
+
+  function forgetRows(symbol, field) {
+    state.rowsGone.delete(`${symbol}:${field}`);
+    forgetMemory(symbol, field);
   }
 
   const handlers = {
@@ -333,6 +342,12 @@ export async function editorView(context, route) {
       const facts = fieldFacts(catalogue, node.type === STEP_TYPE ? "step" : "tool", field);
       const starter = facts ? starterOf(facts.shape, field) : null;
       if (starter) {
+        for (const [index, part] of starter.empty) draft.invalid[partKey(symbol, field, index, part)] = "";
+        if (starter.value === undefined) {
+          pendingChange();
+          drawPanel(starter.focus);
+          return;
+        }
         change(withBodyField(working(), symbol, field, starter.value), { panel: true, focus: starter.focus });
         return;
       }
@@ -353,6 +368,7 @@ export async function editorView(context, route) {
       delete draft.invalid[key];
       draft.invalid = dropParts(draft.invalid, symbol, field);
       state.fieldJson.delete(`${symbol}:${field}`);
+      forgetRows(symbol, field);
       if (had) {
         change(withBodyField(working(), symbol, field, undefined), { panel: true, focus: restore });
         return;
@@ -391,8 +407,15 @@ export async function editorView(context, route) {
       else state.fieldJson.delete(`${symbol}:${field}`);
       drawPanel(`${fieldId(field)}-switch`);
     },
-    onValue(symbol, field, value, { focus, clear }) {
+    memoryOf(symbol, field, index) {
+      const key = `${symbol}:${field}:${index}`;
+      if (!state.shapeMemory.has(key)) state.shapeMemory.set(key, new Map());
+      return state.shapeMemory.get(key);
+    },
+    goneOf: (symbol, field) => state.rowsGone.get(`${symbol}:${field}`) || [],
+    onValue(symbol, field, value, { focus, clear, set }) {
       for (const [index, part] of clear || []) delete draft.invalid[partKey(symbol, field, index, part)];
+      for (const [index, part, text] of set || []) draft.invalid[partKey(symbol, field, index, part)] = text;
       change(withBodyField(working(), symbol, field, value), focus ? { panel: true, focus } : {});
     },
     onPart(symbol, field, index, part, text, focus) {
@@ -403,9 +426,38 @@ export async function editorView(context, route) {
       if (!pendingNow()) queueValidate();
       if (focus) drawPanel(focus);
     },
-    onRowRemoved(symbol, field, index, value, focus) {
+    onRowRemoved(symbol, field, index, value, focus, kept) {
       draft.invalid = shiftParts(draft.invalid, symbol, field, index);
+      forgetMemory(symbol, field);
+      if (kept) {
+        const key = `${symbol}:${field}`;
+        state.goneCount += 1;
+        state.rowsGone.set(key, [...(state.rowsGone.get(key) || []), { id: state.goneCount, index, kept }]);
+      }
       change(withBodyField(working(), symbol, field, value), { panel: true, focus });
+    },
+    onRowRestore(symbol, field, id) {
+      const key = `${symbol}:${field}`;
+      const card = (state.rowsGone.get(key) || []).find((entry) => entry.id === id);
+      if (!card) return;
+      const current = handlers.valueOf(symbol, field);
+      let at;
+      let next;
+      if (card.kept.entry) {
+        const entries = entriesOf(current);
+        if (entries.some(([name]) => name === card.kept.entry[0])) return;
+        at = Math.min(card.index, entries.length);
+        entries.splice(at, 0, cloneBlueprint({ value: card.kept.entry }).value);
+        next = mapOf(entries);
+      } else {
+        at = Math.min(card.index, current.length);
+        next = [...current];
+        next.splice(at, 0, cloneBlueprint({ value: card.kept.item }).value);
+      }
+      state.rowsGone.set(key, state.rowsGone.get(key).filter((entry) => entry.id !== id));
+      draft.invalid = unshiftParts(draft.invalid, symbol, field, at);
+      forgetMemory(symbol, field);
+      change(withBodyField(working(), symbol, field, next), { panel: true, focus: partId(field, at, "name") });
     },
     onWhenPath(symbol, index, text) {
       const row = transitionRows(working(), symbol)[index];
@@ -651,6 +703,11 @@ export async function editorView(context, route) {
     const model = modelNow();
     state.selected = model.bySymbol.has(symbol) ? symbol : "";
     if (state.removed && state.removed.symbol !== state.selected) state.removed = null;
+    if (state.lastShape !== state.selected) {
+      state.rowsGone.clear();
+      state.shapeMemory.clear();
+      state.lastShape = state.selected;
+    }
     if (user && state.declOpen) {
       state.declOpen = false;
       drawFields();
@@ -761,9 +818,11 @@ export async function editorView(context, route) {
       if (kind === "body") return { key, label: `${symbol} definition`, symbol, target: "body-edit" };
       if (kind === "part") {
         const [field, index, part] = row.split(":");
-        return { key, label: `${symbol}, field ${field}, row ${Number(index) + 1}, ${part === "name" ? "name" : "value"}`, symbol, target: part === "value" ? `${partId(field, index, part)}-kind` : partId(field, index, part) };
+        const word = { name: `row ${Number(index) + 1}, name`, value: `row ${Number(index) + 1}, value`, text: "", root: "root", anchor: "anchor", type: "node type" }[part];
+        const base = partId(field, index, part);
+        return { key, label: [`${symbol}, field ${field}`, word].filter(Boolean).join(", "), symbol, target: part === "value" ? [`${base}-number`, `${base}-json`, `${base}-kind`] : [base] };
       }
-      if (kind === "whenvalue") return { key, label: `${symbol} condition value, transition ${Number(row) + 1}`, symbol, target: `row-${row}-equals-kind` };
+      if (kind === "whenvalue") return { key, label: `${symbol} condition value, transition ${Number(row) + 1}`, symbol, target: [`row-${row}-equals-number`, `row-${row}-equals-json`, `row-${row}-equals-kind`] };
       if (kind === "nodefield") return { key, label: `${symbol}, field ${row}`, symbol, target: fieldId(row) };
       const word = kind === "when" ? "condition" : "name";
       return { key, label: `${symbol} ${word}, transition ${Number(row) + 1}`, symbol, target: `row-${row}-${kind}` };
@@ -780,7 +839,7 @@ export async function editorView(context, route) {
       state.declOpen = true;
       drawFields();
     } else if (field.symbol) choose(field.symbol, true);
-    const target = byId(field.target);
+    const target = [field.target].flat().map(byId).find(Boolean);
     if (target) reveal(target);
   }
 
