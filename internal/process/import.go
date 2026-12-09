@@ -3,7 +3,10 @@ package process
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/telmengedar/processor/internal/loop"
@@ -170,13 +173,14 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 		if version == 2 && node.Type != "process-step" && node.Type != "process-tool" {
 			body = node.Body
 		} else {
-			body, err = resolveSymbols(jsonValue(node.Body), func(symbol string) (int64, bool) {
+			lookup := func(symbol string) (int64, bool) {
 				id, ok := r.Members[symbol]
 				return id, ok
-			})
-		}
-		if err != nil {
-			return r, err
+			}
+			body, err = resolveSymbols(jsonValue(node.Body), lookup)
+			if err != nil {
+				return r, unresolved(node, lookup, err)
+			}
 		}
 		encoded, err := json.Marshal(body)
 		if err != nil {
@@ -226,7 +230,7 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 	resolved.nodes[r.ProcessID] = node
 	resolved.edges = edges
 	if _, err = Load(ctx, resolved, Request{ProcessID: r.ProcessID}); err != nil {
-		return r, err
+		return r, symbolic(err, r.Members)
 	}
 	for _, node := range b.Nodes {
 		id := r.Members[node.Symbol]
@@ -252,6 +256,34 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 		return r, err
 	}
 	return r, nil
+}
+
+func unresolved(node DraftNode, lookup func(string) (int64, bool), cause error) error {
+	refusal := locatedError{cause, Location{Symbol: node.Symbol}}
+	fields, _ := jsonValue(node.Body).(map[string]any)
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		if _, err := resolveSymbols(fields[key], lookup); err != nil {
+			if node.Type == "process-step" {
+				refusal.where.Field = canonicalField[Step](key)
+			} else {
+				refusal.where.Field = canonicalField[Tool](key)
+			}
+			break
+		}
+	}
+	return refusal
+}
+
+func symbolic(err error, members map[string]int64) error {
+	var refusal *Error
+	if errors.As(err, &refusal) && refusal.member != 0 {
+		for symbol, id := range members {
+			if id == refusal.member {
+				refusal.where.Symbol = symbol
+			}
+		}
+	}
+	return err
 }
 
 func resolveSymbols(value any, lookup func(string) (int64, bool)) (any, error) {

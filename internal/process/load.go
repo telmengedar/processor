@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/telmengedar/processor/internal/loop"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -126,16 +128,17 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 		return nil, failure("invalid_definition", "unsupported version or declaration bounds")
 	}
 	for _, decls := range []map[string]Declaration{d.Inputs, d.Outputs} {
-		for key, decl := range decls {
+		for _, key := range slices.Sorted(maps.Keys(decls)) {
+			decl := decls[key]
 			if !pathKey.MatchString(key) {
-				return nil, failure("invalid_definition", "invalid argument key")
+				return nil, failure("invalid_definition", "invalid argument key").declaring(key)
 			}
 			if decl.Type == "nodeRef" {
 				if strings.TrimSpace(decl.NodeType) == "" {
-					return nil, failure("invalid_definition", "node reference requires node type")
+					return nil, failure("invalid_definition", "node reference requires node type").declaring(key)
 				}
 			} else if decl.NodeType != "" || !(decl.Type == "string" || decl.Type == "number" || decl.Type == "integer" || decl.Type == "boolean" || decl.Type == "object" || decl.Type == "array") {
-				return nil, failure("invalid_definition", "unsupported declaration")
+				return nil, failure("invalid_definition", "unsupported declaration").declaring(key)
 			}
 		}
 	}
@@ -157,50 +160,55 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 		}
 		s.Nodes[member.ID] = node
 		s.Hashes[member.ID] = member.SHA256
+		refuse := func(message, field string) *Error {
+			return failure("invalid_definition", message).at(member.ID, field)
+		}
 		switch node.Type {
 		case "process-step":
 			var step Step
-			if decode(node.Content, &step) != nil || step.Version != d.Version || !pathKey.MatchString(step.Key) {
-				return nil, failure("invalid_definition", "invalid step")
+			err := decode(node.Content, &step)
+			if err != nil || step.Version != d.Version || !pathKey.MatchString(step.Key) {
+				return nil, refuse("invalid step", failingField[Step](node.Content, err))
 			}
 			s.Steps[member.ID] = step
 		case "process-tool":
 			var tool Tool
-			if decode(node.Content, &tool) != nil || tool.Version != d.Version || !pathKey.MatchString(tool.Name) || strings.TrimSpace(tool.Description) == "" || tool.Schema.Type != "object" || tool.Schema.check() != nil || (tool.Builtin == "") == (tool.Python == "") || d.Version == 2 && tool.Python != "" || d.Version == 1 && tool.Memory != nil {
-				return nil, failure("invalid_definition", "invalid tool")
+			err := decode(node.Content, &tool)
+			if err != nil || tool.Version != d.Version || !pathKey.MatchString(tool.Name) || strings.TrimSpace(tool.Description) == "" || tool.Schema.Type != "object" || tool.Schema.check() != nil || (tool.Builtin == "") == (tool.Python == "") || d.Version == 2 && tool.Python != "" || d.Version == 1 && tool.Memory != nil {
+				return nil, refuse("invalid tool", failingField[Tool](node.Content, err))
 			}
 			switch tool.Builtin {
 			case "", "read_node", "recall", "select", "execute_selected_tool":
 			case "find_process", "publish_process", "call_process":
 				if d.Version != 2 {
-					return nil, failure("invalid_definition", "operator tool requires v2")
+					return nil, refuse("operator tool requires v2", "")
 				}
 			case "ask":
 				if d.Version != 2 || hashJSON(tool.Schema) != hashJSON(AskTool().Schema) {
-					return nil, failure("invalid_definition", "ask requires the v2 closed question schema")
+					return nil, refuse("ask requires the v2 closed question schema", "")
 				}
 			case "recall_bounded":
 				if d.Version != 2 {
-					return nil, failure("invalid_definition", "bounded recall requires v2")
+					return nil, refuse("bounded recall requires v2", "")
 				}
 			case "memorize":
 				if d.Version != 2 || tool.Memory == nil {
-					return nil, failure("invalid_definition", "memorize requires v2 authored placement")
+					return nil, refuse("memorize requires v2 authored placement", "memory")
 				}
 			default:
-				return nil, failure("invalid_definition", "unknown builtin")
+				return nil, refuse("unknown builtin", "builtin")
 			}
 			s.Tools[member.ID] = tool
 		case "process-step-code":
 			if d.Version != 2 || strings.TrimSpace(node.Content) == "" {
-				return nil, failure("invalid_definition", "invalid step source")
+				return nil, refuse("invalid step source", "")
 			}
 		case "process-prompt-template":
 			if d.Version != 2 {
-				return nil, failure("invalid_definition", "template requires v2")
+				return nil, refuse("template requires v2", "")
 			}
 			if _, err := templatePaths(node.Content); err != nil {
-				return nil, failure("invalid_definition", "invalid prompt template")
+				return nil, refuse("invalid prompt template", "")
 			}
 		}
 	}
@@ -208,9 +216,10 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 		return nil, failure("invalid_definition", "entry step missing")
 	}
 	keys := map[string]bool{}
-	for _, step := range s.Steps {
+	for _, id := range inMemberOrder(d, s.Steps) {
+		step := s.Steps[id]
 		if keys[step.Key] {
-			return nil, failure("invalid_definition", "duplicate step key")
+			return nil, failure("invalid_definition", "duplicate step key").at(id, "key")
 		}
 		keys[step.Key] = true
 	}
@@ -231,9 +240,10 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 			return nil, failure("invalid_definition", "reference bounds exceeded")
 		}
 	}
-	for id, step := range s.Steps {
+	for _, id := range inMemberOrder(d, s.Steps) {
+		step := s.Steps[id]
 		if err := validateStep(step, s, keys); err != nil {
-			return nil, failure("invalid_definition", err.Error())
+			return nil, located(failure("invalid_definition", err.Error()), id, err)
 		}
 		links, err := g.Links(ctx, id)
 		if err != nil {
@@ -242,17 +252,17 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 		for _, edge := range links {
 			_, relevant, err := transition(edge)
 			if err != nil {
-				return nil, failure("invalid_definition", err.Error())
+				return nil, failure("invalid_definition", err.Error()).at(id, "")
 			}
 			if !relevant || edge.Source != id {
 				continue
 			}
 			if _, ok := s.Steps[edge.Target]; !ok || edge.Target == d.Exception {
-				return nil, failure("invalid_definition", "transition target outside member steps")
+				return nil, failure("invalid_definition", "transition target outside member steps").at(id, "")
 			}
 			pair := [2]int64{min(edge.Source, edge.Target), max(edge.Source, edge.Target)}
 			if pairs[pair] {
-				return nil, failure("invalid_definition", "parallel or opposing transitions")
+				return nil, failure("invalid_definition", "parallel or opposing transitions").at(id, "")
 			}
 			pairs[pair] = true
 			edges = append(edges, edge)
@@ -266,26 +276,27 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 	if TransitionHash(edges) != d.TransitionsSHA256 {
 		return nil, failure("definition_changed", "transition digest differs")
 	}
-	for id, step := range s.Steps {
+	for _, id := range inMemberOrder(d, s.Steps) {
+		step := s.Steps[id]
 		defaults := 0
 		names := map[string]bool{}
 		for _, edge := range s.Edges[id] {
 			t, _, _ := transition(edge)
 			if t.Name != "" {
 				if names[t.Name] {
-					return nil, failure("invalid_definition", "duplicate edge name")
+					return nil, failure("invalid_definition", "duplicate edge name").at(id, "")
 				}
 				names[t.Name] = true
 			}
 			if step.codeID != 0 && t.When != nil || step.codeID == 0 && t.Name != "" {
-				return nil, failure("invalid_definition", "transition incompatible with step logic")
+				return nil, failure("invalid_definition", "transition incompatible with step logic").at(id, "")
 			}
 			if t.Default {
 				defaults++
 			}
 		}
 		if defaults > 1 || step.Kind == "return" && len(s.Edges[id]) > 0 || step.Kind != "return" && step.codeID == 0 && len(s.Edges[id]) == 0 {
-			return nil, failure("invalid_definition", "invalid outgoing transitions")
+			return nil, failure("invalid_definition", "invalid outgoing transitions").at(id, "")
 		}
 	}
 	seen := map[int64]bool{}
@@ -307,9 +318,9 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 		walk(d.Exception)
 	}
 	walk(d.Entry)
-	for id := range s.Steps {
+	for _, id := range inMemberOrder(d, s.Steps) {
 		if !seen[id] {
-			return nil, failure("invalid_definition", "unreachable member step")
+			return nil, failure("invalid_definition", "unreachable member step").at(id, "")
 		}
 	}
 	return s, nil

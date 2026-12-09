@@ -199,9 +199,32 @@ type Response struct {
 type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+
+	member int64
+	where  Location
+}
+
+// Location names where in a draft a refusal arose; each part is set only when the loader knows it.
+type Location struct {
+	Symbol      string `json:"symbol,omitempty"`
+	Field       string `json:"field,omitempty"`
+	Declaration string `json:"declaration,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+// Location reports where in the draft the loader was looking when it refused, and false when the refusal concerns the draft as a whole.
+func (e *Error) Location() (Location, bool) { return e.where, e.where != Location{} }
+
+func (e *Error) at(member int64, field string) *Error {
+	e.member, e.where.Field = member, field
+	return e
+}
+
+func (e *Error) declaring(name string) *Error {
+	e.where.Declaration = name
+	return e
+}
 
 func failure(code, message string) *Error {
 	if len(message) > 512 {

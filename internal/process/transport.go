@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -50,7 +52,7 @@ func checkStepBinding(value any, inputs map[string]Declaration, exports, local, 
 		switch binding["source"] {
 		case "argument":
 			if _, ok := inputs[argumentInput(path)]; !ok {
-				return fmt.Errorf("argument must select a declared parameter")
+				return declaredError{fmt.Errorf("argument must select a declared parameter"), argumentInput(path)}
 			}
 		case "transport", "receipt":
 		case "exception":
@@ -78,8 +80,8 @@ func walkBindings(value any, visit func(binding map[string]any) error) error {
 		if _, ok := x["source"]; ok {
 			return visit(x)
 		}
-		for _, v := range x {
-			if err := walkBindings(v, visit); err != nil {
+		for _, key := range slices.Sorted(maps.Keys(x)) {
+			if err := walkBindings(x[key], visit); err != nil {
 				return err
 			}
 		}
