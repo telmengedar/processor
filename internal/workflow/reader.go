@@ -159,6 +159,15 @@ func (r *Reader) Revision(ctx context.Context, id int64) (Revision, error) {
 	if err != nil {
 		return Revision{}, err
 	}
+	placed, err := r.placed(ctx, id)
+	if err != nil {
+		return Revision{}, err
+	}
+	for i, node := range blueprint.Nodes {
+		if p, ok := placed[provenance[node.Symbol].Node]; ok {
+			blueprint.Nodes[i].Position = &p
+		}
+	}
 	d := snapshot.Definition
 	revision.Version, revision.MaxVisits, revision.Inputs, revision.Outputs = d.Version, d.MaxVisits, d.Inputs, d.Outputs
 	revision.Blueprint, revision.Provenance = &blueprint, provenance

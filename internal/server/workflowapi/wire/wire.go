@@ -56,7 +56,7 @@ type RunStarted struct {
 
 // Body lists every shape a workflow route may answer with.
 type Body interface {
-	workflow.Catalogue | workflow.ProcessList | workflow.Revision | workflow.RunList | workflow.RunRecord | workflow.Validation | workflow.LoopList | workflow.LoopView | workflow.Published | RunStarted
+	workflow.Catalogue | workflow.ProcessList | workflow.Revision | workflow.RunList | workflow.RunRecord | workflow.Validation | workflow.LoopList | workflow.LoopView | workflow.Published | workflow.Layout | RunStarted
 }
 
 // Reply is a status and an encoded body; only OK and Fail make one.
