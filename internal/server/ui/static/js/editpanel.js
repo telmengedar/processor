@@ -47,6 +47,7 @@ const MODES = [
  * @param options.removed The fields removed from this node in this visit, by field name, that can still be restored.
  * @param options.catalogue The catalogue the server published; steps and tools open as a form only when it describes them.
  * @param options.version The blueprint version.
+ * @param options.outdated Whether the findings belong to an earlier version of the draft.
  * @param options.mode The tab's choice of how steps and tools are edited, form or json.
  * @param options.json The fields and conditions the user switched to JSON in this visit, as step symbol and field, or step symbol and row.
  * @param options.handlers The callbacks that change the draft.
@@ -78,10 +79,11 @@ const MODES = [
  * @param options.handlers.onWhenText Called with the step symbol, the row and the pending text of the value, or undefined.
  * @param options.handlers.onWhenJson Called with the step symbol, the row and whether to show the condition as JSON.
  */
-export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, removed, catalogue, version, mode, json, handlers }) {
+export function editPanel({ outdated, entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, removed, catalogue, version, mode, json, handlers }) {
   const symbol = entry.symbol;
   const shapes = { catalogue, json, members: dataMembersOf(catalogue, model.members), sources: (field) => sourcesFor(catalogue, version, field, { scripted: Boolean(entry.codes) && entry.codes.length > 0, handler: symbol === model.exception }) };
   const own = h("ul", { class: "finding-list" });
+  const staleNote = h("div");
   const rowSlots = [];
   const chipSlot = h("ul", { class: "chips-list" });
   const editedTag = h("span");
@@ -106,7 +108,8 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
     modeHint.textContent = held ? "Fix or clear the fields marked invalid first; the view cannot change while they hold text that is not valid." : "";
   }
 
-  function refreshFindings(next) {
+  function refreshFindings(next, stale) {
+    mount(staleNote, stale ? h("p", { class: "muted" }, "These findings belong to an earlier version of the draft; they are checked again after your last change.") : null);
     const found = symbolFindings(next, symbol);
     mount(editedTag, edited().has(symbol) ? h("span", { class: "badge warn lead" }, "✎ edited") : null);
     mount(own, found.length > 0 ? findingItems(found) : next.error ? h("li", { class: "muted" }, "The validator rejected the draft; the reason is in the banner \"The server rejects this draft\".") : h("li", { class: "muted" }, "No findings for this node."));
@@ -217,11 +220,11 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
     body.value = pendingBody !== undefined ? pendingBody : bodyToText(entry.body);
     parts.push(h("label", { for: "body-edit", class: "sr-only" }, `Body of ${symbol}`), body, bodyError);
   }
-  parts.push(h("h3", {}, "Findings"), own);
+  parts.push(h("h3", {}, "Findings"), staleNote, own);
 
   const element = h("div", { class: "panel edit-panel", "aria-live": "polite" }, ...parts);
   root = element;
-  refreshFindings(mapped);
+  refreshFindings(mapped, outdated);
   return { element, refreshFindings, refreshHold, fit: () => { if (body) grow(body); } };
 }
 

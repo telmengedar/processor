@@ -18,7 +18,7 @@ import { currentOf, reapply, settle } from "./merge.js";
 import { buildModel } from "./model.js";
 import { badge, loopsUnavailable } from "./parts.js";
 import { editHash, loopHash, processHash } from "./router.js";
-import { NODE_REF, declarationTypesOf, defaultDeclarationType, fieldFacts, toolFacts } from "./rules.js";
+import { NODE_REF, dataMembersOf, declarationTypesOf, defaultDeclarationType, fieldFacts, toolFacts } from "./rules.js";
 
 const DEBOUNCE_MS = 800;
 const STEP_TYPE = "process-step";
@@ -340,7 +340,7 @@ export async function editorView(context, route) {
     onFieldAdd(symbol, field) {
       const node = working().nodes.find((n) => n.symbol === symbol);
       const facts = fieldFacts(catalogue, node.type === STEP_TYPE ? "step" : "tool", field);
-      const starter = facts ? starterOf(facts.shape, field) : null;
+      const starter = facts ? starterOf(facts.shape, field, (dataMembersOf(catalogue, modelNow().members) || []).length) : null;
       if (starter) {
         for (const [index, part] of starter.empty) draft.invalid[partKey(symbol, field, index, part)] = "";
         if (starter.value === undefined) {
@@ -429,12 +429,14 @@ export async function editorView(context, route) {
     onRowRemoved(symbol, field, index, value, focus, kept) {
       draft.invalid = shiftParts(draft.invalid, symbol, field, index);
       forgetMemory(symbol, field);
+      let at = focus;
       if (kept) {
         const key = `${symbol}:${field}`;
         state.goneCount += 1;
         state.rowsGone.set(key, [...(state.rowsGone.get(key) || []), { id: state.goneCount, index, kept }]);
+        at = `restore-${partId(field, "gone", state.goneCount)}`;
       }
-      change(withBodyField(working(), symbol, field, value), { panel: true, focus });
+      change(withBodyField(working(), symbol, field, value), { panel: true, focus: at });
     },
     onRowRestore(symbol, field, id) {
       const key = `${symbol}:${field}`;
@@ -445,7 +447,10 @@ export async function editorView(context, route) {
       let next;
       if (card.kept.entry) {
         const entries = entriesOf(current);
-        if (entries.some(([name]) => name === card.kept.entry[0])) return;
+        if (entries.some(([name]) => name === card.kept.entry[0])) {
+          drawPanel(`restore-${partId(field, "gone", id)}`);
+          return;
+        }
         at = Math.min(card.index, entries.length);
         entries.splice(at, 0, cloneBlueprint({ value: card.kept.entry }).value);
         next = mapOf(entries);
@@ -651,7 +656,7 @@ export async function editorView(context, route) {
       mount(slots.panel, h("div", { class: "panel" }, h("h2", { tabindex: "-1" }, "Details"), h("p", { class: "muted" }, "Select a step or member to edit its body, prompt template or transitions.")));
       return;
     }
-    panel = editPanel({ entry, model, steps: stepSymbols(working()), rows: entry.isStep ? transitionRows(working(), entry.symbol) : [], mapped: mappedNow(), edited: editedNow, clashes: openClashesOf(entry.symbol), invalid: draft.invalid, disabled: setHeld(), removed: state.removed && state.removed.symbol === entry.symbol ? state.removed.items : new Map(), catalogue, version: working().version, mode: modeStore.get(), json: state.fieldJson, handlers });
+    panel = editPanel({ outdated: outdated(), entry, model, steps: stepSymbols(working()), rows: entry.isStep ? transitionRows(working(), entry.symbol) : [], mapped: mappedNow(), edited: editedNow, clashes: openClashesOf(entry.symbol), invalid: draft.invalid, disabled: setHeld(), removed: state.removed && state.removed.symbol === entry.symbol ? state.removed.items : new Map(), catalogue, version: working().version, mode: modeStore.get(), json: state.fieldJson, handlers });
     mount(slots.panel, panel.element);
     panel.fit();
     if (focus) {
@@ -694,7 +699,7 @@ export async function editorView(context, route) {
   function drawFindings(quiet) {
     const mapped = mappedNow();
     mount(slots.findings, findingsBlock({ mapped, outdated: outdated(), unreachable: unreachableNow(mapped), onSelect: (symbol) => choose(symbol, true, "panel") }));
-    if (panel) panel.refreshFindings(mapped);
+    if (panel) panel.refreshFindings(mapped, outdated());
     if (drawn) drawn.setFindings(countsMap());
     if (!quiet) drawList();
   }

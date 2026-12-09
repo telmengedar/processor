@@ -781,26 +781,180 @@ test("a restore does not take a name another entry holds now", async () => {
   assert.match(text(env.view), /Another entry is called query now, so it cannot be restored\./);
 });
 
-test("an empty or unchosen control inside a field is marked empty at the control, held, and named in the publish hold without the server", async () => {
-  const revision = withMember(withMember(gangolfRevision(), "notes_root", "memory-root", "root"), "notes_anchor", "memory-anchor", "anchor");
+const memoryRevision = (members) => {
+  const revision = members ? withMember(withMember(gangolfRevision(), "notes_root", "memory-root", "root"), "notes_anchor", "memory-anchor", "anchor") : gangolfRevision();
   nodeOf(revision.blueprint, "read").body.builtin = "memorize";
   delete nodeOf(revision.blueprint, "read").body.memory;
-  const env = await open({ revision }, "read");
+  return revision;
+};
+const memoryVerdict = (blueprint) => (nodeOf(blueprint, "read").body.memory && nodeOf(blueprint, "read").body.memory.root && nodeOf(blueprint, "read").body.memory.anchor && nodeOf(blueprint, "read").body.memory.type ? { valid: true, lint: [], warnings: [] } : { valid: false, lint: [], warnings: [], error: { code: "invalid_definition", message: "invalid memory target" } });
+
+test("Add memory writes the partial target, holds nothing locally, shows each empty control at the control, and leaves the verdict to the server", async () => {
+  const env = await open({ revision: memoryRevision(true), validate: async (blueprint) => memoryVerdict(blueprint) }, "read");
   button(env.view, "Add memory").click();
+  assert.deepEqual(stepBody(env, "read").memory, {});
+  assert.deepEqual(env.store.load(3).invalid, {}, "no pending part");
   for (const part of ["root", "anchor"]) assert.match(text(byId(env.view, `sf-memory-0-${part}-hint`)), /^Empty\. Choose the member/);
   assert.match(text(byId(env.view, "sf-memory-0-type-hint")), /^Empty\./);
-  assert.match(text(byId(env.view, "publish-reason")), /empty fields/);
-  const links = findAll(byId(env.view, "publish-reason"), (n) => n.tag === "button").map(text);
-  assert.deepEqual(links, ["read, field memory, root", "read, field memory, anchor", "read, field memory, node type"]);
-  assert.equal(env.state.validations.length, 1, "no round trip");
+  assert.equal(focused().getAttribute("id"), "sf-memory-0-root", "focus lands on the first control that is drawn");
+  assert.doesNotMatch(text(byId(env.view, "publish-reason")), /empty fields/);
+  assert.ok(env.queued.length > 0, "a validation was queued by the write");
+  await env.queued.pop()();
+  await later();
+  assert.match(text(findAll(env.view, (n) => n.classes.has("validation-status"))[0]), /invalid memory target/);
+  assert.match(text(byId(env.view, "publish-reason")), /The draft is not valid/);
+});
+
+test("with no data member the memory target draws a statement for the root and the anchor, a type box, an enabled JSON switch and no hold that names a missing control", async () => {
+  const env = await open({ revision: memoryRevision(false), validate: async (blueprint) => memoryVerdict(blueprint) }, "read");
+  button(env.view, "Add memory").click();
+  assert.equal(text(findAll(env.view, (n) => n.classes.has("field-area") && /Memory target/.test(text(n)))[0]).split("No member of this process can be used here").length - 1, 2);
+  assert.ok(byId(env.view, "sf-memory-0-type"));
+  assert.equal(focused().getAttribute("id"), "sf-memory-0-type", "the first drawn control takes focus");
+  assert.equal(byId(env.view, "nf-memory-switch").disabled, false);
+  assert.deepEqual(env.store.load(3).invalid, {});
+  assert.doesNotMatch(text(byId(env.view, "publish-reason")), /root|anchor|empty fields/);
+  byId(env.view, "nf-memory-switch").click();
+  assert.equal(byId(env.view, "nf-memory").value, "{}");
+  byId(env.view, "nf-memory-switch").click();
+  typeInto(env.view, "sf-memory-0-type", "note");
+  assert.deepEqual(stepBody(env, "read").memory, { type: "note" });
+  findAll(env.view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Remove field memory")[0].click();
+  assert.equal(Object.hasOwn(stepBody(env, "read"), "memory"), false);
+});
+
+test("an unchosen root or anchor and an emptied node type are left out of the target, never held", async () => {
+  const env = await open({ revision: memoryRevision(true) }, "read");
+  button(env.view, "Add memory").click();
   choose(env.view, "sf-memory-0-root", "notes_root");
   choose(env.view, "sf-memory-0-anchor", "notes_anchor");
   typeInto(env.view, "sf-memory-0-type", "note");
-  assert.deepEqual(stepBody(env, "read").memory, { root: { nodeRef: "notes_root" }, anchor: { nodeRef: "notes_anchor" }, type: "note" });
-  assert.deepEqual(env.store.load(3).invalid, {});
   choose(env.view, "sf-memory-0-root", "");
-  assert.deepEqual(stepBody(env, "read").memory, { anchor: { nodeRef: "notes_anchor" }, type: "note" });
-  assert.equal(env.store.load(3).invalid["part:read:memory:0:root"], "");
+  choose(env.view, "sf-memory-0-anchor", "");
+  typeInto(env.view, "sf-memory-0-type", "");
+  assert.deepEqual(stepBody(env, "read").memory, {});
+  assert.deepEqual(env.store.load(3).invalid, {});
+  assert.match(text(byId(env.view, "sf-memory-0-root-hint")), /^Empty\. Choose the member/);
+});
+
+test("the access line states the effect when nothing is set, without a number, and the words once it is", async () => {
+  const env = await open({ revision: memoryRevision(false) }, "read");
+  button(env.view, "Add memory").click();
+  assert.equal(text(byId(env.view, "sf-memory-0-access-hint")), "Not set: the stored node gets the memory store's default access.");
+  assert.doesNotMatch(text(byId(env.view, "sf-memory-0-access-hint")), /\d/);
+  choose(env.view, "sf-memory-0-access", "2");
+  assert.equal(text(byId(env.view, "sf-memory-0-access-hint")), "Who besides the owner may use the notes it writes.");
+  choose(env.view, "sf-memory-0-access", "");
+  assert.match(text(byId(env.view, "sf-memory-0-access-hint")), /^Not set:/);
+});
+
+function assertReachable(env, where) {
+  const invalid = env.store.load(3) ? env.store.load(3).invalid : {};
+  for (const key of Object.keys(invalid).filter((k) => k.startsWith("part:"))) {
+    const { field, index, part } = model.readPartKey(key);
+    const base = model.partId(field, index, part);
+    const ids = part === "value" ? [`${base}-number`, `${base}-json`] : [base];
+    assert.ok(ids.some((id) => byId(env.view, id)), `${where}: the control of ${key} is drawn`);
+  }
+  for (const field of ["input", "exports", "context", "model", "thinking", "memory"]) {
+    const toggle = byId(env.view, `nf-${field}-switch`);
+    if (toggle && toggle.getAttribute("data-switch")) assert.equal(toggle.disabled, Object.keys(invalid).some((k) => k.startsWith(`part:`) && model.readPartKey(k).field === field), `${where}: ${field} switch is held only by a part that is drawn`);
+  }
+}
+
+test("after every act on a field form each pending part has its control drawn and no JSON switch is held by a part that cannot be reached", async () => {
+  for (const members of [false, true]) {
+    const revision = memoryRevision(members);
+    nodeOf(revision.blueprint, "recall_context").body.exports = { a: { source: "result", path: "x" }, b: 3 };
+    const env = await open({ revision }, "assess_situation");
+    const step = async (name, act) => {
+      act();
+      assertReachable(env, `${members ? "members" : "none"}: ${name}`);
+    };
+    await step("add model", () => button(env.view, "Add model").click());
+    await step("type model", () => typeInto(env.view, "sf-model-0-text", "m"));
+    await step("clear model", () => typeInto(env.view, "sf-model-0-text", ""));
+    await step("add thinking", () => button(env.view, "Add thinking").click());
+    await step("named level", () => choose(env.view, "sf-thinking-0-kind", "name"));
+    await step("level text", () => typeInto(env.view, "sf-thinking-0-name", "deep"));
+    await step("add context item", () => button(env.view, "Add context item").click());
+    await step("name it", () => typeInto(env.view, "sf-context-2-name", "extra"));
+    await step("number value", () => choose(env.view, "sf-context-2-value-kind", "number"));
+    await step("bad number", () => typeInto(env.view, "sf-context-2-value-number", "bad"));
+    await step("json value", () => choose(env.view, "sf-context-2-value-kind", "json"));
+    await step("bad json", () => typeInto(env.view, "sf-context-2-value-json", "{"));
+    await step("remove row", () => findAll(env.view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Remove context item extra")[0].click());
+    await step("restore row", () => button(env.view, "Restore extra").click());
+    await step("switch json", () => byId(env.view, "nf-context-switch") && byId(env.view, "nf-context-switch").click());
+    await step("switch form", () => byId(env.view, "nf-context-switch") && byId(env.view, "nf-context-switch").click());
+    await step("add condition pending", () => { choose(env.view, "row-0-equals-kind", "number"); typeInto(env.view, "row-0-equals-number", "bad"); });
+    const tool = await open({ revision }, "read");
+    await (async () => { button(tool.view, "Add memory").click(); assertReachable(tool, "memory"); typeInto(tool.view, "sf-memory-0-type", "t"); assertReachable(tool, "memory type"); typeInto(tool.view, "sf-memory-0-type", ""); assertReachable(tool, "memory type cleared"); })();
+  }
+});
+
+test("restoring a row in front of a row with pending text keeps the text on its own row", async () => {
+  const key = (index, part) => model.partKey("s", "input", index, part);
+  assert.deepEqual(model.unshiftParts({ [key(0, "name")]: "x", [key(1, "name")]: "y" }, "s", "input", 0), { [key(1, "name")]: "x", [key(2, "name")]: "y" });
+  assert.deepEqual(model.unshiftParts({ [key(0, "name")]: "x", [key(1, "name")]: "y" }, "s", "input", 1), { [key(0, "name")]: "x", [key(2, "name")]: "y" });
+  const revision = gangolfRevision();
+  nodeOf(revision.blueprint, "recall_context").body.input = { a: 1, b: 2, c: 3 };
+  const env = await open({ revision }, "recall_context");
+  findAll(env.view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Remove entry a")[0].click();
+  typeInto(env.view, "sf-input-0-value-number", "oops");
+  button(env.view, "Restore a").click();
+  assert.equal(byId(env.view, "sf-input-0-name").value, "a");
+  assert.equal(byId(env.view, "sf-input-0-value-number").value, "1", "the restored row keeps its own value");
+  assert.equal(byId(env.view, "sf-input-1-value-number").value, "oops", "the pending text stayed on b");
+  assert.deepEqual(Object.keys(env.store.load(3).invalid), ["part:recall_context:input:1:value"]);
+});
+
+test("a restore refuses a name another entry took after the card was drawn, keeps both values and shows why", async () => {
+  const env = await open({}, "recall_context");
+  findAll(env.view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Remove entry query")[0].click();
+  button(env.view, "Add entry").click();
+  typeInto(env.view, "sf-input-0-name", "other");
+  assert.equal(button(env.view, "Restore query").disabled, false, "the card was drawn before the name was taken");
+  typeInto(env.view, "sf-input-0-name", "query");
+  assert.equal(button(env.view, "Restore query").disabled, false, "typing does not draw the panel again");
+  button(env.view, "Restore query").click();
+  assert.deepEqual(Object.keys(stepBody(env, "recall_context").input), ["query"], "no entry was lost or doubled");
+  assert.deepEqual(stepBody(env, "recall_context").input.query, { source: "argument", path: "" });
+  assert.equal(button(env.view, "Restore query").disabled, true, "the card now says it cannot be restored");
+  assert.match(text(env.view), /Another entry is called query now, so it cannot be restored\./);
+});
+
+test("removing a row puts focus on its Restore, as removing a field does", async () => {
+  const env = await open({}, "assess_situation");
+  findAll(env.view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Remove context item message")[0].click();
+  assert.equal(focused(), button(env.view, "Restore message"));
+  const map = await open({}, "recall_context");
+  findAll(map.view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Remove entry query")[0].click();
+  assert.equal(focused(), button(map.view, "Restore query"));
+});
+
+test("findings of an earlier validation are marked as such in the panel until the next answer, so an added field is not shown beside a finding about its absence", async () => {
+  const lint = [{ symbol: "read", code: "missing_field", message: "a memorize tool needs memory" }];
+  const env = await open({ revision: memoryRevision(false), validate: async () => ({ valid: false, lint, warnings: [] }) }, "read");
+  const panel = () => text(findAll(env.view, (n) => n.classes.has("edit-panel"))[0]);
+  assert.match(panel(), /missing_field/);
+  assert.doesNotMatch(panel(), /belong to an earlier version/);
+  button(env.view, "Add memory").click();
+  assert.match(panel(), /These findings belong to an earlier version of the draft/);
+  await env.queued.pop()();
+  await later();
+  assert.doesNotMatch(panel(), /belong to an earlier version/);
+});
+
+test("all the kind meanings can be read at the picker without changing the step", async () => {
+  const env = await open({}, "assess_situation");
+  const list = findAll(env.view, (n) => n.classes.has("kind-list"))[0];
+  assert.ok(list);
+  for (const entry of catalogue.stepKinds["2"]) {
+    assert.ok(findAll(list, (n) => n.tag === "dt" && text(n) === entry.kind).length === 1, entry.kind);
+    assert.ok(findAll(list, (n) => n.tag === "dd" && text(n) === entry.description).length === 1, entry.kind);
+  }
+  assert.equal(env.store.load(3), null, "reading writes nothing");
 });
 
 test("a member node is not offered, and a picker says so, when no member can be used", async () => {

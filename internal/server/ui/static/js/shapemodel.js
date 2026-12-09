@@ -251,13 +251,14 @@ function safeParse(text) {
  * Returns null for a shape that has no form, which is added as an empty text area instead.
  * @param shape The shape the catalogue names for the field.
  * @param field The body field.
+ * @param members How many data members the process holds, which decides whether a memory target draws its pickers.
  */
-export function starterOf(shape, field) {
+export function starterOf(shape, field, members = 0) {
   if (shape === "binding-map" || shape === "binding-value") return { value: {}, focus: partId(field, "add", "entry"), empty: [] };
   if (shape === "context-list") return { value: [], focus: partId(field, "add", "item"), empty: [] };
   if (shape === "model-name") return { value: undefined, focus: partId(field, 0, "text"), empty: [[0, "text"]] };
   if (shape === "thinking") return { value: false, focus: partId(field, 0, "kind"), empty: [] };
-  if (shape === "memory-target") return { value: {}, focus: partId(field, 0, "root"), empty: [[0, "root"], [0, "anchor"], [0, "type"]] };
+  if (shape === "memory-target") return { value: {}, focus: partId(field, 0, members > 0 ? "root" : "type"), empty: [] };
   return null;
 }
 

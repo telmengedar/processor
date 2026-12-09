@@ -122,7 +122,7 @@ export function stepForm({ entry, catalogue, version, kinds, shapes, invalid, re
     { class: "node-form", role: "group", "aria-label": `Fields of step ${symbol}` },
     h("p", { class: "muted" }, "Step key ", h("code", {}, symbol), ": fixed, it is the symbol above."),
     h("div", { class: "form-row" }, h("label", { for: "node-kind" }, "Kind"), select),
-    kindNote({ catalogue, version, kind, entry }),
+    kindNote({ catalogue, version, kind, kinds, entry }),
     section("Fields", plan.known ? "" : "This kind is not in the catalogue, so no field can be offered for it.", rows),
     addButtons(symbol, optional, disabled, handlers),
     section(`Not allowed for ${kind}`, "The server rejects these fields for this kind. They stay until you remove them.", [...blocked.map((field) => area(field)), ...gone.filter((field) => plan.known && plan.forbidden.includes(field)).map(card)]),
@@ -130,12 +130,14 @@ export function stepForm({ entry, catalogue, version, kinds, shapes, invalid, re
   );
 }
 
-function kindNote({ catalogue, version, kind, entry }) {
+function kindNote({ catalogue, version, kind, kinds, entry }) {
   const about = kindDescription(catalogue, version, kind);
   const attached = { prompt: entry.prompts.length, tool: entry.tools.length, code: entry.codes.length };
   const unmet = referenceNeeds(catalogue, kind).filter((need) => (attached[need.role] || 0) < need.min);
   const needs = unmet.map((need) => `${articleFor(kind)} ${kind} step needs ${need.min === 1 ? "one" : need.min} ${need.word}, and this step has ${attached[need.role] ? attached[need.role] : "none"} attached`);
-  return h("div", { class: "kind-note", role: "status", id: "kind-note" }, about ? h("p", { class: "muted" }, about) : null, needs.length > 0 ? h("p", { class: "kind-needs" }, `${needs.join("; ")}. This editor cannot attach members yet.`.replace(/^an? /, (article) => `${article[0].toUpperCase()}${article.slice(1)}`)) : null);
+  const described = kinds.filter((name) => kindDescription(catalogue, version, name) !== "");
+  const all = described.length > 0 ? h("details", { class: "kind-list" }, h("summary", {}, "What each kind does"), h("dl", {}, ...described.flatMap((name) => [h("dt", {}, name), h("dd", {}, kindDescription(catalogue, version, name))]))) : null;
+  return h("div", { class: "kind-note", role: "status", id: "kind-note" }, about ? h("p", { class: "muted" }, about) : null, all, needs.length > 0 ? h("p", { class: "kind-needs" }, `${needs.join("; ")}. This editor cannot attach members yet.`.replace(/^an? /, (article) => `${article[0].toUpperCase()}${article.slice(1)}`)) : null);
 }
 
 function builtinLabel(tool) {

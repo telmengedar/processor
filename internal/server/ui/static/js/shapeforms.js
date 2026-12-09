@@ -6,6 +6,8 @@ import { LITERALS, bindingOf, entriesOf, literalKind, mapOf, parseNumberText, pa
 const NODE_KIND = "node";
 const BINDING_KIND = "binding";
 const PATH_HELP = "Keys joined by dots, for example reply.text.";
+const ACCESS_SET = "Who besides the owner may use the notes it writes.";
+const ACCESS_UNSET = "Not set: the stored node gets the memory store's default access.";
 const ACCESS = [
   ["", "not set"],
   ["0", "0: only the owner of the node"],
@@ -413,7 +415,7 @@ export function thinkingForm({ symbol, field: name, value, invalid, disabled, ha
   return h("div", { class: "sf-value" }, ...parts);
 }
 
-function nodePart({ id, label, about, current, memberList, pending, disabled, onPick }) {
+function nodePart({ id, label, about, current, memberList, disabled, onPick }) {
   if (memberList.length === 0 && current === "") return h("div", { class: "sf-part" }, h("span", { class: "label" }, label), h("p", { class: "muted field-hint" }, `No member of this process can be used here, so there is nothing to choose for the ${label.toLowerCase()}.`));
   const names = memberList.map((member) => member.symbol);
   const pick = control("select", { id, "data-focus": id, disabled, "aria-describedby": `${id}-hint`, onchange: () => {
@@ -422,48 +424,49 @@ function nodePart({ id, label, about, current, memberList, pending, disabled, on
   } }, current);
   for (const name of [...(current === "" || names.includes(current) ? [] : [current]), ...(current === "" ? [""] : []), ...names]) pick.append(h("option", { value: name, selected: name === current }, name === "" ? "Choose a member" : names.includes(name) ? name : `${name} (not a data member)`));
   pick.value = current;
-  const note = h("p", { class: "muted field-hint", id: `${id}-hint` }, current === "" || pending !== undefined ? `Empty. Choose the member for the ${label.toLowerCase()}. ${about}` : about);
+  const note = h("p", { class: "muted field-hint", id: `${id}-hint` }, current === "" ? `Empty. Choose the member for the ${label.toLowerCase()}. ${about}` : about);
   return field(label, id, pick, note);
 }
 
 /**
- * The form of a memory target: the root and anchor as data members, the type of node to write as text and an optional access, each of which waits empty until the user fills it.
+ * The form of a memory target: the root and anchor as data members, the type of node to write as text and an optional access, an unchosen part being left out of the target, never held.
  * @param options The inputs.
  * @param options.symbol The node symbol.
  * @param options.field The body field.
  * @param options.value The target in the draft.
- * @param options.invalid The pending texts by key.
  * @param options.memberList The data members the root and anchor may name.
  * @param options.disabled Whether the controls are held.
  * @param options.handlers The callbacks that change the draft.
  */
-export function memoryForm({ symbol, field: name, value, invalid, memberList, disabled, handlers }) {
+export function memoryForm({ symbol, field: name, value, memberList, disabled, handlers }) {
   const write = (changes, opts) => handlers.onValue(symbol, name, itemWith(handlers.valueOf(symbol, name) || {}, changes), opts);
   const ref = (part) => (value[part] ? value[part].nodeRef : "");
-  const waiting = (part) => invalid[partKey(symbol, name, 0, part)];
-  const pickRef = (part) => (picked) => (picked === "" ? write({ [part]: undefined }, { set: [[0, part, ""]] }) : write({ [part]: { nodeRef: picked } }, { clear: [[0, part]] }));
+  const pickRef = (part) => (picked) => write({ [part]: picked === "" ? undefined : { nodeRef: picked } }, {});
   const accessId = partId(name, 0, "access");
   const current = Object.hasOwn(value, "access") ? String(value.access) : "";
-  const access = control("select", { id: accessId, "data-focus": accessId, disabled, onchange: () => write({ access: access.value === "" ? undefined : Number(access.value) }, {}) }, current);
+  const access = control("select", { id: accessId, "data-focus": accessId, disabled, "aria-describedby": `${accessId}-hint`, onchange: () => {
+    accessNote.textContent = access.value === "" ? ACCESS_UNSET : ACCESS_SET;
+    write({ access: access.value === "" ? undefined : Number(access.value) }, {});
+  } }, current);
+  const accessNote = h("p", { class: "muted field-hint", id: `${accessId}-hint` }, current === "" ? ACCESS_UNSET : ACCESS_SET);
   for (const [option, text] of [...(ACCESS.some(([known]) => known === current) ? [] : [[current, current]]), ...ACCESS]) access.append(h("option", { value: option, selected: option === current }, text));
   access.value = current;
   return h(
     "div",
     { class: "sf-value" },
-    nodePart({ id: partId(name, 0, "root"), label: "Root", about: "The node every note is stored under.", current: ref("root"), memberList, pending: waiting("root"), disabled, onPick: pickRef("root") }),
-    nodePart({ id: partId(name, 0, "anchor"), label: "Anchor", about: "The node each new note is attached to.", current: ref("anchor"), memberList, pending: waiting("anchor"), disabled, onPick: pickRef("anchor") }),
+    nodePart({ id: partId(name, 0, "root"), label: "Root", about: "The node every note is stored under.", current: ref("root"), memberList, disabled, onPick: pickRef("root") }),
+    nodePart({ id: partId(name, 0, "anchor"), label: "Anchor", about: "The node each new note is attached to.", current: ref("anchor"), memberList, disabled, onPick: pickRef("anchor") }),
     textPart({
       id: partId(name, 0, "type"),
       label: "Node type",
       hintText: "The type of node a memorized note is written as.",
       emptyText: "Empty. Type the type of node a memorized note is written as.",
       current: typeof value.type === "string" ? value.type : "",
-      pending: waiting("type"),
       disabled,
-      onEmpty: () => write({ type: undefined }, { set: [[0, "type", ""]] }),
-      onText: (typed) => write({ type: typed }, { clear: [[0, "type"]] }),
+      onEmpty: () => write({ type: undefined }, {}),
+      onText: (typed) => write({ type: typed }, {}),
     }),
-    field("Access (optional)", accessId, access, h("p", { class: "muted field-hint" }, "Who besides the owner may use the notes it writes.")),
+    field("Access (optional)", accessId, access, accessNote),
   );
 }
 
