@@ -4,8 +4,36 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
+	"strings"
 )
+
+type locatedError struct {
+	error
+	where Location
+}
+
+func (e locatedError) Location() (Location, bool) { return e.where, true }
+
+// LocationOf reports where in the draft an error from Validate or Import arose, and false when it concerns the draft as a whole.
+func LocationOf(err error) (Location, bool) {
+	var found interface{ Location() (Location, bool) }
+	if errors.As(err, &found) {
+		return found.Location()
+	}
+	return Location{}, false
+}
+
+func canonicalField[T any](key string) string {
+	t := reflect.TypeFor[T]()
+	for i := range t.NumField() {
+		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); strings.EqualFold(name, key) {
+			return name
+		}
+	}
+	return key
+}
 
 type fieldError struct {
 	error
@@ -46,7 +74,7 @@ func failingField[T any](content string, cause error) string {
 		var probe T
 		name, _ := json.Marshal(key)
 		if decode(`{`+string(name)+`:`+string(fields[key])+`}`, &probe) != nil {
-			return key
+			return canonicalField[T](key)
 		}
 	}
 	return ""

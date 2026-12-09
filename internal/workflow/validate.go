@@ -42,13 +42,13 @@ func Validate(ctx context.Context, b process.Blueprint) Validation {
 		result.Error = &process.Error{Code: UnsupportedVersion, Message: "workflow definitions are written as version 2"}
 	case errors.As(err, &failure):
 		result.Error = failure
-		if where, located := failure.Location(); located {
-			result.Location = &where
-		}
 	case err != nil:
 		result.Error = &process.Error{Code: "invalid_definition", Message: err.Error()}
 	default:
 		result.Valid = true
+	}
+	if where, located := process.LocationOf(err); located && b.Version == 2 {
+		result.Location = &where
 	}
 	return result
 }

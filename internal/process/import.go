@@ -258,13 +258,16 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 	return r, nil
 }
 
-func unresolved(node DraftNode, lookup func(string) (int64, bool), cause error) *Error {
-	refusal := failure("invalid_definition", cause.Error())
-	refusal.where.Symbol = node.Symbol
+func unresolved(node DraftNode, lookup func(string) (int64, bool), cause error) error {
+	refusal := locatedError{cause, Location{Symbol: node.Symbol}}
 	fields, _ := jsonValue(node.Body).(map[string]any)
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
 		if _, err := resolveSymbols(fields[key], lookup); err != nil {
-			refusal.where.Field = key
+			if node.Type == "process-step" {
+				refusal.where.Field = canonicalField[Step](key)
+			} else {
+				refusal.where.Field = canonicalField[Tool](key)
+			}
 			break
 		}
 	}

@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"testing"
@@ -244,5 +245,98 @@ func TestAFaultyDeclarationIsLocatedByNameAndTheFirstInNameOrderWins(t *testing.
 		if want := (process.Location{Declaration: "alpha"}); got.Error == nil || got.Location == nil || *got.Location != want {
 			t.Fatalf("location %+v, want %+v: %+v", got.Location, want, got.Error)
 		}
+	}
+}
+
+func TestSeveralUndeclaredInputsInOneStepAlwaysNameTheSameDeclaration(t *testing.T) {
+	t.Parallel()
+	b := baseBlueprint(2, "judgement")
+	body(&b, "s")["input"] = map[string]any{"c": bind("argument", "gamma"), "a": bind("argument", "alpha"), "b": bind("argument", "beta")}
+	want := process.Location{Symbol: "s", Field: "input", Declaration: "alpha"}
+	for range 100 {
+		got := validate(b)
+		if got.Error == nil || got.Location == nil || *got.Location != want {
+			t.Fatalf("location %+v, want %+v: %+v", got.Location, want, got.Error)
+		}
+	}
+}
+
+func TestAnUnknownMemberReferenceReachesImportAsTheSamePlainErrorAsBefore(t *testing.T) {
+	t.Parallel()
+	b := memorizeBlueprint(complete(func(m map[string]any) { m["root"] = ref("nowhere") }))
+	err := accepted(b)
+	var refusal *process.Error
+	if err == nil || errors.As(err, &refusal) || err.Error() != "unknown member reference" {
+		t.Errorf("import said %v (typed refusal %v), want the plain error \"unknown member reference\"", err, refusal)
+	}
+	if got := validate(b); got.Error == nil || got.Error.Code != "invalid_definition" || got.Error.Message != "unknown member reference" {
+		t.Errorf("validate said %+v", got.Error)
+	}
+}
+
+func TestTheFieldIsTheCanonicalNameWhateverTheSpellingOfTheKey(t *testing.T) {
+	t.Parallel()
+	respelled := func(memory func() any) process.Blueprint {
+		b := memorizeBlueprint(memory)
+		tool := b.Nodes[0].Body.(map[string]any)
+		tool["Memory"] = tool["memory"]
+		delete(tool, "memory")
+		return b
+	}
+	cases := map[string]process.Blueprint{
+		"tool decode":     respelled(func() any { return "" }),
+		"tool unresolved": respelled(complete(func(m map[string]any) { m["root"] = ref("nowhere") })),
+		"tool complete":   respelled(func() any { return map[string]any{} }),
+	}
+	b := baseBlueprint(2, "action")
+	step := body(&b, "s")
+	step["Input"] = map[string]any{"k": ref("nowhere")}
+	cases["step unresolved"] = b
+	for name, b := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := validate(b)
+			symbol, field := "pick", "memory"
+			if name == "step unresolved" {
+				symbol, field = "s", "input"
+			}
+			if want := (process.Location{Symbol: symbol, Field: field}); got.Location == nil || *got.Location != want {
+				t.Errorf("location %+v, want %+v: %+v", got.Location, want, got.Error)
+			}
+		})
+	}
+}
+
+func TestOtherMemberRefusalsAreLocatedOnTheirNodeAndField(t *testing.T) {
+	t.Parallel()
+	unrelated := builtinBlueprint(2, process.BuiltinTool{Name: "select"})
+	unrelated.Nodes = append(unrelated.Nodes, process.DraftNode{Symbol: "root", Type: "knowledge", Name: "root", Body: "r"}, process.DraftNode{Symbol: "anchor", Type: "knowledge", Name: "anchor", Body: "a"})
+	unrelated.Nodes[0].Body.(map[string]any)["memory"] = map[string]any{"root": ref("root"), "anchor": ref("anchor"), "type": "fixture"}
+	unknown := builtinBlueprint(2, process.BuiltinTool{Name: "select"})
+	unknown.Nodes[0].Body.(map[string]any)["builtin"] = "nope"
+	repeated := baseBlueprint(2, "action")
+	repeated.Nodes = append(repeated.Nodes, step(2, "dup", "return", map[string]any{"output": map[string]any{"reply": "x"}}))
+	body(&repeated, "dup")["key"] = "s"
+	dangling := baseBlueprint(2, "action")
+	dangling.Edges = slices.DeleteFunc(dangling.Edges, func(e process.DraftEdge) bool { return e.From == "s" && e.To == "done" })
+	cases := map[string]struct {
+		blueprint process.Blueprint
+		message   string
+		want      process.Location
+	}{
+		"memory on another builtin": {unrelated, "memory placement on unrelated tool", process.Location{Symbol: "pick", Field: "memory"}},
+		"unknown builtin":           {unknown, "unknown builtin", process.Location{Symbol: "pick", Field: "builtin"}},
+		"duplicate step key":        {repeated, "duplicate step key", process.Location{Symbol: "dup", Field: "key"}},
+		"step without an exit":      {dangling, "invalid outgoing transitions", process.Location{Symbol: "s"}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := validate(c.blueprint)
+			if got.Error == nil || got.Error.Message != c.message {
+				t.Fatalf("scenario broken: %+v", got.Error)
+			}
+			if got.Location == nil || *got.Location != c.want {
+				t.Errorf("location %+v, want %+v", got.Location, c.want)
+			}
+		})
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -78,8 +80,8 @@ func walkBindings(value any, visit func(binding map[string]any) error) error {
 		if _, ok := x["source"]; ok {
 			return visit(x)
 		}
-		for _, v := range x {
-			if err := walkBindings(v, visit); err != nil {
+		for _, key := range slices.Sorted(maps.Keys(x)) {
+			if err := walkBindings(x[key], visit); err != nil {
 				return err
 			}
 		}
