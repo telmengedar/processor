@@ -3,6 +3,7 @@ package boot
 
 import (
 	"fmt"
+	"net"
 	neturl "net/url"
 	"os"
 	"strconv"
@@ -15,6 +16,8 @@ import (
 const (
 	envHTTPAddr     = "PROCESSOR_HTTP_ADDR"
 	defaultHTTPAddr = "127.0.0.1:8080"
+
+	envLANAddr = "PROCESSOR_LAN_ADDR"
 
 	envDivoidURL = "PROCESSOR_DIVOID_URL"
 	envDivoidKey = "PROCESSOR_DIVOID_KEY"
@@ -79,6 +82,11 @@ func lookupEnv(key string) (string, bool) {
 // LoadHTTPAddr returns the listen address, defaulting when the variable is absent.
 func LoadHTTPAddr() (string, error) {
 	return loadHTTPAddr(lookupEnv)
+}
+
+// LoadLANAddr returns the address of the second listener, which serves only the workflow API and the UI, and whether one is configured at all; PROCESSOR_LAN_ADDR absent means enabled is false.
+func LoadLANAddr(httpAddr string) (addr string, enabled bool, err error) {
+	return loadLANAddr(lookupEnv, httpAddr)
 }
 
 // LoadGraph returns the graph half of the boot configuration.
@@ -150,6 +158,28 @@ func loadHTTPAddr(lookup lookupFunc) (string, error) {
 		return "", fmt.Errorf("%s is set but empty", envHTTPAddr)
 	}
 	return addr, nil
+}
+
+func loadLANAddr(lookup lookupFunc, httpAddr string) (string, bool, error) {
+	addr, present := lookup(envLANAddr)
+	if !present {
+		return "", false, nil
+	}
+	if addr == "" {
+		return "", false, fmt.Errorf("%s is set but empty", envLANAddr)
+	}
+	if addr == httpAddr {
+		return "", false, fmt.Errorf("%s is %q, the same as %s; the LAN listener needs its own address", envLANAddr, addr, envHTTPAddr)
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", false, fmt.Errorf("%s is %q, which is not host:port: %w", envLANAddr, addr, err)
+	}
+	unzoned, _, _ := strings.Cut(host, "%")
+	if ip := net.ParseIP(unzoned); host == "" || (ip != nil && ip.IsUnspecified()) {
+		return "", false, fmt.Errorf("%s is %q, a wildcard address; a wildcard bind conflicts with the loopback listener and exposes every interface, so name the one LAN address to serve", envLANAddr, addr)
+	}
+	return addr, true, nil
 }
 
 func loadGraph(lookup lookupFunc) (GraphConfig, error) {
