@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -697,6 +698,60 @@ func TestFixtureServerHoldsWorkflowAnswersBackButNotTheUIAndStillAppliesAnAbando
 		if time.Now().After(deadline) {
 			t.Fatalf("the abandoned publish never landed: %d history entries", len(after.History))
 		}
+	}
+}
+
+func TestFixtureServerCarriesTheLoopLineageOnProcessReadsAndListRows(t *testing.T) {
+	t.Parallel()
+
+	server := fixtureServer(t, options{token: "fixture"})
+	chat := loopNamed(t, server, "Gangolf chat")
+	if len(chat.History) != 3 {
+		t.Fatalf("the chat loop has %d revisions, want 3", len(chat.History))
+	}
+	type lineage struct {
+		Loop        int64
+		Predecessor int64
+		Successors  []int64
+	}
+	reads := map[int64]lineage{}
+	for _, h := range chat.History {
+		var read lineage
+		if status := call(t, server, "fixture", "/workflow/processes/"+strconv.FormatInt(h.Revision, 10), &read); status != http.StatusOK {
+			t.Fatalf("revision %d answered %d", h.Revision, status)
+		}
+		reads[h.Revision] = read
+		if read.Loop != chat.ID || read.Predecessor != h.BasedOn {
+			t.Errorf("revision %d read loop %d predecessor %d, want loop %d predecessor %d", h.Revision, read.Loop, read.Predecessor, chat.ID, h.BasedOn)
+		}
+	}
+	var page struct {
+		Processes []struct {
+			ID         int64
+			Loop       int64
+			Successors []int64
+		}
+	}
+	if status := call(t, server, "fixture", "/workflow/processes?count=200", &page); status != http.StatusOK {
+		t.Fatalf("process list answered %d", status)
+	}
+	rows := 0
+	for _, row := range page.Processes {
+		read, member := reads[row.ID]
+		if !member {
+			continue
+		}
+		rows++
+		if row.Loop != chat.ID || !slices.Equal(row.Successors, read.Successors) {
+			t.Errorf("row %d carries loop %d successors %v, the read carries %v", row.ID, row.Loop, row.Successors, read.Successors)
+		}
+	}
+	followed := 0
+	for _, read := range reads {
+		followed += len(read.Successors)
+	}
+	if rows != 3 || followed != 2 {
+		t.Fatalf("%d of 3 revisions listed and %d successor links, want 3 and 2", rows, followed)
 	}
 }
 

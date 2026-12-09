@@ -526,39 +526,21 @@ test("a revision that loops cannot take in shows a reason in place of the contro
   assert.match(text(unavailable.control), /Loops are not configured on this instance/);
   const owned = adoptionControl({ client: {}, fail: () => {} }, revision(), { unavailable: false, owner: { id: 568, name: "Retry counter" } });
   assert.equal(owned.panel, null);
-  assert.equal(text(owned.control), "Part of loop Retry counter");
-  assert.equal(findAll(owned.control, (n) => n.tag === "a")[0].getAttribute("href"), "#/loops/568");
+  assert.equal(owned.control, null);
 });
 
-test("a revision that belongs to a loop is placed by the revision read and named by one read of that loop", async () => {
-  const listed = [];
-  const read = [];
-  const client = { loops: async (query) => (listed.push(query), { loops: [] }), loop: async (id) => (read.push(id), { id, name: "Retry counter" }) };
+test("a revision that belongs to a loop is placed by the revision read alone and offers no control", async () => {
+  const touched = [];
+  const client = { loops: async () => touched.push("loops"), loop: async () => touched.push("loop") };
   const member = revision({ loop: 5 });
   const placement = await adoptionPlacement(client, member);
-  assert.deepEqual(placement, { unavailable: false, owner: { id: 5, name: "Retry counter" } });
-  assert.deepEqual(read, [5]);
-  assert.deepEqual(listed, [], "ownership is read from the revision, not from the loop listing");
+  assert.deepEqual(placement, { unavailable: false, owner: { id: 5 } });
+  assert.deepEqual(touched, [], "no read is made: the loop is named by the loop context of the process view");
   const owned = adoptionControl({ client, fail: () => {} }, member, placement);
   assert.equal(owned.panel, null);
-  assert.equal(text(owned.control), "Part of loop Retry counter");
-  assert.equal(findAll(owned.control, (n) => n.tag === "a")[0].getAttribute("href"), "#/loops/5");
-  assert.equal(findAll(owned.control, (n) => n.tag === "button").length, 0);
-  assert.doesNotMatch(text(owned.control), /Create loop/);
-});
-
-test("when the owning loop cannot be read the control still says the revision is part of a loop, by id", async () => {
-  const broken = { loop: async () => { throw failure("network", 0, "", "m"); } };
-  const member = revision({ loop: 5 });
-  const placement = await adoptionPlacement(broken, member);
-  assert.deepEqual(placement, { unavailable: false, owner: { id: 5 } });
-  const owned = adoptionControl({ client: broken, fail: () => {} }, member, placement);
-  assert.equal(owned.panel, null);
-  assert.equal(text(owned.control), "Part of loop 5");
-  assert.equal(findAll(owned.control, (n) => n.tag === "a")[0].getAttribute("href"), "#/loops/5");
-  assert.equal(findAll(owned.control, (n) => n.tag === "button").length, 0);
-  const denied = { loop: async () => { throw failure("unauthorized", 401, "unauthorized", "m"); } };
-  await assert.rejects(adoptionPlacement(denied, member), (e) => e.kind === "unauthorized");
+  assert.equal(owned.control, null);
+  const refused = adoptionControl({ client, fail: () => {} }, revision({ loop: 5, operatorManaged: true }), await adoptionPlacement(client, revision({ loop: 5, operatorManaged: true })));
+  assert.match(text(refused.control), /belongs to the task operator/);
 });
 
 test("the placement lookup offers a revision in no loop, notes unconfigured loops and otherwise stays open", async () => {

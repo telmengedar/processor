@@ -4,12 +4,13 @@ import { h } from "./dom.js";
 import { bodyText, formatTime, shortHash, transitionDetail } from "./format.js";
 import { renderGraph } from "./graph.js";
 import { layout } from "./layout.js";
+import { loopContext, loopIndex } from "./lineage.js";
 import { badge, definition, toolBadges } from "./parts.js";
 import { createPager } from "./pager.js";
 import { buildModel } from "./model.js";
 import { takenText, visitText } from "./overlay.js";
 import { runPicker } from "./runpicker.js";
-import { processHash, runHash } from "./router.js";
+import { loopHash, processHash, runHash } from "./router.js";
 import { ordinalWord } from "./runmodel.js";
 import { toolFacts } from "./rules.js";
 
@@ -79,8 +80,9 @@ export function errorView(error, subject, retry) {
  * @param context.fail Called with a failure that happens after the first page.
  */
 export async function processListView({ client, fail }) {
+  const loops = await loopIndex(client);
   const body = h("tbody");
-  const table = h("table", {}, h("caption", { class: "sr-only" }, "Processes"), h("thead", {}, h("tr", {}, ...["Name", "Id", "Created", ""].map((t) => h("th", { scope: "col" }, t)))), body);
+  const table = h("table", {}, h("caption", { class: "sr-only" }, "Processes"), h("thead", {}, h("tr", {}, ...["Name", "Id", "Created", "Loop", ""].map((t) => h("th", { scope: "col" }, t)))), body);
   const status = h("p", { class: "muted", "aria-live": "polite" });
   const more = h("button", { type: "button", hidden: true }, "Load more");
   const input = h("input", { type: "search", id: "prefix", placeholder: "Name starts with…", "aria-label": "Filter by name prefix" });
@@ -103,6 +105,7 @@ export async function processListView({ client, fail }) {
           h("td", {}, h("a", { href: processHash(p.id) }, p.name || `process ${p.id}`)),
           h("td", { class: "num" }, String(p.id)),
           h("td", {}, formatTime(p.created)),
+          h("td", {}, ...loopCell(p, loops)),
           h("td", {}, p.operatorManaged ? badge("operator-managed", "warn") : null),
         ),
       );
@@ -144,13 +147,20 @@ export async function processListView({ client, fail }) {
   return h("section", {}, h("h1", {}, "Processes"), h("p", { class: "muted" }, "Every published process revision, newest first."), form, status, table, more);
 }
 
+function loopCell(process, loops) {
+  if (!process.loop) return [];
+  const loop = loops.get(process.loop);
+  const link = h("a", { href: loopHash(process.loop) }, (loop && loop.name) || `loop ${process.loop}`);
+  return loop && loop.current.id === process.id ? [link, " ", badge("current", "ok")] : [link];
+}
+
 function declarations(map) {
   const entries = Object.entries(map || {});
   if (entries.length === 0) return "none";
   return entries.map(([name, d]) => `${name}: ${d.nodeType ? `${d.type} (${d.nodeType})` : d.type}`).join(", ");
 }
 
-function header(revision, control) {
+function header(revision, control, lineage) {
   const { process: identity, integrity } = revision;
   const loadable = integrity.status === "loadable";
   return h(
@@ -175,6 +185,7 @@ function header(revision, control) {
       h("a", { href: `#/processes/${identity.id}/runs` }, "Runs of this process"),
       control,
     ),
+    lineage,
   );
 }
 
@@ -303,7 +314,7 @@ function picker(model, select) {
 export async function processView({ client, live, fail }, route) {
   const revision = await client.process(route.id);
   const adoption = adoptionControl({ client, fail, live }, revision, await adoptionPlacement(client, revision));
-  const head = header(revision, adoption.control);
+  const head = header(revision, adoption.control, await loopContext(client, revision));
   if (revision.integrity.status !== "loadable" || !revision.blueprint) {
     return h("section", {}, head, adoption.panel, notLoadable(revision));
   }
