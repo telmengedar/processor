@@ -188,15 +188,7 @@ func decodeLoop(content string) (loopBody, bool) {
 }
 
 func (l *Loops) read(ctx context.Context, id int64) (loopBody, loop.Anchor, error) {
-	node, found, err := l.Store.Node(ctx, id, nil)
-	if err != nil {
-		return loopBody{}, node, ErrGraphUnavailable
-	}
-	body, ok := decodeLoop(node.Content)
-	if !found || node.Type != LoopNodeType || !ok {
-		return loopBody{}, node, ErrLoopNotFound
-	}
-	return body, node, nil
+	return readLoop(ctx, l.Store, id)
 }
 
 func (l *Loops) write(ctx context.Context, id int64, body loopBody) error {

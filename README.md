@@ -31,6 +31,10 @@ identity and deployment evidence determine which revision is installed.
 editable Blueprint with a symbol-to-member map and an integrity verdict from the executor's own loader. The
 routes require `Authorization: Bearer` with the credential in `PROCESSOR_WORKFLOW_TOKEN` and answer `503` while
 it is unset; they never change a process, and `/process-runs` and `/runs` are unaffected.
+A revision that belongs to a loop is read together with that loop's id, its predecessor revision and the revisions
+built on it (`loop`, `predecessor`, `successors`); the process list carries `loop` and `successors` per row and
+`GET /workflow/processes?loop=<id>` lists exactly one loop's revisions, newest first. These come from the loop's own
+history, not from the graph's `supersedes` or `revision` links, and a revision outside every loop carries none.
 
 `POST /workflow/validate` dry-runs a version 2 Blueprint through the same staged import and loader a publication
 would use, writing nothing: it answers whether the Blueprint is valid, the loader's error when it is not, lint

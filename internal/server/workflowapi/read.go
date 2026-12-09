@@ -20,6 +20,8 @@ const (
 
 func failure(err error) wire.Reply {
 	switch {
+	case errors.Is(err, workflow.ErrLoopNotFound):
+		return wire.Fail(http.StatusNotFound, wire.NotFound, "the loop was not found")
 	case errors.Is(err, workflow.ErrNotFound):
 		return wire.Fail(http.StatusNotFound, wire.NotFound, "the process was not found")
 	case errors.Is(err, workflow.ErrGraphUnavailable):
@@ -43,8 +45,13 @@ func (a *api) processes(r *http.Request) wire.Reply {
 	var countOK, cursorOK bool
 	query.Count, countOK = intParam(values, "count", defaultProcessPage)
 	query.Continue, cursorOK = intParam(values, "continue", 0)
+	loopID, loopOK := intParam(values, "loop", 0)
+	query.Loop = int64(loopID)
 	if !countOK || !cursorOK || query.Count < 1 || query.Count > maxProcessPage || query.Continue < 0 || query.Name != "" && query.Prefix != "" {
 		return wire.Fail(http.StatusBadRequest, wire.InvalidRequest, "count must be 1 to 200, continue a non-negative cursor, and name and prefix exclusive")
+	}
+	if !loopOK || values.Has("loop") && query.Loop < 1 || query.Loop != 0 && (query.Name != "" || query.Prefix != "") {
+		return wire.Fail(http.StatusBadRequest, wire.InvalidRequest, "loop must be a positive loop id and exclusive with name and prefix")
 	}
 	list, err := a.reader.List(r.Context(), query)
 	if err != nil {
