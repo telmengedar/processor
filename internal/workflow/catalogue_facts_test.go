@@ -621,9 +621,8 @@ func TestFieldShapesMatchWhatTheLoaderAccepts(t *testing.T) {
 		covered := []string{}
 		for _, probe := range probes {
 			covered = append(covered, probe.field)
-			i := slices.IndexFunc(rows, func(r workflow.FieldShape) bool { return r.Field == probe.field })
-			if i < 0 || rows[i].Shape != probe.shape {
-				t.Errorf("%s field %s: catalogue row %+v, the loader's behaviour is that of %s", scope, probe.field, rows[i:min(i+1, len(rows))], probe.shape)
+			if !slices.ContainsFunc(rows, func(r workflow.FieldShape) bool { return r.Field == probe.field && r.Shape == probe.shape }) {
+				t.Errorf("%s field %s is not listed with the shape %s the loader's behaviour shows", scope, probe.field, probe.shape)
 			}
 			base := build(probe, nil)
 			if err := accepted(base); err != nil {
@@ -655,22 +654,26 @@ func TestFieldShapesMatchWhatTheLoaderAccepts(t *testing.T) {
 		}
 		return b
 	})
-	check("tool", shapes.Tool[:len(shapes.Tool)-1], tools, func(p shapeProbe, value any) process.Blueprint {
+	isMemory := func(r workflow.FieldShape) bool { return r.Field == "memory" }
+	check("tool", slices.DeleteFunc(slices.Clone(shapes.Tool), isMemory), tools, func(p shapeProbe, value any) process.Blueprint {
 		b := toolBlueprint()
 		if value != nil {
 			b.Nodes[0].Body.(map[string]any)[p.field] = value
 		}
 		return b
 	})
-	last := shapes.Tool[len(shapes.Tool)-1]
+	memoryRows := slices.DeleteFunc(slices.Clone(shapes.Tool), func(r workflow.FieldShape) bool { return !isMemory(r) })
 	var memorize process.BuiltinTool
 	for _, builtin := range workflow.NewCatalogue().BuiltinTools {
 		if builtin.Name == "memorize" {
 			memorize = builtin
 		}
 	}
-	if err := accepted(builtinBlueprint(2, memorize)); err != nil || last.Field != "memory" || last.Shape != "memory-target" {
-		t.Fatalf("scenario broken: a memorize tool with a memory target is refused or the row is %+v: %v", last, err)
+	if err := accepted(builtinBlueprint(2, memorize)); err != nil {
+		t.Fatalf("scenario broken: a memorize tool with a memory target is refused: %v", err)
+	}
+	if len(memoryRows) != 1 || memoryRows[0].Shape != "memory-target" {
+		t.Errorf("the memory rows are %+v, want one memory-target row", memoryRows)
 	}
 	plain := builtinBlueprint(2, process.BuiltinTool{Name: "select"})
 	plain.Nodes[0].Body.(map[string]any)["memory"] = map[string]any{"root": ref("pick"), "anchor": ref("pick"), "type": "fixture"}
