@@ -32,10 +32,6 @@ type transportRuntime struct {
 	visit     int
 }
 
-func checkV2Binding(value any, inputs map[string]Declaration, exports bool) error {
-	return checkStepBinding(value, inputs, exports, false, false)
-}
-
 func checkStepBinding(value any, inputs map[string]Declaration, exports, local, exception bool) error {
 	return walkBindings(value, func(binding map[string]any) error {
 		path, ok := binding["path"].(string)

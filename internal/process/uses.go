@@ -35,12 +35,8 @@ func ArgumentInputs(step Step) []string {
 		}
 		return nil
 	}
-	values := []any{step.Input, step.Output, step.Exports}
-	for _, item := range step.Context {
-		values = append(values, item.Value)
-	}
-	for _, value := range values {
-		_ = walkBindings(value, collect)
+	for _, site := range BindingSites(step) {
+		_ = walkBindings(site.Value, collect)
 	}
 	return slices.Sorted(maps.Keys(names))
 }

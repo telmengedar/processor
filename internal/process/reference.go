@@ -139,50 +139,46 @@ func validateStepV2(step Step, s *Snapshot) error {
 		return fmt.Errorf("v2 requires v2 step")
 	}
 	exception := s.Definition.Exception != 0 && s.Steps[s.Definition.Exception].Key == step.Key
-	if step.codeID != 0 {
-		input, ok := step.Input.(map[string]any)
-		if !ok {
-			return fmt.Errorf("script input must be an object")
-		}
-		if _, ok := input["result"]; ok {
-			return fmt.Errorf("result is runtime reserved")
-		}
-	}
-	for _, bound := range []struct {
-		field string
-		value any
-	}{{"input", step.Input}, {"output", step.Output}} {
-		if err := checkStepBinding(bound.value, s.Definition.Inputs, false, false, exception); err != nil {
-			return inField(bound.field, err)
-		}
-	}
-	if step.Exports != nil {
-		exports, ok := step.Exports.(map[string]any)
-		if !ok {
-			return fmt.Errorf("exports must be an object")
-		}
-		if _, ok := exports["receipts"]; ok {
-			return fmt.Errorf("receipts is runtime reserved")
-		}
-		if err := checkStepBinding(exports, s.Definition.Inputs, true, step.codeID != 0, exception); err != nil {
-			return inField("exports", err)
-		}
-	}
 	contextKeys := map[string]bool{"input": true}
-	for _, item := range step.Context {
-		if contextKeys[item.Key] || !pathKey.MatchString(item.Key) {
-			return fmt.Errorf("invalid context key")
+	for _, site := range BindingSites(step) {
+		switch site.Field {
+		case "input":
+			if step.codeID != 0 {
+				input, ok := step.Input.(map[string]any)
+				if !ok {
+					return fmt.Errorf("script input must be an object")
+				}
+				if _, ok := input["result"]; ok {
+					return fmt.Errorf("result is runtime reserved")
+				}
+			}
+		case "exports":
+			if step.Exports != nil {
+				exports, ok := step.Exports.(map[string]any)
+				if !ok {
+					return fmt.Errorf("exports must be an object")
+				}
+				if _, ok := exports["receipts"]; ok {
+					return fmt.Errorf("receipts is runtime reserved")
+				}
+			}
+		case "context":
+			item := site.item
+			if contextKeys[item.Key] || !pathKey.MatchString(item.Key) {
+				return fmt.Errorf("invalid context key")
+			}
+			contextKeys[item.Key] = true
+			if item.Node > 0 {
+				if item.Value != nil || item.ToolResult {
+					return fmt.Errorf("invalid context node")
+				}
+				if _, ok := s.Nodes[item.Node]; !ok {
+					return fmt.Errorf("undeclared context node")
+				}
+			}
 		}
-		contextKeys[item.Key] = true
-		if item.Node > 0 {
-			if item.Value != nil || item.ToolResult {
-				return fmt.Errorf("invalid context node")
-			}
-			if _, ok := s.Nodes[item.Node]; !ok {
-				return fmt.Errorf("undeclared context node")
-			}
-		} else if err := checkV2Binding(item.Value, s.Definition.Inputs, false); err != nil {
-			return inField("context", err)
+		if err := checkStepBinding(site.Value, s.Definition.Inputs, site.Exports, site.Exports && step.codeID != 0, site.Exception && exception); err != nil {
+			return inField(site.Field, err)
 		}
 	}
 	switch step.Kind {

@@ -339,28 +339,27 @@ func validateStep(step Step, s *Snapshot, keys map[string]bool) error {
 	if step.Exports != nil {
 		return fmt.Errorf("v1 does not support exports")
 	}
-	for _, v := range []any{step.Input, step.Output} {
-		if err := checkBinding(v, s.Definition.Inputs, keys); err != nil {
-			return err
-		}
-	}
 	contextKeys := map[string]bool{"input": true}
-	for _, c := range step.Context {
-		if contextKeys[c.Key] {
-			return fmt.Errorf("duplicate or reserved context key")
-		}
-		contextKeys[c.Key] = true
-		if !pathKey.MatchString(c.Key) || c.Node > 0 && c.Value != nil {
-			return fmt.Errorf("invalid context binding")
-		}
-		if c.ToolResult && c.Node > 0 {
-			return fmt.Errorf("tool round must bind observed state")
-		}
-		if c.Node > 0 {
-			if _, ok := s.Nodes[c.Node]; !ok {
-				return fmt.Errorf("undeclared context node")
+	for _, site := range BindingSites(step) {
+		if site.Field == "context" {
+			c := site.item
+			if contextKeys[c.Key] {
+				return fmt.Errorf("duplicate or reserved context key")
 			}
-		} else if err := checkBinding(c.Value, s.Definition.Inputs, keys); err != nil {
+			contextKeys[c.Key] = true
+			if !pathKey.MatchString(c.Key) || c.Node > 0 && c.Value != nil {
+				return fmt.Errorf("invalid context binding")
+			}
+			if c.ToolResult && c.Node > 0 {
+				return fmt.Errorf("tool round must bind observed state")
+			}
+			if c.Node > 0 {
+				if _, ok := s.Nodes[c.Node]; !ok {
+					return fmt.Errorf("undeclared context node")
+				}
+			}
+		}
+		if err := checkBinding(site.Value, s.Definition.Inputs, keys); err != nil {
 			return err
 		}
 	}
