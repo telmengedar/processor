@@ -1,0 +1,58 @@
+// Command uifixtures serves the embedded UI over the real workflow API on synthetic in-memory data; it is a development tool and is never built into the image.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"time"
+)
+
+const shutdownBound = 5 * time.Second
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(ctx context.Context, args []string, out, diagnostic io.Writer) int {
+	flags := flag.NewFlagSet("uifixtures", flag.ContinueOnError)
+	flags.SetOutput(diagnostic)
+	addr := flags.String("addr", "127.0.0.1:8090", "listen address")
+	token := flags.String("token", "fixture", "bearer token the API accepts; empty leaves the API unconfigured")
+	noRuns := flags.Bool("no-runs", false, "leave run recording unconfigured")
+	lossy := flags.Bool("lossy", false, "lose the first recorded run, so the run list reports an incomplete recording")
+	if flags.Parse(args) != nil || flags.NArg() != 0 {
+		return 2
+	}
+	handler, err := newHandler(ctx, options{token: *token, noRuns: *noRuns, lossy: *lossy})
+	if err != nil {
+		fmt.Fprintln(diagnostic, "seeding failed:", err)
+		return 1
+	}
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		fmt.Fprintln(diagnostic, "listen failed:", err)
+		return 1
+	}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: shutdownBound}
+	go func() {
+		<-ctx.Done()
+		bound, cancel := context.WithTimeout(context.Background(), shutdownBound)
+		defer cancel()
+		_ = server.Shutdown(bound)
+	}()
+	fmt.Fprintf(out, "UI http://%s/ui/ token %q\n", ln.Addr(), *token)
+	if err := server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		fmt.Fprintln(diagnostic, "serve failed:", err)
+		return 1
+	}
+	return 0
+}

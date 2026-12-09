@@ -19,6 +19,7 @@ import (
 	"github.com/telmengedar/processor/internal/ports"
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/server"
+	"github.com/telmengedar/processor/internal/server/ui"
 	"github.com/telmengedar/processor/internal/server/workflowapi"
 	"github.com/telmengedar/processor/internal/systemtext"
 	"github.com/telmengedar/processor/internal/workflow"
@@ -180,6 +181,7 @@ func run(human io.Writer) int {
 func composeMux(workflowRoutes, legacy http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/workflow/", workflowRoutes)
+	mux.Handle("/ui/", ui.Handler())
 	mux.Handle("/", legacy)
 	return mux
 }

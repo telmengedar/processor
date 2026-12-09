@@ -118,3 +118,49 @@ func TestNoMethodOfAWorkflowPathReachesTheLegacyHandler(t *testing.T) {
 		t.Fatalf("the legacy handler was reached with %v", *legacyHits)
 	}
 }
+
+func TestUIPathsReachNeitherTheWorkflowAPINorTheLegacyHandler(t *testing.T) {
+	handler, legacyHits := composedProbe(t)
+
+	for _, c := range []struct {
+		path     string
+		status   int
+		location string
+	}{
+		{"/ui/", http.StatusOK, ""},
+		{"/ui/index.html", http.StatusOK, ""},
+		{"/ui/missing.js", http.StatusNotFound, ""},
+		{"/ui/workflow/runs", http.StatusNotFound, ""},
+		{"/ui", http.StatusTemporaryRedirect, "/ui/"},
+		{"/ui/../workflow/x", http.StatusTemporaryRedirect, "/workflow/x"},
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, c.path, nil))
+		if response.Code != c.status || response.Header().Get("Location") != c.location {
+			t.Errorf("%s answered %d to %q, want %d to %q", c.path, response.Code, response.Header().Get("Location"), c.status, c.location)
+		}
+	}
+	if len(*legacyHits) != 0 {
+		t.Fatalf("the legacy handler was reached with %v", *legacyHits)
+	}
+}
+
+func TestTheUIMountServesTheSecurityHeadersAndLeavesOtherPathsToTheLegacyHandler(t *testing.T) {
+	handler, legacyHits := composedProbe(t)
+
+	served := httptest.NewRecorder()
+	handler.ServeHTTP(served, httptest.NewRequest(http.MethodGet, "/ui/", nil))
+	if served.Code != http.StatusOK || served.Header().Get("Content-Security-Policy") == "" || served.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("/ui/ answered %d with policy %q and nosniff %q", served.Code, served.Header().Get("Content-Security-Policy"), served.Header().Get("X-Content-Type-Options"))
+	}
+	for _, path := range []string{"/uix", "/UI/", "/health"} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Header().Get("Content-Security-Policy") != "" {
+			t.Errorf("%s carries the UI policy", path)
+		}
+	}
+	if want := "/uix /UI/ /health"; strings.Join(*legacyHits, " ") != want {
+		t.Fatalf("the legacy handler saw %v, want %q", *legacyHits, want)
+	}
+}
