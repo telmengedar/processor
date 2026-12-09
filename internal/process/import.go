@@ -14,6 +14,8 @@ type DraftNode struct {
 	Type   string `json:"type"`
 	Name   string `json:"name"`
 	Body   any    `json:"body"`
+
+	Position *Position `json:"position,omitempty"`
 }
 
 type DraftEdge struct {

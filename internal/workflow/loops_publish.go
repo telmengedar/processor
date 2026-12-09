@@ -66,11 +66,27 @@ func (l *Loops) publishRevision(ctx context.Context, loopName string, number int
 	if err != nil {
 		return revision{}, &PublicationFailure{Allocated: allocated(published)}
 	}
+	ids := allocated(published)
+	placed := map[int64]process.Position{}
+	for _, node := range b.Nodes {
+		if node.Position != nil {
+			placed[published.Members[node.Symbol]] = *node.Position
+		}
+	}
+	if len(placed) > 0 {
+		layout, err := l.createLayout(ctx, published.ProcessID, placed)
+		if layout != 0 {
+			ids = append(ids, layout)
+		}
+		if err != nil {
+			return revision{}, &PublicationFailure{Allocated: ids}
+		}
+	}
 	checked, err := l.Reader.Check(ctx, published.ProcessID)
 	if err != nil || checked.Integrity.Status != statusLoadable {
-		return revision{}, &PublicationFailure{Unverified: true, Allocated: allocated(published)}
+		return revision{}, &PublicationFailure{Unverified: true, Allocated: ids}
 	}
-	return revision{identity: checked.Process, record: HistoryRecord{Revision: published.ProcessID, Name: b.Name, BasedOn: base, CreatedAt: now(), Note: note}, members: published.Members, warnings: validation.Warnings, allocated: allocated(published)}, nil
+	return revision{identity: checked.Process, record: HistoryRecord{Revision: published.ProcessID, Name: b.Name, BasedOn: base, CreatedAt: now(), Note: note}, members: published.Members, warnings: validation.Warnings, allocated: ids}, nil
 }
 
 func (l *Loops) adopt(ctx context.Context, id int64, note string) (revision, error) {

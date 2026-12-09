@@ -177,3 +177,19 @@ func TestListProcessRunsAsksForNodesWithoutAStatusWhenTheStatusIsUnknown(t *test
 		t.Fatalf("query %v", q)
 	}
 }
+
+func TestListProcessRunsAsksForRunNodesOnlyWhenNarrowedByAProcessSoOtherNodesLinkedToItAreNeverListed(t *testing.T) {
+	t.Parallel()
+	client, seen := recordingServer(t, func(exchange) (int, string) { return http.StatusOK, `{"result":[]}` })
+	if _, err := client.ListProcessRuns(context.Background(), workflow.RunQuery{Root: 77, Process: 5, Count: 2}); err != nil {
+		t.Fatal(err)
+	}
+	got := seen()
+	if len(got) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	query, _ := url.ParseQuery(got[0].query)
+	if query.Get("type") != "process-run" || query.Get("linkedto") != "5" {
+		t.Fatalf("query %v", query)
+	}
+}

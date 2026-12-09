@@ -119,7 +119,7 @@ func TestTheBodyListIsTheDeclaredList(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	want := []string{"&{workflow Catalogue}", "&{workflow LoopList}", "&{workflow LoopView}", "&{workflow ProcessList}", "&{workflow Published}", "&{workflow Revision}", "&{workflow RunList}", "&{workflow RunRecord}", "&{workflow Validation}", "RunStarted"}
+	want := []string{"&{workflow Catalogue}", "&{workflow Layout}", "&{workflow LoopList}", "&{workflow LoopView}", "&{workflow ProcessList}", "&{workflow Published}", "&{workflow Revision}", "&{workflow RunList}", "&{workflow RunRecord}", "&{workflow Validation}", "RunStarted"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the shapes a workflow route may answer with are %v, want exactly %v: widening the list is a reviewed edit of the type set and of this list together", got, want)
 	}
