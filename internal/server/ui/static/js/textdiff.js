@@ -41,21 +41,27 @@ function align(base, side) {
   return { keep, inserted };
 }
 
-function sameLines(a, b) {
-  return a.length === b.length && a.every((line, index) => line === b[index]);
+function holds(user, theirs) {
+  const matched = [];
+  let from = 0;
+  for (const line of theirs) {
+    const at = user.findIndex((row, index) => index >= from && row.text === line.text);
+    if (at < 0) return null;
+    matched.push(at);
+    from = at + 1;
+  }
+  return matched;
 }
 
 function userFirst(rows) {
   const out = [];
   let run = [];
   const flush = () => {
-    for (const row of run.filter((r) => r.tag === "theirs")) {
-      const twin = run.find((r) => r.tag === "mine" && r.text === row.text);
-      if (!twin) continue;
-      twin.tag = "both";
-      run.splice(run.indexOf(row), 1);
-    }
-    out.push(...run.filter((row) => row.tag.endsWith("-del")), ...run.filter((row) => row.tag === "mine" || row.tag === "both"), ...run.filter((row) => row.tag === "theirs"));
+    const user = run.filter((row) => row.tag === "mine");
+    const theirs = run.filter((row) => row.tag === "theirs");
+    const matched = holds(user, theirs);
+    if (matched) matched.forEach((at) => (user[at].tag = "both"));
+    out.push(...run.filter((row) => row.tag.endsWith("-del")), ...user, ...(matched ? [] : theirs));
     run = [];
   };
   for (const row of rows) {
@@ -70,7 +76,7 @@ function userFirst(rows) {
 
 /**
  * Compares two edits of the same text line by line against the text they both started from.
- * Each row says whose line it is (unchanged, added or removed by mine, by theirs or by both); in a changed stretch the removals come first, then the user's lines, then theirs, and a line both added counts once.
+ * Each row says whose line it is (unchanged, added or removed by mine, by theirs or by both); in a changed stretch the removals come first, then the user's lines, then theirs; theirs are left out only when the user's added lines already hold all of them in order, and those lines then count as both.
  * @param base The lines both sides started from.
  * @param mine The lines of the user's edit.
  * @param theirs The lines of the newer revision.
@@ -80,13 +86,8 @@ export function threeWay(base, mine, theirs) {
   const b = align(base, theirs);
   const rows = [];
   for (let i = 0; i <= base.length; i += 1) {
-    const mineAdded = a.inserted.get(i) || [];
-    const theirsAdded = b.inserted.get(i) || [];
-    if (mineAdded.length > 0 && sameLines(mineAdded, theirsAdded)) mineAdded.forEach((text) => rows.push({ tag: "both", text }));
-    else {
-      mineAdded.forEach((text) => rows.push({ tag: "mine", text }));
-      theirsAdded.forEach((text) => rows.push({ tag: "theirs", text }));
-    }
+    (a.inserted.get(i) || []).forEach((text) => rows.push({ tag: "mine", text }));
+    (b.inserted.get(i) || []).forEach((text) => rows.push({ tag: "theirs", text }));
     if (i === base.length) break;
     const byMine = a.keep[i];
     const byTheirs = b.keep[i];

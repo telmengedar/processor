@@ -105,7 +105,10 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
       const pick = h(
         "select",
         { id: `row-${index}-mode`, "data-focus": `row-${index}-mode`, disabled, onchange: () => handlers.onRow(symbol, index, { mode: pick.value }) },
-        ...MODES.filter(([value]) => value === "default" || (value === "name") === coded).map(([value, text]) => h("option", { value, selected: value === mode, disabled: value === "default" && defaultAt >= 0 && defaultAt !== index }, text)),
+        ...MODES.filter(([value]) => value === "default" || (value === "name") === coded || value === mode).map(([value, text]) => {
+          const forbidden = value !== "default" && (value === "name") !== coded;
+          return h("option", { value, selected: value === mode, disabled: forbidden || (value === "default" && defaultAt >= 0 && defaultAt !== index) }, forbidden ? `${text.split(":")[0]}: not allowed here, ${coded ? "this step has code and picks a name" : "this step has no code to pick a name"}; choose another` : text);
+        }),
       );
       pick.value = mode;
       const detail = [];

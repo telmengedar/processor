@@ -82,7 +82,7 @@ export function reapply(base, mine, theirs, { carried = [], from, to }) {
       if (chosen) continue;
       const baseValue = old ? (old.baseAbsent ? ABSENT : old.base) : valueOf(a[group], key);
       const sample = present(mineValue) || present(theirValue) || present(baseValue);
-      conflicts.push({ kind, key, label: label(kind, key, sample), base: present(baseValue), baseAbsent: baseValue === ABSENT, baseRevision: old ? old.baseRevision : from, theirs: present(theirValue), theirsAbsent: theirValue === ABSENT, theirsRevision: to, touched: Boolean(old && old.touched), choice: null });
+      conflicts.push({ kind, key, label: label(kind, key, sample), base: present(baseValue), baseAbsent: baseValue === ABSENT, baseRevision: old ? old.baseRevision : from, theirs: present(theirValue), theirsAbsent: theirValue === ABSENT, theirsRevision: to, touched: Boolean(old && old.touched), combined: Boolean(old && old.combined), choice: null });
     }
   }
   return { merged: build(parts), conflicts };

@@ -1165,20 +1165,6 @@ async function clashedEdge(way) {
   return { env, spec };
 }
 
-for (const way of ["name", "when"]) {
-  test(`taking theirs for a transition they removed leaves no pending ${way} text that holds publish with nothing to show`, async () => {
-    const { env, spec } = await clashedEdge(way);
-    assert.equal(env.store.load(3).conflicts.length, 1);
-    assert.deepEqual(Object.keys(env.store.load(3).invalid), [`${way}:${spec.symbol}:${spec.row}`]);
-    assert.match(text(byId(env.view, "publish-reason")), /Fix the fields marked invalid first/);
-    button(env.view, "Keep theirs").click();
-    assert.equal(byId(env.view, `row-${spec.row}-mode`), undefined, "the row is gone");
-    assert.deepEqual(env.store.load(3).invalid, {});
-    assert.equal(byId(env.view, "validate").disabled, false);
-    assert.doesNotMatch(text(byId(env.view, "publish-reason")), /invalid/);
-  });
-}
-
 test("keeping mine for a clashed transition keeps the text typed into its pending field", async () => {
   const { env, spec } = await clashedEdge("name");
   button(env.view, "Keep mine").click();
@@ -1329,7 +1315,7 @@ test("a settled clash offers no act that could part its label from the text, onl
   assert.equal(button(env.view, "Combine both"), undefined);
   assert.equal(button(env.view, "Use this result"), undefined);
   assert.equal(button(env.view, "Keep theirs"), undefined);
-  assert.match(text(env.view), /kept mine/);
+  assert.match(text(env.view), /used your result/);
   assert.equal(unresolvedOf(env.view), "0");
   button(env.view, "Decide again").click();
   assert.equal(env.store.load(3).conflicts[0].choice, null);
@@ -1340,6 +1326,7 @@ test("a settled clash offers no act that could part its label from the text, onl
   button(env.view, "Keep theirs").click();
   assert.equal(bodyOf(env.store.load(3)), "first\nsecond\ntheir paragraph");
   assert.match(text(env.view), /kept theirs/);
+  assert.equal(button(env.view, "Combine both"), undefined);
 });
 
 const unresolvedOf = (view) => byId(view, "conflicts-summary").getAttribute("data-open");
@@ -1407,4 +1394,238 @@ test("a rejection about unreachable steps names them in the status line with a w
   assert.match(text(line), /Not reachable from the entry: .*repair_response/);
   findAll(line, (n) => n.tag === "button" && text(n) === "repair_response")[0].click();
   assert.equal(findAll(env.view, (n) => n.tag === "h2" && text(n).startsWith("repair_response")).length, 1);
+});
+
+const pillOf = (view, index = 0) => text(findAll(findAll(view, (n) => n.getAttribute("data-conflict") === String(index))[0], (n) => n.tag === "h3")[0]);
+
+async function checkClash() {
+  const theirs = gangolfRevision();
+  theirs.blueprint.nodes = theirs.blueprint.nodes.filter((n) => n.symbol !== "check_draft");
+  theirs.blueprint.edges = theirs.blueprint.edges.filter((e) => e.from !== "check_draft" && e.to !== "check_draft");
+  theirs.process = { id: 14, name: "r3", hash: "sha256:new" };
+  const moved = loopRead(14, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }]);
+  const env = await open({ publish: async () => { throw new ApiError("conflict", 409, "revision_conflict", "moved", { current: 14 }); }, loopRead: (state) => (state.publishes.length > 0 ? moved : loopRead()), process: (id) => (id === 14 ? theirs : gangolfRevision()) }, "check_draft");
+  const definition = JSON.parse(byId(env.view, "body-edit").value);
+  typeBody(env.view, JSON.stringify({ ...definition, edited: true }));
+  input(env.view, "row-0-when", '{"path":"reply","equals":"OK"}');
+  await settleValidation(env);
+  await publishNow(env);
+  await later();
+  return env;
+}
+
+const keepTheirs = (view, index) => findAll(view, (n) => n.tag === "button" && text(n) === "Keep theirs")[index];
+
+test("Keep theirs and Combine both are held while a field holds text that does not parse, with the reason at the controls and the field on screen", async () => {
+  const env = await checkClash();
+  assert.equal(env.store.load(3).conflicts.length, 2);
+  input(env.view, "row-0-when", '{"path":');
+  assert.deepEqual(Object.keys(env.store.load(3).invalid), ["when:check_draft:0"]);
+  assert.equal(findAll(env.view, (n) => n.tag === "button" && text(n) === "Keep theirs").length, 2, "both clashes are open and offer it");
+  assert.equal(findAll(env.view, (n) => n.tag === "button" && text(n) === "Keep theirs").every((b) => b.disabled), true);
+  assert.equal(findAll(env.view, (n) => n.tag === "button" && text(n) === "Keep mine" || text(n) === "Use this result").every((b) => !b.disabled), true, "keeping mine writes nothing and stays open");
+  assert.match(text(byId(env.view, "clash-held")), /Fix or clear the fields marked invalid first; taking theirs or combining/);
+  const before = env.store.load(3);
+  keepTheirs(env.view, 0).click();
+  assert.deepEqual(env.store.load(3).working, before.working, "a forced press writes nothing");
+  assert.equal(env.store.load(3).conflicts.every((c) => !c.choice), true);
+  assert.deepEqual(Object.keys(env.store.load(3).invalid), ["when:check_draft:0"]);
+  assert.equal(byId(env.view, "row-0-when").value, '{"path":', "the field that holds the text is on screen");
+  input(env.view, "row-0-when", '{"path":"reply","equals":"OK"}');
+  assert.equal(byId(env.view, "clash-held"), undefined, "the reason leaves with the text");
+  assert.equal(keepTheirs(env.view, 0).disabled, false);
+  keepTheirs(env.view, 0).click();
+  assert.equal(env.store.load(3).working.nodes.some((n) => n.symbol === "check_draft"), false);
+  assert.deepEqual(env.store.load(3).invalid, {});
+});
+
+test("Combine both is held with the same reason while a field holds text that does not parse", async () => {
+  const env = await twoParagraphs();
+  input(env.view, "max-visits", "x");
+  assert.equal(button(env.view, "Combine both").disabled, true);
+  assert.equal(button(env.view, "Keep mine").disabled, false);
+  assert.match(text(byId(env.view, "clash-held")), /needs every field to read as valid/);
+  button(env.view, "Combine both").click();
+  assert.equal(bodyOf(env.store.load(3)), "first\nsecond\nmy paragraph");
+  assert.equal(env.store.load(3).conflicts[0].combined, false);
+  input(env.view, "max-visits", "5");
+  button(env.view, "Combine both").click();
+  assert.equal(bodyOf(env.store.load(3)), "first\nsecond\nmy paragraph\ntheir paragraph");
+});
+
+test("Combine both is offered once per clash: after one press, after a later edit and after Decide again", async () => {
+  const env = await twoParagraphs();
+  button(env.view, "Combine both").click();
+  assert.equal(button(env.view, "Combine both"), undefined);
+  assert.equal(button(env.view, "Already combined").disabled, true);
+  typeBody(env.view, "first\nsecond\nmy paragraph\ntheir paragraph\nedited after");
+  assert.equal(button(env.view, "Already combined").disabled, true, "also after a later edit");
+  button(env.view, "Use this result").click();
+  button(env.view, "Decide again").click();
+  assert.equal(button(env.view, "Already combined").disabled, true, "also after deciding again");
+  assert.equal(env.store.load(3).conflicts[0].combined, true);
+});
+
+test("a clash that was combined stays combined when a reapply carries it", async () => {
+  const env = await twoParagraphs();
+  button(env.view, "Combine both").click();
+  const newest = gangolfRevision();
+  newest.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = "first\nsecond\ntheir paragraph";
+  newest.blueprint.maxVisits = 9;
+  newest.process = { id: 15, name: "r4", hash: "sha256:newest" };
+  const again = loopRead(15, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: false }, { revision: 15, name: "r4", basedOn: 14, createdAt: "2026-12-05T10:00:00Z", current: true }]);
+  const view = await editorView({ ...env.context, client: { ...env.client, loop: async () => again, process: async () => newest } }, { name: "edit", id: "3", select: "assessment_template" });
+  await later();
+  button(view, "Reapply my changes onto the current revision").click();
+  await later();
+  assert.equal(env.store.load(3).conflicts.length, 1);
+  assert.equal(button(view, "Already combined").disabled, true);
+});
+
+test("editing first and then pressing Combine both is the first press and starts from the edited value", async () => {
+  const env = await twoParagraphs();
+  typeBody(env.view, "first\nsecond\nedited paragraph");
+  button(env.view, "Combine both").click();
+  assert.equal(bodyOf(env.store.load(3)), "first\nsecond\nedited paragraph\ntheir paragraph");
+  assert.equal(button(env.view, "Already combined").disabled, true);
+});
+
+test("the publish-held reason leads to each pending field in one action, whichever step is selected", async () => {
+  const env = await checkClash();
+  input(env.view, "row-0-when", '{"path":');
+  input(env.view, "max-visits", "x");
+  findAll(env.view, (n) => n.tag === "button" && n.getAttribute("data-symbol") === "return_draft")[0].click();
+  assert.equal(byId(env.view, "row-0-when"), undefined, "another step is open now");
+  const links = findAll(byId(env.view, "publish-reason"), (n) => n.tag === "button");
+  assert.deepEqual(links.map(text), ["check_draft condition, transition 1", "Max visits"]);
+  links[0].click();
+  assert.equal(focused().getAttribute("id"), "row-0-when");
+  assert.equal(focused().value, '{"path":');
+  links[1].click();
+  assert.equal(focused().getAttribute("id"), "max-visits");
+  const listed = findAll(env.view, (n) => n.classes.has("change-list"))[0];
+  assert.equal(findAll(listed, (n) => n.tag === "button").length, 2, "the list of changes leads there too");
+});
+
+test("after any sequence of acts every pending text has a field that shows it", async () => {
+  let seed = 41;
+  const next = (n) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return Math.floor(seed / 65536) % n;
+  };
+  const press = (view, label) => {
+    const target = findAll(view, (n) => n.tag === "button" && text(n) === label && !n.disabled)[0];
+    if (target) target.click();
+  };
+  const fieldOf = (key) => {
+    const [kind, symbol, row] = key.split(":");
+    return { when: `row-${row}-when`, name: `row-${row}-name`, body: "body-edit", field: "max-visits" }[kind] && { symbol, id: { when: `row-${row}-when`, name: `row-${row}-name`, body: "body-edit", field: "max-visits" }[kind] };
+  };
+  let acts = 0;
+  let pendingSeen = 0;
+  for (let run = 0; run < 14; run += 1) {
+    const env = await checkClash();
+    for (let step = 0; step < 16; step += 1) {
+      const roll = next(11);
+      const rows = findAll(env.view, (n) => n.classes.has("row")).length;
+      const row = rows > 0 ? next(rows) : 0;
+      if (roll === 0 && byId(env.view, `row-${row}-when`)) input(env.view, `row-${row}-when`, ['{"path":', '{"path":"reply","equals":"OK"}', ""][next(3)]);
+      else if (roll === 1 && byId(env.view, `row-${row}-mode`)) input(env.view, `row-${row}-mode`, ["when", "default", "name"][next(3)]);
+      else if (roll === 2) press(env.view, "Add transition");
+      else if (roll === 3) {
+        const remove = findAll(env.view, (n) => n.tag === "button" && (n.getAttribute("aria-label") || "").startsWith("Remove transition") && !n.disabled)[0];
+        if (remove) remove.click();
+      } else if (roll === 4) press(env.view, ["Keep mine", "Use this result"][next(2)]);
+      else if (roll === 5) press(env.view, "Keep theirs");
+      else if (roll === 6) press(env.view, "Combine both");
+      else if (roll === 7) press(env.view, "Decide again");
+      else if (roll === 8) input(env.view, "max-visits", ["x", "5", ""][next(3)]);
+      else if (roll === 9 && byId(env.view, "body-edit")) typeBody(env.view, ["{", JSON.stringify({ version: 2, key: "check_draft", kind: "judgement" })][next(2)]);
+      else if (roll === 10 && byId(env.view, `row-${row}-name`)) input(env.view, `row-${row}-name`, ["2fast", "go"][next(2)]);
+      acts += 1;
+      for (const key of Object.keys(env.store.load(3).invalid)) {
+        pendingSeen += 1;
+        const field = fieldOf(key);
+        const link = findAll(byId(env.view, "publish-reason"), (n) => n.tag === "button" && n.classes.has("link"))[Object.keys(env.store.load(3).invalid).indexOf(key)];
+        assert.ok(link, `the reason links to ${key}`);
+        link.click();
+        const shown = byId(env.view, field.id);
+        assert.ok(shown, `${key} has a field ${field.id} once its owner is open`);
+        assert.equal(shown.value, env.store.load(3).invalid[key], `the field shows the text held under ${key}`);
+      }
+    }
+  }
+  assert.equal(acts, 14 * 16);
+  assert.equal(pendingSeen > 30, true, `the sweep held pending text ${pendingSeen} times`);
+});
+
+test("a clash kept as theirs and edited afterwards says so, and says kept theirs again when the value is typed back", async () => {
+  const { env } = await clashed();
+  button(env.view, "Keep theirs").click();
+  assert.match(pillOf(env.view), /kept theirs$/);
+  assert.equal(env.store.load(3).conflicts[0].choice, "theirs");
+  typeBody(env.view, "Their prompt, then mine.");
+  assert.match(pillOf(env.view), /kept theirs, then edited$/);
+  assert.equal(env.store.load(3).conflicts[0].choice, "theirs", "nothing reopened");
+  assert.equal(unresolvedOf(env.view), "0");
+  typeBody(env.view, "Their prompt.");
+  assert.match(pillOf(env.view), /kept theirs$/);
+});
+
+test("the pill after Use this result reads used your result, and a clash kept as it was reads kept mine", async () => {
+  const { env } = await clashed();
+  typeBody(env.view, "Later edit.");
+  button(env.view, "Use this result").click();
+  assert.match(pillOf(env.view), /used your result$/);
+  button(env.view, "Decide again").click();
+  assert.match(pillOf(env.view), /undecided$/);
+  const fresh = await clashed();
+  button(fresh.env.view, "Keep mine").click();
+  assert.match(pillOf(fresh.env.view), /kept mine$/);
+  assert.match(text(fresh.env.view), /the same button reads Use this result/);
+});
+
+test("the reapplied banner never says nothing to publish while the draft has changes", async () => {
+  const { env } = await clashed();
+  button(env.view, "Keep theirs").click();
+  assert.match(text(banner(env.view, "notice")), /nothing to publish/);
+  typeBody(env.view, "Their prompt, then more.");
+  assert.doesNotMatch(text(banner(env.view, "notice")), /nothing to publish/);
+  assert.match(text(banner(env.view, "notice")), /validate, then publish/);
+  assert.match(text(findAll(env.view, (n) => n.classes.has("title-row"))[0]), /1 change/);
+  typeBody(env.view, "Their prompt.");
+  assert.match(text(banner(env.view, "notice")), /nothing to publish/);
+});
+
+test("a step whose member was edited keeps its edited mark in the graph when the draft is reloaded", async () => {
+  const first = await open({}, "assessment_template");
+  typeBody(first.view, "A changed prompt.");
+  const view = await editorView(first.context, { name: "edit", id: "3", select: "assessment_template" });
+  await later();
+  const boxOf = (symbol) => findAll(view, (n) => n.getAttribute("data-symbol") === symbol && n.classes.has("node"))[0];
+  assert.equal(boxOf("assess_situation").classes.has("edited"), true, "the step that uses the edited prompt");
+  assert.equal(boxOf("execute_tool").classes.has("edited"), false);
+});
+
+test("a row whose mode the step's code no longer allows is shown as it is, says why and can be changed", async () => {
+  const theirs = withCode("check_draft");
+  theirs.process = { id: 14, name: "r3", hash: "sha256:new" };
+  const moved = loopRead(14, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }]);
+  const env = await open({ publish: async () => { throw new ApiError("conflict", 409, "revision_conflict", "moved", { current: 14 }); }, loopRead: (state) => (state.publishes.length > 0 ? moved : loopRead()), process: (id) => (id === 14 ? theirs : gangolfRevision()) }, "check_draft");
+  input(env.view, "row-0-when", '{"path":"reply","equals":"OK"}');
+  await settleValidation(env);
+  await publishNow(env);
+  await later();
+  assert.equal(env.store.load(3).conflicts.length, 0);
+  const options = findAll(byId(env.view, "row-0-mode"), (n) => n.tag === "option");
+  assert.deepEqual(options.map((o) => o.getAttribute("value")).sort(), ["default", "name", "when"]);
+  const shown = options.find((o) => o.getAttribute("value") === "when");
+  assert.ok(shown, "the row's own mode is listed");
+  assert.equal(shown.getAttribute("disabled") !== null, true);
+  assert.match(text(shown), /Condition: not allowed here, this step has code and picks a name; choose another/);
+  assert.equal(byId(env.view, "row-0-mode").value, "when");
+  assert.equal(byId(env.view, "row-0-when").value, '{"path":"reply","equals":"OK"}', "the condition itself is shown");
+  input(env.view, "row-0-mode", "name");
+  assert.equal(byId(env.view, "row-0-mode").value, "name");
+  assert.equal(findAll(byId(env.view, "row-0-mode"), (n) => n.tag === "option" && n.getAttribute("value") === "when").length, 0, "the forbidden choice is gone once left");
 });

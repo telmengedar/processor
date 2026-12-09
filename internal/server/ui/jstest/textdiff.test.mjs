@@ -101,28 +101,74 @@ test("a line both sides added in one changed stretch is marked as both and writt
   assert.deepEqual(tags(threeWay(["a"], ["a", "x", "y"], ["a", "y"])), ["same:a", "mine:x", "both:y"]);
 });
 
-test("combining again is stable for any pair of edits", () => {
-  let seed = 11;
+const proposalOfEdits = (base, mine, theirs) => combinedText(threeWay(base, mine, theirs));
+
+test("Combine keeps both appended paragraphs with their blank separators", () => {
+  assert.equal(proposalOfEdits(["Intro."], ["Intro.", "", "Mine A."], ["Intro.", "", "Theirs B."]), "Intro.\n\nMine A.\n\nTheirs B.");
+  assert.equal(proposalOfEdits(["Intro.", "", "End."], ["Intro.", "", "Mine.", "", "End."], ["Intro.", "", "Theirs.", "", "End."]), "Intro.\n\nMine.\n\nTheirs.\n\nEnd.");
+});
+
+test("Combine keeps their closing brace when the user added an equal one", () => {
+  assert.equal(proposalOfEdits(["a", "old", "z"], ["a", "if x {", "}", "z"], ["a", "if y {", "}", "z"]), "a\nif x {\n}\nif y {\n}\nz");
+});
+
+test("a stretch whose added lines contain theirs in order writes theirs once, and in another order writes theirs again", () => {
+  assert.deepEqual(tags(threeWay(["a"], ["a", "x", "y"], ["a", "y"])), ["same:a", "mine:x", "both:y"]);
+  assert.deepEqual(tags(threeWay(["a"], ["a", "x", "y", "x"], ["a", "x", "y"])), ["same:a", "both:x", "both:y", "mine:x"]);
+  assert.deepEqual(tags(threeWay(["a"], ["a", "y", "x"], ["a", "x", "y"])), ["same:a", "mine:y", "mine:x", "theirs:x", "theirs:y"]);
+  assert.deepEqual(tags(threeWay(["a"], ["a", "x"], ["a", "x", "x"])), ["same:a", "mine:x", "theirs:x", "theirs:x"], "multiplicity counts");
+});
+
+const isSubsequence = (small, big) => {
+  let at = 0;
+  for (const line of big) if (at < small.length && line === small[at]) at += 1;
+  return at === small.length;
+};
+
+test("every line theirs added in a stretch that is not held survives Combine, with its multiplicity and in their order", () => {
+  let seed = 23;
   const next = (n) => {
     seed = (seed * 1103515245 + 12345) % 2147483648;
     return Math.floor(seed / 65536) % n;
   };
-  const edit = (lines) => {
+  const token = () => ["", "}", "{", `u${next(30)}`][next(4)];
+  const insertions = (lines) => {
     const out = [...lines];
-    for (let k = next(3) + 1; k > 0; k -= 1) {
-      const at = next(out.length + 1);
-      const roll = next(3);
-      if (roll === 0) out.splice(at, 1);
-      else if (roll === 1) out.splice(at, 0, `n${next(50)}`);
-      else out.splice(at, 1, `r${next(50)}`);
-    }
+    for (let k = next(4) + 1; k > 0; k -= 1) out.splice(next(out.length + 1), 0, token());
     return out;
   };
-  for (let round = 0; round < 400; round += 1) {
-    const base = Array.from({ length: 2 + next(7) }, (_, i) => `b${i}`);
-    const mine = edit(base);
-    const theirs = edit(base);
-    const once = combinedText(threeWay(base, mine, theirs));
-    assert.equal(combinedText(threeWay(base, linesOf(once), theirs)), once, JSON.stringify({ base, mine, theirs }));
+  let written = 0;
+  let folded = 0;
+  for (let round = 0; round < 600; round += 1) {
+    const base = Array.from({ length: 1 + next(6) }, () => token());
+    const mine = insertions(base);
+    const theirs = insertions(base);
+    const rows = threeWay(base, mine, theirs);
+    const where = JSON.stringify({ base, mine, theirs });
+    const proposal = linesOf(combinedText(rows));
+    const own = rows.filter((row) => row.tag === "theirs").length;
+    const shared = rows.filter((row) => row.tag === "both").length;
+    assert.equal(isSubsequence(mine, proposal), true, `the user's text is in the proposal in order for ${where}`);
+    assert.equal(isSubsequence(theirs, proposal), true, `their text is in the proposal in order for ${where}`);
+    assert.equal(own + shared, theirs.length - base.length, `every line theirs added is written or held for ${where}`);
+    assert.equal(proposal.length, mine.length + own, `nothing of theirs is folded into a line it only resembles for ${where}`);
+    let sawTheirs = false;
+    let sawBoth = false;
+    const stretch = () => {
+      assert.equal(sawTheirs && sawBoth, false, `a stretch is either held or written out for ${where}`);
+      written += sawTheirs ? 1 : 0;
+      folded += sawBoth ? 1 : 0;
+      sawTheirs = false;
+      sawBoth = false;
+    };
+    for (const row of rows) {
+      if (row.tag === "same") stretch();
+      else {
+        sawTheirs ||= row.tag === "theirs";
+        sawBoth ||= row.tag === "both";
+      }
+    }
+    stretch();
   }
+  assert.equal(written > 100 && folded > 20, true, `the sweep produced ${written} written and ${folded} held stretches`);
 });

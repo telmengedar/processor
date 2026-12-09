@@ -1,6 +1,6 @@
 import { ApiError } from "./api.js";
 import { conflictPanel, proposalOf } from "./conflictpanel.js";
-import { changeSet, cloneBlueprint, editedSymbols, parseBody, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, settleInvalid, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withField, withMode, withTransitions } from "./draftmodel.js";
+import { changeSet, cloneBlueprint, editedSymbols, parseBody, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withField, withMode, withTransitions } from "./draftmodel.js";
 import { changeCount, hasWork } from "./draftstore.js";
 import { saveText } from "./download.js";
 import { h, mount } from "./dom.js";
@@ -18,6 +18,7 @@ import { editHash, loopHash, processHash } from "./router.js";
 
 const DEBOUNCE_MS = 800;
 const STEP_TYPE = "process-step";
+const INVALID_REASON = "Fix the fields marked invalid first.";
 
 function defaultSchedule(run, ms) {
   const timer = setTimeout(run, ms);
@@ -78,6 +79,8 @@ export async function editorView(context, route) {
   let cancelTimer = () => {};
   let drawn = null;
   let panel = null;
+  let shownNotice = "";
+  let heldShown = false;
 
   const slots = { header: h("header", { class: "proc-head" }), banners: h("div", { class: "banners" }), findings: h("div"), conflicts: h("div"), summary: h("div"), changes: h("div"), graph: h("div", { class: "graph-slot" }), fields: h("div"), panel: h("div"), list: h("div") };
   const noteInput = h("input", { type: "text", id: "draft-note", autocomplete: "off", oninput: () => { draft.note = noteInput.value; persist(); } });
@@ -99,6 +102,7 @@ export async function editorView(context, route) {
   const changesNow = () => changeSet(draft.base.blueprint, draft.working);
   const baseName = () => revisionLabel(state.loop, draft.base.id);
   const setHeld = () => state.busy !== "";
+  const pendingNow = () => Object.keys(draft.invalid).length > 0;
   const byId = (id) => root.querySelectorAll(`[id="${id}"]`)[0];
 
   function persist() {
@@ -122,7 +126,7 @@ export async function editorView(context, route) {
     if (state.busy) return "A request is in flight.";
     if (state.stale) return "The loop moved on. Reapply your changes onto its current revision first.";
     if (state.landed) return "Your earlier publish probably landed. Discard this draft or check the loop first.";
-    if (Object.keys(draft.invalid).length > 0) return "Fix the fields marked invalid first.";
+    if (pendingNow()) return INVALID_REASON;
     if (unresolved() > 0) return "Settle every clash first.";
     if (changesNow().length === 0) return "There is nothing to publish yet.";
     if (!state.validation || outdated()) return "Validate the current draft first.";
@@ -179,7 +183,7 @@ export async function editorView(context, route) {
     state.failure = null;
     state.validateError = "";
     persist();
-    if (state.stale) drawBanners();
+    if (state.stale || (state.notice && noticeSignature(state.notice) !== shownNotice)) drawBanners();
   }
 
   function change(next, redraw = {}) {
@@ -199,6 +203,7 @@ export async function editorView(context, route) {
   function pendingChange() {
     bump();
     cancelTimer();
+    if (draft.conflicts.length > 0 && pendingNow() !== heldShown) drawConflicts();
     drawSummary();
   }
 
@@ -425,6 +430,10 @@ export async function editorView(context, route) {
     return `${head} ${open} of ${note.clashes} ${note.clashes === 1 ? "change clashes" : "changes clash"} with it and ${open === 1 ? "needs" : "need"} your choice. Nothing was published.`;
   }
 
+  function noticeSignature(note) {
+    return `${noticeTone(note)}|${noticeText(note)}`;
+  }
+
   function noticeTone(note) {
     if (note.kind !== "reapplied") return note.tone;
     return unresolved() > 0 ? "caution" : "success";
@@ -442,6 +451,7 @@ export async function editorView(context, route) {
     else if (draft.outcomeUnknown) items.push(h("div", { class: "notice bad", role: "alert", "data-banner": "unknown", tabindex: "-1" }, h("strong", {}, "Outcome unknown. "), unknownText(), " ", h("button", { type: "button", disabled: setHeld(), onclick: () => reconcile() }, state.busy === "reconcile" ? "Checking…" : "Check again")));
     if (state.failure) items.push(h("div", { class: "notice bad", role: "alert", "data-banner": "failure", tabindex: "-1" }, h("strong", {}, "Problem. "), state.failure.text, leftBehind(state.failure.allocated)));
     if (state.notice) items.push(notice(noticeText(state.notice), noticeTone(state.notice), "notice"));
+    shownNotice = state.notice ? noticeSignature(state.notice) : "";
     mount(slots.banners, ...items);
     if (focus) {
       const target = slots.banners.querySelectorAll(`[data-banner="${focus}"]`)[0];
@@ -461,7 +471,28 @@ export async function editorView(context, route) {
   }
 
   function drawConflicts() {
-    mount(slots.conflicts, draft.conflicts.length > 0 ? conflictPanel({ conflicts: draft.conflicts, currentOf: (c) => currentOf(working(), c), disabled: setHeld(), onChoose, onCombine, onEdit, onReopen }) : null);
+    heldShown = pendingNow();
+    mount(slots.conflicts, draft.conflicts.length > 0 ? conflictPanel({ conflicts: draft.conflicts, currentOf: (c) => currentOf(working(), c), disabled: setHeld(), pending: pendingNow(), onChoose, onCombine, onEdit, onReopen }) : null);
+  }
+
+  function pendingFields() {
+    return Object.keys(draft.invalid).map((key) => {
+      const [kind, symbol, row] = key.split(":");
+      if (kind === "field") return { key, label: "Max visits", symbol: "", target: "max-visits" };
+      if (kind === "body") return { key, label: `${symbol} definition`, symbol, target: "body-edit" };
+      const word = kind === "when" ? "condition" : "name";
+      return { key, label: `${symbol} ${word}, transition ${Number(row) + 1}`, symbol, target: `row-${row}-${kind}` };
+    });
+  }
+
+  function openPending(field) {
+    if (field.symbol) choose(field.symbol, true);
+    const target = byId(field.target);
+    if (target) target.focus();
+  }
+
+  function pendingLinks() {
+    return pendingFields().flatMap((field, index) => [index > 0 ? ", " : null, h("button", { type: "button", class: "link", onclick: () => openPending(field) }, field.label)]);
   }
 
   function drawSummary(focus) {
@@ -473,12 +504,12 @@ export async function editorView(context, route) {
     drawHeader();
     noteInput.disabled = setHeld();
     const publish = h("button", { type: "button", class: "primary", id: "publish", disabled: block !== "", "aria-describedby": "publish-reason", onclick: () => openConfirm() }, "Publish…");
-    mount(slots.changes, h("details", { class: "change-details" }, h("summary", {}, `Your changes (${changes.length + pending})`), changes.length + pending === 0 ? h("p", { class: "muted" }, "No changes yet.") : h("ul", { class: "change-list" }, ...changes.map((c) => h("li", {}, `${c.label} ${c.change}`)), pending > 0 ? h("li", {}, `${pending} ${pending === 1 ? "field holds" : "fields hold"} text that is not valid yet`) : null)));
+    mount(slots.changes, h("details", { class: "change-details" }, h("summary", {}, `Your changes (${changes.length + pending})`), changes.length + pending === 0 ? h("p", { class: "muted" }, "No changes yet.") : h("ul", { class: "change-list" }, ...changes.map((c) => h("li", {}, `${c.label} ${c.change}`)), pending > 0 ? h("li", {}, `${pending} ${pending === 1 ? "field holds" : "fields hold"} text that is not valid yet: `, ...pendingLinks()) : null)));
     mount(
       slots.summary,
       h("p", { class: "validation-status", role: "status", "aria-live": "polite", title: statusText() }, statusText(), " ", state.validation && !state.validation.result.valid && mappedNow().all.length > 0 ? h("button", { type: "button", class: "link", onclick: () => focusFindings() }, "Show the findings") : null, ...unreachableLinks()),
       confirm ? confirm.element : discard ? discard.element : h("div", { class: "actions" }, h("button", { type: "button", id: "validate", disabled: setHeld() || pending > 0, onclick: () => runValidate() }, "Validate"), publish, h("button", { type: "button", id: "discard", disabled: setHeld(), onclick: () => { state.discarding = true; drawSummary("discard"); } }, "Discard draft"), h("button", { type: "button", onclick: () => saveDraft() }, "Download draft")),
-      h("p", { class: "muted", id: "publish-reason" }, block && !state.confirming ? `Publish is held: ${block}` : ""),
+      h("p", { class: "muted", id: "publish-reason" }, block && !state.confirming ? `Publish is held: ${block}` : "", block === INVALID_REASON && !state.confirming ? [" ", ...pendingLinks()] : null),
       state.json ? h("div", {}, h("p", { class: "muted" }, "Your browser did not offer the file. Copy this JSON instead."), h("textarea", { class: "body-edit", readonly: true, rows: "10", "aria-label": "Draft JSON", "data-json": "1" })) : null,
     );
     if (state.json) slots.summary.querySelectorAll('[data-json="1"]')[0].value = state.json;
@@ -521,11 +552,9 @@ export async function editorView(context, route) {
   }
 
   function onChoose(conflict, which) {
-    if (setHeld()) return;
-    const before = draft.working;
+    if (setHeld() || (which === "theirs" && pendingNow())) return;
     conflict.choice = which;
-    draft.working = settle(before, conflict, which);
-    if (which === "theirs") draft.invalid = settleInvalid(draft.invalid, before, draft.working, conflict);
+    draft.working = settle(draft.working, conflict, which);
     bump();
     queueValidate();
     drawGraph();
@@ -539,7 +568,8 @@ export async function editorView(context, route) {
   }
 
   function onCombine(conflict) {
-    if (setHeld()) return;
+    if (setHeld() || pendingNow() || conflict.combined) return;
+    conflict.combined = true;
     const current = currentOf(working(), conflict);
     change(withBody(working(), conflict.key, proposalOf(conflict, current)), { graph: false, panel: true });
     const target = slots.conflicts.querySelectorAll(`[data-conflict="${draft.conflicts.indexOf(conflict)}"]`)[0];
