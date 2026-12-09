@@ -3,7 +3,9 @@ import { countText, countsOf, rowFindings } from "./findings.js";
 import { h, mount } from "./dom.js";
 import { stepForm, toolForm } from "./nodeform.js";
 import { definition, fieldError, setError, toolBadges } from "./parts.js";
-import { builtinsOf, formOffered, stepKindNames, toolFacts } from "./rules.js";
+import { builtinsOf, conditionFacts, dataMembersOf, formOffered, sourcesFor, stepKindNames, toolFacts } from "./rules.js";
+import { conditionForm } from "./shapeforms.js";
+import { fieldHoldsParts, whenParts } from "./shapemodel.js";
 
 function findingItems(found) {
   return found.map((finding) => h("li", { class: finding.group === "lint" ? "finding lint" : "finding warning" }, h("strong", {}, finding.group === "lint" ? "Error " : "Warning "), h("code", {}, finding.code), `: ${finding.message}`));
@@ -46,6 +48,7 @@ const MODES = [
  * @param options.catalogue The catalogue the server published; steps and tools open as a form only when it describes them.
  * @param options.version The blueprint version.
  * @param options.mode The tab's choice of how steps and tools are edited, form or json.
+ * @param options.json The fields and conditions the user switched to JSON in this visit, as step symbol and field, or step symbol and row.
  * @param options.handlers The callbacks that change the draft.
  * @param options.handlers.select Called with a symbol to select.
  * @param options.handlers.onBody Called with the symbol and the edited body text; returns the error text, empty when the text is valid.
@@ -64,9 +67,20 @@ const MODES = [
  * @param options.handlers.onBuiltin Called with the tool symbol and the builtin chosen.
  * @param options.handlers.onPublishedSchema Called with the tool symbol to fill its schema from the builtin.
  * @param options.handlers.onFieldRestore Called with the symbol and a removed body field to bring back with its value.
+ * @param options.handlers.valueOf Returns the value a body field holds in the draft now.
+ * @param options.handlers.whenOf Returns the path and value the condition of a transition row holds now.
+ * @param options.handlers.onFieldJson Called with the symbol, a body field and whether to show the field as JSON.
+ * @param options.handlers.onValue Called with the symbol, a body field, the new value and what to clear and focus.
+ * @param options.handlers.onPart Called with the symbol, a body field, a row, a part, the pending text or undefined, and an id to focus.
+ * @param options.handlers.onRowRemoved Called with the symbol, a body field, the row, the new value and an id to focus.
+ * @param options.handlers.onWhenPath Called with the step symbol, the row and the path text; returns the error text, empty when valid.
+ * @param options.handlers.onWhenEquals Called with the step symbol, the row, the value the condition expects and an id to focus.
+ * @param options.handlers.onWhenText Called with the step symbol, the row and the pending text of the value, or undefined.
+ * @param options.handlers.onWhenJson Called with the step symbol, the row and whether to show the condition as JSON.
  */
-export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, removed, catalogue, version, mode, handlers }) {
+export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, removed, catalogue, version, mode, json, handlers }) {
   const symbol = entry.symbol;
+  const shapes = { catalogue, json, members: dataMembersOf(catalogue, model.members), sources: (field) => sourcesFor(catalogue, version, field, { scripted: Boolean(entry.codes) && entry.codes.length > 0, handler: symbol === model.exception }) };
   const own = h("ul", { class: "finding-list" });
   const rowSlots = [];
   const chipSlot = h("ul", { class: "chips-list" });
@@ -76,7 +90,10 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
   let modeButton = null;
   let modeHint = null;
 
+  let root = null;
+
   function refreshHold(pending) {
+    if (root) for (const control of root.querySelectorAll("button")) if (control.getAttribute("data-switch")) control.disabled = disabled || fieldHoldsParts(pending, symbol, control.getAttribute("data-switch"));
     if (!modeButton) return;
     const held = nodeHoldsPending(pending, symbol);
     modeButton.disabled = disabled || held;
@@ -130,11 +147,19 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
       pick.value = mode;
       const detail = [];
       if (mode === "when") {
-        const whenText = pendingWhen !== undefined ? pendingWhen : JSON.stringify(row.when);
-        const whenError = fieldError(`row-${index}-when-error`, pendingWhen !== undefined ? parseWhen(pendingWhen).error || "" : "");
-        const when = h("input", { type: "text", id: `row-${index}-when`, "data-focus": `row-${index}-when`, autocomplete: "off", spellcheck: "false", placeholder: '{"path": "kind", "equals": "reply"}', disabled, "aria-describedby": `row-${index}-when-error`, oninput: () => setError(whenError, handlers.onWhen(symbol, index, when.value)) });
-        when.value = whenText;
-        detail.push(h("label", { for: `row-${index}-when` }, "Condition (JSON)"), when, whenError);
+        const typedWhen = whenParts(row, pendingWhen);
+        const pendingEquals = invalid[`whenvalue:${symbol}:${index}`];
+        const words = conditionFacts(catalogue, version);
+        if (words && typedWhen.ok && !json.has(`${symbol}:${index}`)) {
+          const pathError = pendingWhen !== undefined && pendingWhen.trim() !== "" ? parseWhen(pendingWhen).error || "" : "";
+          detail.push(conditionForm({ symbol, index, path: typedWhen.path, equals: typedWhen.equals, pathError, pending: pendingEquals, words, disabled, handlers }), h("button", { type: "button", id: `row-${index}-when-switch`, "data-focus": `row-${index}-when-switch`, disabled: disabled || pendingEquals !== undefined, "aria-label": `Edit condition ${index + 1} as JSON`, onclick: () => handlers.onWhenJson(symbol, index, true) }, "Edit as JSON"));
+        } else {
+          const whenText = pendingWhen !== undefined ? pendingWhen : JSON.stringify(row.when);
+          const whenError = fieldError(`row-${index}-when-error`, pendingWhen !== undefined ? parseWhen(pendingWhen).error || "" : "");
+          const when = h("input", { type: "text", id: `row-${index}-when`, "data-focus": `row-${index}-when`, autocomplete: "off", spellcheck: "false", placeholder: '{"path": "kind", "equals": "reply"}', disabled, "aria-describedby": `row-${index}-when-error`, oninput: () => setError(whenError, handlers.onWhen(symbol, index, when.value)) });
+          when.value = whenText;
+          detail.push(h("label", { for: `row-${index}-when` }, "Condition (JSON)"), when, whenError, words && typedWhen.ok ? h("button", { type: "button", id: `row-${index}-when-switch`, "data-focus": `row-${index}-when-switch`, disabled, "aria-label": `Edit condition ${index + 1} as a form`, onclick: () => handlers.onWhenJson(symbol, index, false) }, "Edit as form") : null);
+        }
       } else if (mode === "name") {
         const pendingName = invalid[`name:${symbol}:${index}`];
         const nameError = fieldError(`row-${index}-name-error`, pendingName !== undefined ? parseName(pendingName).error || "" : "");
@@ -174,7 +199,7 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
     parts.push(h("div", { class: "mode-switch" }, modeButton, modeHint));
   }
   if (shownMode === "form") {
-    parts.push(entry.type === "process-step" ? stepForm({ entry, catalogue, version, kinds: stepKindNames(catalogue, version), invalid, removed, disabled, handlers }) : toolForm({ entry, catalogue, builtins: builtinsOf(catalogue, version), invalid, removed, disabled, handlers }));
+    parts.push(entry.type === "process-step" ? stepForm({ entry, catalogue, version, kinds: stepKindNames(catalogue, version), shapes, invalid, removed, disabled, handlers }) : toolForm({ entry, catalogue, builtins: builtinsOf(catalogue, version), shapes, invalid, removed, disabled, handlers }));
   } else {
     const pendingBody = invalid[`body:${symbol}`];
     const bodyError = fieldError("body-error", pendingBody !== undefined ? parseBody(entry.body, pendingBody, entry.type).error || "" : "");
@@ -185,6 +210,7 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
   parts.push(h("h3", {}, "Findings"), own);
 
   const element = h("div", { class: "panel edit-panel", "aria-live": "polite" }, ...parts);
+  root = element;
   refreshFindings(mapped);
   return { element, refreshFindings, refreshHold, fit: () => { if (body) grow(body); } };
 }

@@ -10,12 +10,14 @@ const { editorView } = await import("../static/js/editor.js");
 const { createDraftStore } = await import("../static/js/draftstore.js");
 const { createModeStore } = await import("../static/js/editmode.js");
 const { createTokenStore } = await import("../static/js/token.js");
-const { builtinsOf, formOffered, memoryNotAllowed, stepFieldPlan, stepKindNames, toolFacts } = await import("../static/js/rules.js");
+const { builtinsOf, formOffered, stepFieldPlan, stepKindNames, toolFacts, toolFieldBlocked } = await import("../static/js/rules.js");
 const { processView } = await import("../static/js/views.js");
 const { gangolfRevision } = await import("./fixtures.mjs");
 
 const served = JSON.parse(readFileSync(fileURLToPath(new URL("./catalogue.json", import.meta.url)), "utf8"));
-const catalogue = { ...served };
+const legacyKeys = ["stepKinds", "builtinTools", "declarationTypes", "limits"];
+const catalogue = Object.fromEntries(legacyKeys.map((key) => [key, served[key]]));
+const kindTexts = catalogue.stepKinds["2"].map((entry) => `${entry.kind}: ${entry.description}`);
 const text = (node) => node.textContent;
 const byId = (root, id) => findAll(root, (n) => n.getAttribute("id") === id)[0];
 const button = (root, label) => findAll(root, (n) => n.tag === "button" && text(n) === label)[0];
@@ -142,7 +144,7 @@ test("a step opens as a form with its kind and fields, and opening it writes not
   const env = await open();
   assert.equal(byId(env.view, "body-edit"), undefined, "the form replaces the JSON area");
   assert.equal(byId(env.view, "node-kind").value, "judgement");
-  assert.deepEqual(optionTexts(env.view, "node-kind"), ["code", "action", "judgement", "return"]);
+  assert.deepEqual(optionTexts(env.view, "node-kind"), kindTexts);
   for (const field of ["context", "exports"]) assert.ok(byId(env.view, `nf-${field}`), `${field} is a field of the form`);
   assert.deepEqual(JSON.parse(byId(env.view, "nf-exports").value), nodeOf(gangolfRevision().blueprint, "assess_situation").body.exports);
   assert.equal(env.store.load(3), null, "no draft was stored");
@@ -298,7 +300,7 @@ test("a step of a kind the catalogue does not list shows every field as an other
   nodeOf(revision.blueprint, "assess_situation").body.kind = "mystery";
   const env = await open({ revision });
   assert.equal(byId(env.view, "node-kind").value, "mystery");
-  assert.deepEqual(optionTexts(env.view, "node-kind"), ["mystery", "code", "action", "judgement", "return"]);
+  assert.deepEqual(optionTexts(env.view, "node-kind"), ["mystery", ...kindTexts]);
   assert.ok(headings(env.view).includes("Other fields"));
   assert.equal(headings(env.view).includes("Add field"), false);
   assert.ok(byId(env.view, "nf-context") && byId(env.view, "nf-exports"));
@@ -323,9 +325,10 @@ test("a tool opens as a form with its builtin, description and warning badges, a
   assert.equal(byId(env.view, "nf-builtin").value, "memorize");
   assert.equal(byId(env.view, "nf-name").value, "read_node");
   assert.match(text(findAll(env.view, (n) => n.classes.has("builtin-note"))[0]), /Write a memory node under the authored root and anchor\.\s+effectful/);
-  assert.ok(optionTexts(env.view, "nf-builtin").includes("memorize (effectful)"));
-  assert.ok(optionTexts(env.view, "nf-builtin").includes("ask (needs caller)"));
-  assert.ok(optionTexts(env.view, "nf-builtin").includes("call_process (operator only)"));
+  const labelled = (name, flag) => { const tool = catalogue.builtinTools.find((t) => t.name === name); return `${name}: ${tool.description} (${flag})`; };
+  assert.ok(optionTexts(env.view, "nf-builtin").includes(labelled("memorize", "effectful")));
+  assert.ok(optionTexts(env.view, "nf-builtin").includes(labelled("ask", "needs caller")));
+  assert.ok(optionTexts(env.view, "nf-builtin").includes(labelled("call_process", "operator only")));
   choose(env.view, "nf-builtin", "ask");
   const body = nodeOf(workingOf(env), "read").body;
   assert.deepEqual({ ...body, builtin: undefined }, { ...nodeOf(revision.blueprint, "read").body, builtin: undefined }, "only the builtin changed");
@@ -643,15 +646,16 @@ test("any selected node, a step included, points to the banner while the loader 
   assert.doesNotMatch(text(panelOf(valid.view)), /The validator rejected/);
 });
 
-test("the memory field is placed by the loader's own test: a known builtin other than memorize and a value that is not null", () => {
+test("a tool field is placed by the catalogue's list for the builtin and the loader's own test: forbidden and not null", () => {
   const body = (builtin, memory) => ({ builtin, ...(memory === undefined ? {} : { memory }) });
-  assert.equal(memoryNotAllowed(catalogue, body("recall", { type: "x" })), true);
-  assert.equal(memoryNotAllowed(catalogue, body("recall", null)), false, "null loads");
-  assert.equal(memoryNotAllowed(catalogue, body("recall")), false, "an absent field has no value to place");
-  assert.equal(memoryNotAllowed(catalogue, body("memorize", { type: "x" })), false);
-  assert.equal(memoryNotAllowed(catalogue, body("", { type: "x" })), false, "no builtin, no verdict");
-  assert.equal(memoryNotAllowed(catalogue, body("no_such", { type: "x" })), false, "an unknown builtin, no verdict");
-  assert.equal(memoryNotAllowed(null, body("recall", { type: "x" })), false);
+  assert.equal(toolFieldBlocked(catalogue, body("recall", { type: "x" }), "memory"), true);
+  assert.equal(toolFieldBlocked(catalogue, body("recall", null), "memory"), false, "null loads");
+  assert.equal(toolFieldBlocked(catalogue, body("recall"), "memory"), false, "an absent field has no value to place");
+  assert.equal(toolFieldBlocked(catalogue, body("memorize", { type: "x" }), "memory"), false);
+  assert.equal(toolFieldBlocked(catalogue, body("", { type: "x" }), "memory"), false, "no builtin, no verdict");
+  assert.equal(toolFieldBlocked(catalogue, body("no_such", { type: "x" }), "memory"), false, "an unknown builtin, no verdict");
+  assert.equal(toolFieldBlocked(null, body("recall", { type: "x" }), "memory"), false);
+  assert.equal(toolFieldBlocked(catalogue, body("recall", { type: "x" }), "schema"), false, "only a field the catalogue forbids is placed");
 });
 
 test("every pending field key gives a correct label and a control that takes focus, whatever the field name holds", async () => {

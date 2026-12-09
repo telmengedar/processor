@@ -1,3 +1,5 @@
+import { nodeHoldsParts } from "./shapemodel.js";
+
 const STEP_TYPE = "process-step";
 const PARTS = new Set(["nodes", "edges"]);
 
@@ -195,7 +197,7 @@ export function pendingFieldsOf(invalid, symbol) {
  * @param symbol The node symbol.
  */
 export function nodeHoldsPending(invalid, symbol) {
-  return invalid[`body:${symbol}`] !== undefined || pendingFieldsOf(invalid, symbol).length > 0;
+  return invalid[`body:${symbol}`] !== undefined || pendingFieldsOf(invalid, symbol).length > 0 || nodeHoldsParts(invalid, symbol);
 }
 
 /**
@@ -206,7 +208,7 @@ export function nodeHoldsPending(invalid, symbol) {
  */
 export function bodyMode(invalid, symbol, preferred) {
   if (invalid[`body:${symbol}`] !== undefined) return "json";
-  if (pendingFieldsOf(invalid, symbol).length > 0) return "form";
+  if (pendingFieldsOf(invalid, symbol).length > 0 || nodeHoldsParts(invalid, symbol)) return "form";
   return preferred;
 }
 
@@ -380,7 +382,7 @@ export function parseMaxVisits(text, { low, high }) {
  */
 export function shiftInvalid(invalid, symbol, removed) {
   const next = {};
-  const prefixes = [`when:${symbol}:`, `name:${symbol}:`];
+  const prefixes = [`when:${symbol}:`, `name:${symbol}:`, `whenvalue:${symbol}:`];
   for (const [key, text] of Object.entries(invalid)) {
     const prefix = prefixes.find((p) => key.startsWith(p));
     if (!prefix) {

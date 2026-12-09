@@ -76,14 +76,103 @@ export function formOffered(catalogue, version, type) {
 }
 
 /**
- * Tells where the memory field of a tool is placed: not allowed when it holds a value other than null and the tool names a builtin the catalogue knows other than memorize, the loader's own test.
- * It only places the field and never judges the draft; the server is the only judge.
+ * Tells which fields the builtin a tool names requires and forbids, from the catalogue's own list for that builtin.
+ * Returns null when the catalogue is absent or the body names no builtin it knows, so no placement is known.
+ * It only places fields and never judges the draft; the server is the only judge.
  * @param catalogue The catalogue the server published.
  * @param body The body of a tool member.
  */
-export function memoryNotAllowed(catalogue, body) {
+export function toolFieldPlan(catalogue, body) {
   const facts = toolFacts(catalogue, body);
-  return facts !== null && facts.builtin.name !== "memorize" && body.memory !== undefined && body.memory !== null;
+  if (facts === null) return null;
+  return { required: facts.builtin.required || [], forbidden: facts.builtin.forbidden || [] };
+}
+
+/**
+ * Tells whether a tool field is placed under "not allowed": the builtin forbids it and the body holds a value other than null, which is the loader's own test.
+ * @param catalogue The catalogue the server published.
+ * @param body The body of a tool member.
+ * @param field The tool body field.
+ */
+export function toolFieldBlocked(catalogue, body, field) {
+  const plan = toolFieldPlan(catalogue, body);
+  return plan !== null && plan.forbidden.includes(field) && body[field] !== undefined && body[field] !== null;
+}
+
+/**
+ * Describes a step kind in one sentence, or returns an empty text when the catalogue has none.
+ * @param catalogue The catalogue the server published.
+ * @param version The blueprint version.
+ * @param kind The step kind.
+ */
+export function kindDescription(catalogue, version, kind) {
+  const found = kindsOf(catalogue, version);
+  const entry = found ? found.find((candidate) => candidate.kind === kind) : null;
+  return entry && typeof entry.description === "string" ? entry.description : "";
+}
+
+/**
+ * Names the shape and the description the catalogue gives one body field of a step or a tool, or null when it says nothing about it.
+ * @param catalogue The catalogue the server published.
+ * @param owner Step or tool.
+ * @param field The body field.
+ */
+export function fieldFacts(catalogue, owner, field) {
+  const list = catalogue && catalogue.fieldShapes ? catalogue.fieldShapes[owner] : null;
+  const entry = Array.isArray(list) ? list.find((candidate) => candidate.field === field) : null;
+  return entry ? { shape: entry.shape, description: entry.description } : null;
+}
+
+/**
+ * Lists the binding sources the catalogue marks legal in a body field of a step: the exception source only on the exception handler, the local source only on a step with code.
+ * Returns null when the catalogue lists no sources for the version.
+ * @param catalogue The catalogue the server published.
+ * @param version The blueprint version.
+ * @param field The step body field.
+ * @param where The step: whether it has step code and whether it is the exception handler.
+ * @param where.scripted Whether the step has a code member.
+ * @param where.handler Whether the step is the exception handler.
+ */
+export function sourcesFor(catalogue, version, field, { scripted, handler }) {
+  const table = catalogue && catalogue.bindingSources ? catalogue.bindingSources[String(version)] : null;
+  if (!Array.isArray(table)) return null;
+  return table.filter((entry) => entry.fields.includes(field) && (!entry.scriptedOnly || scripted) && (!entry.handlerOnly || handler)).map((entry) => ({ source: entry.source, where: entry.where }));
+}
+
+/**
+ * Lists the data members of a draft: the members whose type the catalogue has no behaviour for, which a context item or a memory target may name.
+ * Returns null when the catalogue lists no member types.
+ * @param catalogue The catalogue the server published.
+ * @param members The non-step members of the model.
+ */
+export function dataMembersOf(catalogue, members) {
+  const known = catalogue && Array.isArray(catalogue.memberTypes) ? catalogue.memberTypes.map((entry) => entry.type) : null;
+  if (!known || !catalogue.dataMembers) return null;
+  const excluded = catalogue.dataMembers.excluded || [];
+  return members.filter((member) => !known.includes(member.type) && !excluded.includes(member.type));
+}
+
+/**
+ * Describes the two parts of a transition condition as the catalogue words them, or returns null when it says nothing about conditions for the version.
+ * @param catalogue The catalogue the server published.
+ * @param version The blueprint version.
+ */
+export function conditionFacts(catalogue, version) {
+  const rules = catalogue && catalogue.transitionRules ? catalogue.transitionRules[String(version)] : null;
+  const condition = rules && rules.condition ? rules.condition : null;
+  return condition && typeof condition.path === "string" && typeof condition.equals === "string" ? { path: condition.path, equals: condition.equals } : null;
+}
+
+const ROLE_WORDS = { prompt: "prompt template", tool: "tool", code: "step code" };
+
+/**
+ * Lists what a step of a kind needs attached, from the catalogue's reference rules: the role, a word for it and the least number it takes.
+ * @param catalogue The catalogue the server published.
+ * @param kind The step kind.
+ */
+export function referenceNeeds(catalogue, kind) {
+  const rules = catalogue && Array.isArray(catalogue.referenceRules) ? catalogue.referenceRules : [];
+  return rules.flatMap((rule) => rule.targets.filter((target) => target.kind === kind && target.min > 0).map((target) => ({ role: rule.role, word: ROLE_WORDS[rule.role] || rule.role, min: target.min })));
 }
 
 /**

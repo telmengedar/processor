@@ -1,4 +1,97 @@
 {
+  "bindingSources": {
+    "1": [
+      {
+        "fields": [
+          "input",
+          "output",
+          "context"
+        ],
+        "handlerOnly": false,
+        "scriptedOnly": false,
+        "source": "input",
+        "where": "any step binding"
+      },
+      {
+        "fields": [
+          "input",
+          "output",
+          "context"
+        ],
+        "handlerOnly": false,
+        "scriptedOnly": false,
+        "source": "state",
+        "where": "any step binding"
+      }
+    ],
+    "2": [
+      {
+        "fields": [
+          "input",
+          "output",
+          "context",
+          "exports"
+        ],
+        "handlerOnly": false,
+        "scriptedOnly": false,
+        "source": "argument",
+        "where": "any step binding"
+      },
+      {
+        "fields": [
+          "input",
+          "output",
+          "context",
+          "exports"
+        ],
+        "handlerOnly": false,
+        "scriptedOnly": false,
+        "source": "transport",
+        "where": "any step binding"
+      },
+      {
+        "fields": [
+          "input",
+          "output",
+          "context",
+          "exports"
+        ],
+        "handlerOnly": false,
+        "scriptedOnly": false,
+        "source": "receipt",
+        "where": "any step binding"
+      },
+      {
+        "fields": [
+          "exports"
+        ],
+        "handlerOnly": false,
+        "scriptedOnly": false,
+        "source": "result",
+        "where": "step exports only"
+      },
+      {
+        "fields": [
+          "exports"
+        ],
+        "handlerOnly": false,
+        "scriptedOnly": true,
+        "source": "local",
+        "where": "scripted step exports only"
+      },
+      {
+        "fields": [
+          "input",
+          "output",
+          "exports"
+        ],
+        "handlerOnly": true,
+        "scriptedOnly": false,
+        "source": "exception",
+        "where": "exception handler step only"
+      }
+    ]
+  },
   "builtinTools": [
     {
       "description": "Read one memory node by id.",
@@ -158,6 +251,13 @@
       ]
     }
   ],
+  "dataMembers": {
+    "body": "text",
+    "description": "Any other member type is data a step may name in its context or a tool in its memory target; its body is text.",
+    "excluded": [
+      "process"
+    ]
+  },
   "declarationTypes": [
     "string",
     "number",
@@ -167,6 +267,87 @@
     "array",
     "nodeRef"
   ],
+  "fieldShapes": {
+    "step": [
+      {
+        "description": "The definition version the step belongs to.",
+        "field": "version",
+        "shape": "locked"
+      },
+      {
+        "description": "The step's name inside the definition, unique among steps.",
+        "field": "key",
+        "shape": "locked"
+      },
+      {
+        "description": "Which kind of step this is; it decides which fields apply.",
+        "field": "kind",
+        "shape": "step-kind"
+      },
+      {
+        "description": "The value the step works on, a binding or a literal; an object maps names to such values.",
+        "field": "input",
+        "shape": "binding-value"
+      },
+      {
+        "description": "What a return step answers with, one value per declared output.",
+        "field": "output",
+        "shape": "binding-map"
+      },
+      {
+        "description": "Values the step adds to the transport for later steps.",
+        "field": "exports",
+        "shape": "binding-map"
+      },
+      {
+        "description": "What a judgement is shown besides its input: named nodes and values.",
+        "field": "context",
+        "shape": "context-list"
+      },
+      {
+        "description": "The model a judgement uses instead of the default.",
+        "field": "model",
+        "shape": "model-name"
+      },
+      {
+        "description": "How hard a judgement thinks: off, on, or a named level.",
+        "field": "thinking",
+        "shape": "thinking"
+      }
+    ],
+    "tool": [
+      {
+        "description": "The definition version the tool belongs to.",
+        "field": "version",
+        "shape": "locked"
+      },
+      {
+        "description": "The name the model sees for the tool.",
+        "field": "name",
+        "shape": "text"
+      },
+      {
+        "description": "What the tool does, as the model reads it.",
+        "field": "description",
+        "shape": "text"
+      },
+      {
+        "description": "The JSON Schema of the arguments the tool takes.",
+        "field": "schema",
+        "shape": "json-schema"
+      },
+      {
+        "description": "The native tool this tool runs.",
+        "field": "builtin",
+        "shape": "builtin-name"
+      },
+      {
+        "description": "Where a memorize tool writes: root, anchor, node type and optional access.",
+        "field": "memory",
+        "shape": "memory-target"
+      }
+    ]
+  },
   "limits": {
     "contextBytes": 32768,
     "definitionBytes": 1048576,
@@ -177,6 +358,81 @@
     "maxVisitsLow": 1,
     "members": 128
   },
+  "memberTypes": [
+    {
+      "body": "json",
+      "description": "A step of the process.",
+      "type": "process-step"
+    },
+    {
+      "body": "json",
+      "description": "A tool a step runs or a judgement may offer.",
+      "type": "process-tool"
+    },
+    {
+      "body": "text",
+      "description": "The prompt of a judgement, with placeholders for its context.",
+      "type": "process-prompt-template"
+    },
+    {
+      "body": "text",
+      "description": "The code a step runs.",
+      "type": "process-step-code"
+    }
+  ],
+  "referenceRules": [
+    {
+      "member": "process-prompt-template",
+      "role": "prompt",
+      "targets": [
+        {
+          "kind": "judgement",
+          "max": 1,
+          "min": 1
+        }
+      ]
+    },
+    {
+      "member": "process-tool",
+      "role": "tool",
+      "targets": [
+        {
+          "kind": "action",
+          "max": 1,
+          "min": 1
+        },
+        {
+          "constraint": "tool names are distinct and none is the execute_selected_tool builtin",
+          "kind": "judgement",
+          "min": 0
+        }
+      ]
+    },
+    {
+      "member": "process-step-code",
+      "role": "code",
+      "targets": [
+        {
+          "constraint": "the step's input is an object without a result key",
+          "kind": "code",
+          "max": 1,
+          "min": 1
+        },
+        {
+          "constraint": "the step's input is an object without a result key",
+          "kind": "action",
+          "max": 1,
+          "min": 0
+        },
+        {
+          "constraint": "the step's input is an object without a result key",
+          "kind": "judgement",
+          "max": 1,
+          "min": 0
+        }
+      ]
+    }
+  ],
   "stepKinds": {
     "1": [
       {
@@ -287,5 +543,77 @@
         ]
       }
     ]
+  },
+  "transitionRules": {
+    "1": {
+      "condition": {
+        "equals": "The value the result at that path must equal.",
+        "path": "Dotted keys into the step's result."
+      },
+      "kinds": [
+        {
+          "kind": "action",
+          "min": 1,
+          "minWithCode": 1
+        },
+        {
+          "kind": "judgement",
+          "min": 1,
+          "minWithCode": 1
+        },
+        {
+          "kind": "return",
+          "max": 0,
+          "min": 0,
+          "minWithCode": 0
+        }
+      ],
+      "maxDefaults": 1,
+      "selectorsWithCode": [],
+      "selectorsWithoutCode": [
+        "when",
+        "default"
+      ],
+      "uniqueNames": true
+    },
+    "2": {
+      "condition": {
+        "equals": "The value the result at that path must equal.",
+        "path": "Dotted keys into the step's result."
+      },
+      "kinds": [
+        {
+          "kind": "code",
+          "min": 1,
+          "minWithCode": 0
+        },
+        {
+          "kind": "action",
+          "min": 1,
+          "minWithCode": 0
+        },
+        {
+          "kind": "judgement",
+          "min": 1,
+          "minWithCode": 0
+        },
+        {
+          "kind": "return",
+          "max": 0,
+          "min": 0,
+          "minWithCode": 0
+        }
+      ],
+      "maxDefaults": 1,
+      "selectorsWithCode": [
+        "name",
+        "default"
+      ],
+      "selectorsWithoutCode": [
+        "when",
+        "default"
+      ],
+      "uniqueNames": true
+    }
   }
 }

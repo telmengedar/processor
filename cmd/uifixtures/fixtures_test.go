@@ -813,7 +813,7 @@ func TestTheUICatalogueFixtureEqualsWhatTheEngineServesForTheFieldsTheFormsRead(
 	}
 	const path = "../../internal/server/ui/jstest/catalogue.json"
 	read := map[string]any{}
-	for _, name := range []string{"stepKinds", "builtinTools", "declarationTypes", "limits"} {
+	for _, name := range []string{"stepKinds", "builtinTools", "declarationTypes", "limits", "bindingSources", "fieldShapes", "referenceRules", "memberTypes", "dataMembers", "transitionRules"} {
 		read[name] = live[name]
 	}
 	if os.Getenv("UIFIXTURES_UPDATE") != "" {
