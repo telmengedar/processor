@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"time"
 
 	"github.com/telmengedar/processor/internal/boot"
 	"github.com/telmengedar/processor/internal/condense"
@@ -135,13 +137,17 @@ func Fill(cfg boot.ModelConfig, graph condense.GraphPort, logger *slog.Logger) (
 	return fill.New(graph, model, nil, logger), nil
 }
 
-// Model builds the model port that cfg's protocol names, sending sampling with every call.
-func Model(cfg boot.ModelConfig, sampling loop.Sampling) (loop.ModelPort, error) {
+// Model builds the model port that cfg's protocol names, sending sampling with every call and cutting a call at timeout, or at the adapter's own bound where timeout is zero.
+func Model(cfg boot.ModelConfig, sampling loop.Sampling, timeout time.Duration) (loop.ModelPort, error) {
+	var client *http.Client
+	if timeout > 0 {
+		client = &http.Client{Timeout: timeout}
+	}
 	switch cfg.Protocol {
 	case boot.ProtocolOpenAICompat:
-		return openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, nil), nil
+		return openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, client), nil
 	case boot.ProtocolOllama:
-		return ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, nil), nil
+		return ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, client), nil
 	}
 	return nil, fmt.Errorf("model protocol %q has no adapter in this binary", cfg.Protocol)
 }

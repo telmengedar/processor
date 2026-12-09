@@ -56,7 +56,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 	state := map[string]any{}
 	var transport *transportRuntime
 	if s.Definition.Version == 2 {
-		transport = &transportRuntime{data: map[string]any{}}
+		transport = &transportRuntime{data: map[string]any{}, bound: e.ContextBytes}
 	}
 	current := s.Definition.Entry
 	calls, dispatches := 0, 0

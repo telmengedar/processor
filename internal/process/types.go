@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/loop"
@@ -240,6 +241,10 @@ type Engine struct {
 	Graph    Graph
 	Model    completion.Model
 	Python   Python
+	// ContextBytes overrides the byte ceiling on a v2 judgement's rendered messages with the transport, and on the transport itself; zero leaves MaxContextBytes.
+	ContextBytes int
+	// RunBound overrides the deadline of one run; zero leaves the server's default.
+	RunBound time.Duration
 }
 
 type selectedCall struct {

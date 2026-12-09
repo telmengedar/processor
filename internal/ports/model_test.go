@@ -15,7 +15,7 @@ func TestTheModelPortBuildsTheOpenAICompatAdapterForTheOpenAICompatProtocol(t *t
 
 	cfg := boot.ModelConfig{Protocol: boot.ProtocolOpenAICompat, URL: "http://model.invalid/v1", ID: "m"}
 
-	model, err := Model(cfg, loop.Sampling{})
+	model, err := Model(cfg, loop.Sampling{}, 0)
 	if err != nil {
 		t.Fatalf("building the model port failed: %v", err)
 	}
@@ -29,7 +29,7 @@ func TestTheModelPortBuildsTheOllamaAdapterForTheOllamaProtocol(t *testing.T) {
 
 	cfg := boot.ModelConfig{Protocol: boot.ProtocolOllama, URL: "http://model.invalid", ID: "m"}
 
-	model, err := Model(cfg, loop.Sampling{})
+	model, err := Model(cfg, loop.Sampling{}, 0)
 	if err != nil {
 		t.Fatalf("building the model port failed: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestTheModelPortRefusesToGuessAnAdapterForAProtocolItDoesNotImplement(t *te
 
 	cfg := boot.ModelConfig{Protocol: "responses", URL: "http://model.invalid", ID: "m"}
 
-	model, err := Model(cfg, loop.Sampling{})
+	model, err := Model(cfg, loop.Sampling{}, 0)
 	if err == nil {
 		t.Fatalf("the model port came back as %T with no error for a protocol it has no adapter for, want a refusal rather than a defaulted adapter", model)
 	}
