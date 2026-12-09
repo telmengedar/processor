@@ -85,3 +85,23 @@ export function memoryNotAllowed(catalogue, body) {
   const facts = toolFacts(catalogue, body);
   return facts !== null && facts.builtin.name !== "memorize" && body.memory !== undefined && body.memory !== null;
 }
+
+/**
+ * Lists the types the catalogue offers for an input or output declaration, or null when the catalogue lists none.
+ * @param catalogue The catalogue the server published.
+ */
+export function declarationTypesOf(catalogue) {
+  const types = catalogue && Array.isArray(catalogue.declarationTypes) ? catalogue.declarationTypes : null;
+  return types && types.length > 0 ? types : null;
+}
+
+/** The declaration type that names a node of a given node type, the only one that carries a node type. */
+export const NODE_REF = "nodeRef";
+
+/**
+ * Picks the type a new declaration starts with: string when the catalogue offers it, otherwise the first type listed.
+ * @param types The declaration types the catalogue offers.
+ */
+export function defaultDeclarationType(types) {
+  return types.includes("string") ? "string" : types[0];
+}
