@@ -140,6 +140,7 @@
   "stepKinds": {
     "1": [
       {
+        "description": "Runs one tool and passes its result on.",
         "forbidden": [
           "prompt",
           "output",
@@ -155,6 +156,7 @@
         ]
       },
       {
+        "description": "Asks the model to decide, optionally offering tools, and answers with the decision.",
         "forbidden": [
           "tool",
           "output",
@@ -168,6 +170,7 @@
         ]
       },
       {
+        "description": "Ends the run and answers with the declared outputs.",
         "forbidden": [
           "tool",
           "prompt",
@@ -186,6 +189,7 @@
     ],
     "2": [
       {
+        "description": "Runs the step's code member on its input and exports what the code returns.",
         "forbidden": [
           "tool",
           "prompt",
@@ -201,6 +205,7 @@
         ]
       },
       {
+        "description": "Runs one tool and passes its result on.",
         "forbidden": [
           "tool",
           "prompt",
@@ -214,6 +219,7 @@
         "required": []
       },
       {
+        "description": "Asks the model to decide, optionally offering tools, and answers with the decision.",
         "forbidden": [
           "tool",
           "prompt",
@@ -224,6 +230,7 @@
         "required": []
       },
       {
+        "description": "Ends the run and answers with the declared outputs.",
         "forbidden": [
           "tool",
           "prompt",
