@@ -371,12 +371,12 @@ export async function editorView(context, route) {
   function unreachableLinks() {
     const names = state.validation && !outdated() && !state.validation.result.valid ? unreachableNow(mappedNow()) : [];
     if (names.length === 0) return [];
-    return [" Not reachable from the entry: ", ...names.flatMap((symbol, index) => [index > 0 ? ", " : null, h("button", { type: "button", class: "link", onclick: () => choose(symbol, true, true) }, symbol)])];
+    return [" Not reachable from the entry: ", ...names.flatMap((symbol, index) => [index > 0 ? ", " : null, h("button", { type: "button", class: "link", onclick: () => choose(symbol, true, "panel") }, symbol)])];
   }
 
   function drawFindings(quiet) {
     const mapped = mappedNow();
-    mount(slots.findings, findingsBlock({ mapped, outdated: outdated(), unreachable: unreachableNow(mapped), onSelect: (symbol) => choose(symbol, true, true) }));
+    mount(slots.findings, findingsBlock({ mapped, outdated: outdated(), unreachable: unreachableNow(mapped), onSelect: (symbol) => choose(symbol, true, "panel") }));
     if (panel) panel.refreshFindings(mapped);
     if (drawn) drawn.setFindings(countsMap());
     if (!quiet) drawList();
@@ -393,8 +393,6 @@ export async function editorView(context, route) {
     const entry = model.bySymbol.get(state.selected);
     if (entry && entry.isStep) drawn.reveal(state.selected);
     if (focus === "panel" && panel) panel.element.querySelector("h2").focus({ preventScroll: true });
-    else if (focus && entry && entry.isStep) drawn.focusStep(state.selected);
-    else if (focus && panel) panel.element.querySelector("h2").focus({ preventScroll: true });
   }
 
   function notice(text, tone, name) {
