@@ -110,6 +110,16 @@ test("the process list names each loop and marks only the current revision, in t
   assert.deepEqual(loopLinks, [["Gangolf chat"], ["Gangolf chat"], ["Gangolf chat"], []]);
 });
 
+test("the process list has no unlabelled column and marks an operator-managed process beside its name", async () => {
+  const view = await listing([], [{ ...processes[0], operatorManaged: true }, processes[3]]);
+  const heads = findAll(view, (n) => n.tag === "th").map(text);
+  assert.deepEqual(heads, ["Name", "Id", "Created", "Loop"]);
+  const rows = rowsOf(view);
+  assert.equal(rows.length, 2, "the scenario happened: two rows rendered");
+  assert.deepEqual(rows.map((row) => findAll(row, (n) => n.tag === "td").length), [4, 4]);
+  assert.deepEqual(rows.map((row) => text(findAll(row, (n) => n.tag === "td")[0])), ["newest operator-managed", "free"]);
+});
+
 test("the process list reads the loop list once, and falls back to ids and no mark when it cannot", async () => {
   let reads = 0;
   const counted = { loops: async () => (reads++, { loops: [{ id: 3, name: "Gangolf chat", current: { id: 7 } }] }), processes: async () => ({ processes }) };
