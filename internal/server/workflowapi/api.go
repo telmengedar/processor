@@ -31,6 +31,7 @@ func New(token string, reader *workflow.Reader, runs *workflow.Runs, loops *work
 	mux.HandleFunc("GET /workflow/catalogue", a.serve(catalogue))
 	mux.HandleFunc("GET /workflow/processes", a.serve(a.processes))
 	mux.HandleFunc("GET /workflow/processes/{id}", a.serve(a.process))
+	mux.HandleFunc("PUT /workflow/processes/{id}/layout", a.serve(a.layout))
 	mux.HandleFunc("POST /workflow/validate", a.serve(validate))
 	mux.HandleFunc("GET /workflow/loops", a.serve(a.listLoops))
 	mux.HandleFunc("POST /workflow/loops", a.serve(a.createLoop))

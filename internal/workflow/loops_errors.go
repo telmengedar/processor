@@ -50,6 +50,13 @@ type Invalid struct{ Validation Validation }
 
 func (e *Invalid) Error() string { return "the blueprint is not valid" }
 
+// UnknownSymbol reports a layout position for a symbol the revision does not have.
+type UnknownSymbol struct{ Symbol string }
+
+func (e *UnknownSymbol) Error() string {
+	return fmt.Sprintf("the revision has no member with symbol %q", e.Symbol)
+}
+
 // Rejected reports a well-formed request the loop cannot honour.
 type Rejected struct{ Message string }
 
