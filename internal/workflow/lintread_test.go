@@ -185,3 +185,55 @@ func TestLintAndWarningsReadNothingOfAStepOrToolBodyTheLoaderCannotDecode(t *tes
 		t.Errorf("warnings %+v, want none", after.Warnings)
 	}
 }
+
+func TestWarningsNameNoSymbolForARawIdInTheMemoryOfAMemorizeTool(t *testing.T) {
+	t.Parallel()
+	b := memorizeBlueprint(nil)
+	body(&b, "pick")["memory"] = map[string]any{"root": 2, "anchor": 3, "type": "fixture"}
+	if err := accepted(b); err != nil {
+		t.Fatalf("scenario broken: the loader refuses raw ids: %v", err)
+	}
+	want := workflow.Finding{Symbol: "pick", Code: "effectful", Message: "memorize writes to the graph when the process runs"}
+	if got := validate(b).Warnings; !slices.Contains(got, want) {
+		t.Errorf("warnings %+v, want %+v", got, want)
+	}
+}
+
+func TestWarningsNameNoSymbolWhenOnlyOneOfRootAndAnchorIsAMemberReference(t *testing.T) {
+	t.Parallel()
+	b := memorizeBlueprint(nil)
+	body(&b, "pick")["memory"] = map[string]any{"root": ref("root"), "anchor": 3, "type": "fixture"}
+	want := workflow.Finding{Symbol: "pick", Code: "effectful", Message: "memorize writes to the graph when the process runs"}
+	if got := validate(b).Warnings; !slices.Contains(got, want) {
+		t.Errorf("warnings %+v, want %+v", got, want)
+	}
+}
+
+func TestWarningsReadNothingOfAMemorizeToolWhoseMemoryNamesNoNode(t *testing.T) {
+	t.Parallel()
+	b := memorizeBlueprint(nil)
+	body(&b, "pick")["memory"] = map[string]any{"root": ref("root"), "anchor": ref("anchor"), "type": "fixture"}
+	if got := validate(b).Warnings; len(got) != 1 || got[0].Code != "effectful" {
+		t.Fatalf("scenario broken: warnings %+v, want the effectful warning for a resolvable memory", got)
+	}
+	body(&b, "pick")["memory"] = map[string]any{"root": ref("nowhere"), "anchor": ref("anchor"), "type": "fixture"}
+	got := validate(b)
+	if got.Valid || got.Error == nil || got.Error.Message != "unknown member reference" {
+		t.Fatalf("scenario broken: the loader does not refuse the unknown reference: %+v", got)
+	}
+	if len(got.Warnings) != 0 {
+		t.Errorf("warnings %+v, want none for a tool the loader cannot decode", got.Warnings)
+	}
+}
+
+func TestLintCountsAStepFieldHoldingAnEmptyValueAsPresent(t *testing.T) {
+	t.Parallel()
+	b := baseBlueprint(2, "action")
+	body(&b, "done")["output"] = ""
+	if err := accepted(b); err != nil {
+		t.Fatalf("scenario broken: the loader refuses an empty output: %v", err)
+	}
+	if got := lintOn(validate(b), "done"); slices.Contains(got, "missing_field") {
+		t.Errorf("lint %v, want no missing_field for an output that is present", got)
+	}
+}

@@ -86,7 +86,7 @@ func lint(b process.Blueprint, catalogue Catalogue) []Finding {
 	}
 	table := catalogue.StepKinds[strconv.Itoa(max(b.Version, 1))]
 	keys := map[string]bool{}
-	symbols := draftSymbols(b.Nodes)
+	symbols := draftSymbols(b.Nodes, 0)
 	for _, node := range b.Nodes {
 		if node.Type == "process-tool" {
 			if tool, ok := process.DraftTool(node.Body, symbols); ok {
@@ -202,11 +202,13 @@ func lintTool(symbol string, tool process.Tool, builtins []process.BuiltinTool, 
 
 func warnings(b process.Blueprint, catalogue Catalogue) []Finding {
 	found := []Finding{}
-	symbols := draftSymbols(b.Nodes)
+	symbols := draftSymbols(b.Nodes, 0)
+	shifted := draftSymbols(b.Nodes, referenceShift)
 	for _, node := range b.Nodes {
 		switch node.Type {
 		case "process-tool":
 			tool, ok := process.DraftTool(node.Body, symbols)
+			moved, _ := process.DraftTool(node.Body, shifted)
 			index := slices.IndexFunc(catalogue.BuiltinTools, func(t process.BuiltinTool) bool { return t.Name == tool.Builtin })
 			if !ok || index < 0 {
 				continue
@@ -219,7 +221,7 @@ func warnings(b process.Blueprint, catalogue Catalogue) []Finding {
 				found = append(found, Finding{Symbol: node.Symbol, Code: "operator_only", Message: builtin.Name + " grants nothing outside the operator scope"})
 			}
 			if builtin.Effectful {
-				found = append(found, Finding{Symbol: node.Symbol, Code: "effectful", Message: builtin.Name + " writes to the graph when the process runs" + memoryTarget(tool, b.Nodes)})
+				found = append(found, Finding{Symbol: node.Symbol, Code: "effectful", Message: builtin.Name + " writes to the graph when the process runs" + memoryTarget(tool, moved, b.Nodes)})
 			}
 		case "process-step":
 			if step, ok := process.DraftStep(node.Body); ok && step.Model != "" {
@@ -230,17 +232,23 @@ func warnings(b process.Blueprint, catalogue Catalogue) []Finding {
 	return found
 }
 
-func memoryTarget(tool process.Tool, nodes []process.DraftNode) string {
-	if tool.Memory == nil || tool.Memory.Root < 1 || tool.Memory.Root > int64(len(nodes)) || tool.Memory.Anchor < 1 || tool.Memory.Anchor > int64(len(nodes)) {
+const referenceShift = 1 << 32
+
+func memoryTarget(tool, moved process.Tool, nodes []process.DraftNode) string {
+	if tool.Memory == nil {
 		return ""
 	}
-	return ", under " + nodes[tool.Memory.Root-1].Symbol + " anchored at " + nodes[tool.Memory.Anchor-1].Symbol
+	root, anchor := tool.Memory.Root, tool.Memory.Anchor
+	if moved.Memory.Root-root != referenceShift || moved.Memory.Anchor-anchor != referenceShift {
+		return ""
+	}
+	return ", under " + nodes[root-1].Symbol + " anchored at " + nodes[anchor-1].Symbol
 }
 
-func draftSymbols(nodes []process.DraftNode) func(string) (int64, bool) {
+func draftSymbols(nodes []process.DraftNode, shift int64) func(string) (int64, bool) {
 	return func(symbol string) (int64, bool) {
 		index := slices.IndexFunc(nodes, func(n process.DraftNode) bool { return n.Symbol == symbol })
-		return int64(index + 1), index >= 0
+		return int64(index+1) + shift, index >= 0
 	}
 }
 
