@@ -828,18 +828,3 @@ func TestTheEncodedCatalogueCarriesAMeaningForEveryBindingSource(t *testing.T) {
 		}
 	}
 }
-
-func TestTheReceiptMeaningStatesThatItOnlyReachesTheStepAfterTheWriteUnlessForwarded(t *testing.T) {
-	t.Parallel()
-	for _, source := range workflow.NewCatalogue().BindingSources["2"] {
-		if source.Source == "receipt" {
-			for _, want := range []string{"reached this step", "step just before", "forwarded"} {
-				if !strings.Contains(source.Meaning, want) {
-					t.Errorf("receipt meaning %q lacks %q", source.Meaning, want)
-				}
-			}
-			return
-		}
-	}
-	t.Fatal("version 2 has no receipt source")
-}

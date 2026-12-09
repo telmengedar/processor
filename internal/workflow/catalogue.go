@@ -97,7 +97,7 @@ func NewCatalogue() Catalogue {
 			"2": {
 				{Source: "argument", Meaning: "what the caller sent when the run started, one value per declared input.", Where: "any step binding", Fields: []string{"input", "output", "context", "exports"}},
 				{Source: "transport", Meaning: "what the step that ran just before this one exported (each step passes on only what it exports).", Where: "any step binding", Fields: []string{"input", "output", "context", "exports"}},
-				{Source: "receipt", Meaning: "the last receipt that reached this step, under `latest`: a memory write of the step just before, or a receipt that step forwarded in its exports; absent when none did.", Where: "any step binding", Fields: []string{"input", "output", "context", "exports"}},
+				{Source: "receipt", Meaning: "the last receipt this step holds, under `latest`: its own memory write, or one the step just before wrote or forwarded in its exports, so it is not always the newest write; absent otherwise.", Where: "any step binding", Fields: []string{"input", "output", "context", "exports"}},
 				{Source: "result", Meaning: "what this step itself produced (the model's decision, the tool's answer or the script's result).", Where: "step exports only", Fields: []string{"exports"}},
 				{Source: "local", Meaning: "the step script's working values (its input, `result`, and what the script set).", Where: "scripted step exports only", Fields: []string{"exports"}, ScriptedOnly: true},
 				{Source: "exception", Meaning: "why the run stopped (error code, visits, last step).", Where: "exception handler step only", Fields: []string{"input", "output", "exports"}, HandlerOnly: true},
