@@ -167,5 +167,12 @@ export function createClient({ fetch, tokenStore }) {
     setCurrent(id, { revisionId, baseRevision }) {
       return request(`loops/${encodeURIComponent(id)}/current`, {}, tokenStore.get(), { method: "PUT", body: { revisionId, baseRevision } });
     },
+    validate(blueprint) {
+      return request("validate", {}, tokenStore.get(), { method: "POST", body: blueprint });
+    },
+    publish(id, { baseRevision, blueprint, note }) {
+      const body = note ? { baseRevision, blueprint, note } : { baseRevision, blueprint };
+      return request(`loops/${encodeURIComponent(id)}/revisions`, {}, tokenStore.get(), { method: "POST", body });
+    },
   };
 }

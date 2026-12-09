@@ -1,5 +1,7 @@
 import { ApiError, createClient } from "./api.js";
 import { mount } from "./dom.js";
+import { createDraftStore, armLeaveGuard } from "./draftstore.js";
+import { editorView } from "./editor.js";
 import { loopView, loopsView } from "./loops.js";
 import { parseRoute } from "./router.js";
 import { titleSetter } from "./title.js";
@@ -19,6 +21,8 @@ function sessionStore() {
 }
 
 const tokenStore = createTokenStore(sessionStore());
+const drafts = createDraftStore(sessionStore());
+armLeaveGuard(window, drafts);
 const client = createClient({ fetch: window.fetch.bind(window), tokenStore });
 let generation = 0;
 
@@ -50,9 +54,9 @@ async function render() {
   const fail = (error) => {
     if (!current()) return;
     if (error instanceof ApiError && error.kind === "unauthorized") showToken("The token was rejected.");
-    else mount(app, errorView(error, ({ process: "process", run: "run", loop: "loop" })[route.name] || "item", render));
+    else mount(app, errorView(error, ({ process: "process", run: "run", loop: "loop", edit: "loop" })[route.name] || "item", render));
   };
-  const context = { client, fail, live: current, title: titleSetter(current, document) };
+  const context = { client, fail, live: current, title: titleSetter(current, document), store: drafts };
 
   mount(app, document.createTextNode("Loading…"));
   try {
@@ -65,6 +69,10 @@ async function render() {
       case "loop":
         document.title = `Loop ${route.id} · Processor`;
         view = await loopView(context, route);
+        break;
+      case "edit":
+        document.title = `Editing loop ${route.id} · Processor`;
+        view = await editorView(context, route);
         break;
       case "processes":
         document.title = "Processes · Processor";

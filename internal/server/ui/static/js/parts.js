@@ -21,3 +21,14 @@ export function definition(...pairs) {
   }
   return dl;
 }
+
+/** The inline notice shown where loops are not configured on this instance. */
+export function loopsUnavailable() {
+  return h(
+    "section",
+    { class: "notice", role: "status" },
+    h("h2", {}, "Loops are not configured"),
+    h("p", {}, "Loops need a configured workflow root, and this instance has none, so there are no loops to show."),
+    h("p", {}, h("a", { href: "#/processes" }, "Open the processes")),
+  );
+}

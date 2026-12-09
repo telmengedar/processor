@@ -39,5 +39,5 @@ export function s(tag, attrs, ...children) {
  * @param children The new child nodes; empty values are skipped.
  */
 export function mount(parent, ...children) {
-  parent.replaceChildren(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
+  parent.replaceChildren(...children.flat().filter((child) => child !== null && child !== undefined && child !== false).map((child) => (child instanceof Node ? child : document.createTextNode(String(child)))));
 }
