@@ -8,6 +8,7 @@
           "context"
         ],
         "handlerOnly": false,
+        "meaning": "what the caller sent.",
         "scriptedOnly": false,
         "source": "input",
         "where": "any step binding"
@@ -19,6 +20,7 @@
           "context"
         ],
         "handlerOnly": false,
+        "meaning": "what earlier steps returned, by step key.",
         "scriptedOnly": false,
         "source": "state",
         "where": "any step binding"
@@ -33,6 +35,7 @@
           "exports"
         ],
         "handlerOnly": false,
+        "meaning": "what the caller sent when the run started, one value per declared input.",
         "scriptedOnly": false,
         "source": "argument",
         "where": "any step binding"
@@ -45,6 +48,7 @@
           "exports"
         ],
         "handlerOnly": false,
+        "meaning": "what the step that ran just before this one exported (each step passes on only what it exports).",
         "scriptedOnly": false,
         "source": "transport",
         "where": "any step binding"
@@ -57,6 +61,7 @@
           "exports"
         ],
         "handlerOnly": false,
+        "meaning": "the last receipt this step holds, under `latest`: its own memory write, or one the step just before wrote or forwarded in its exports, so it is not always the newest write; absent otherwise.",
         "scriptedOnly": false,
         "source": "receipt",
         "where": "any step binding"
@@ -66,6 +71,7 @@
           "exports"
         ],
         "handlerOnly": false,
+        "meaning": "what this step itself produced (the model's decision, the tool's answer or the script's result).",
         "scriptedOnly": false,
         "source": "result",
         "where": "step exports only"
@@ -75,6 +81,7 @@
           "exports"
         ],
         "handlerOnly": false,
+        "meaning": "the step script's working values (its input, `result`, and what the script set).",
         "scriptedOnly": true,
         "source": "local",
         "where": "scripted step exports only"
@@ -86,6 +93,7 @@
           "exports"
         ],
         "handlerOnly": true,
+        "meaning": "why the run stopped (error code, visits, last step).",
         "scriptedOnly": false,
         "source": "exception",
         "where": "exception handler step only"
