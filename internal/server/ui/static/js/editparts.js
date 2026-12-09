@@ -8,10 +8,12 @@ import { CALLERS_TEXT } from "./loopmodel.js";
  * @param options The inputs.
  * @param options.mapped The findings mapped to symbols.
  * @param options.outdated Whether the findings belong to an earlier version of the draft.
+ * @param options.unreachable The steps the graph draws as not reachable from the entry, named when the loader reports an unreachable step.
  * @param options.onSelect Called with a symbol to select.
  */
-export function findingsBlock({ mapped, outdated, onSelect }) {
-  const banner = mapped.error ? h("section", { class: "error loader-banner", role: "alert" }, h("h2", {}, "The loader rejects this draft"), h("p", {}, h("code", {}, mapped.error.code), `: ${mapped.error.message}`)) : null;
+export function findingsBlock({ mapped, outdated, unreachable, onSelect }) {
+  const named = unreachable.length === 0 ? null : h("p", {}, "The graph shows these steps as not reachable from the entry: ", ...unreachable.flatMap((symbol, index) => [index > 0 ? ", " : null, h("button", { type: "button", class: "link", onclick: () => onSelect(symbol) }, symbol)]), ".");
+  const banner = mapped.error ? h("section", { class: "error loader-banner", role: "alert" }, h("h2", { tabindex: "-1" }, "The loader rejects this draft"), h("p", {}, h("code", {}, mapped.error.code), `: ${mapped.error.message}`), named) : null;
   if (mapped.all.length === 0) return h("div", {}, banner);
   const items = [...mapped.all].sort((a, b) => (a.group === b.group ? 0 : a.group === "lint" ? -1 : 1)).map((finding) =>
     h(
@@ -30,19 +32,21 @@ export function findingsBlock({ mapped, outdated, onSelect }) {
  * The confirmation before a publish: what changes, which warnings apply, and the sentence that no caller moves.
  * @param options The inputs.
  * @param options.changes The change set of the draft.
+ * @param options.note The note stored with the new revision, empty for none.
  * @param options.warnings The warnings of the latest validation.
  * @param options.baseName The name of the revision the draft is based on.
  * @param options.busy Whether a request is in flight.
  * @param options.onConfirm Called to publish.
  * @param options.onCancel Called to go back.
  */
-export function publishConfirm({ changes, warnings, baseName, busy, onConfirm, onCancel }) {
+export function publishConfirm({ changes, note, warnings, baseName, busy, onConfirm, onCancel }) {
   const cancel = h("button", { type: "button", disabled: busy, onclick: onCancel }, "Cancel");
   const element = h(
     "div",
     { class: "panel confirm-publish", role: "group", "aria-label": "Confirm publishing a new revision" },
     h("h3", {}, `Publish a new revision based on ${baseName}?`),
     h("ul", {}, ...changeLines(changes).map((line) => h("li", {}, line))),
+    h("p", {}, h("strong", {}, "Note: "), note.trim() === "" ? "No note" : note),
     warnings.length > 0 ? h("h4", {}, "Warnings that apply") : null,
     warnings.length > 0 ? h("ul", { class: "finding-list" }, ...warnings.map((w) => h("li", { class: "finding warning" }, h("strong", {}, `${w.symbol} `), h("code", {}, w.code), `: ${w.message}`))) : null,
     h("p", { class: "muted" }, CALLERS_TEXT),

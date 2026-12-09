@@ -54,13 +54,17 @@ const GROUPS = { field: "fields", node: "nodes", edge: "edges" };
 
 /**
  * Reapplies a user's changes onto a newer revision with a per-key three-way merge over fields, nodes by symbol and edges by endpoints.
- * Where both sides changed a key differently the result takes the newer value and lists a clash; a clash carried over from an earlier reapply stays one until the user chooses.
+ * The user's side is always the working blueprint, so a value typed after a clash opened is never dropped; where both sides changed a key differently the result holds the user's value and lists an open clash with the true base and the newer value.
+ * A clash carried from an earlier reapply stays open until the user closes it, unless the user's value now equals the newer revision's.
  * @param base The blueprint the draft started from.
  * @param mine The blueprint the user edited.
  * @param theirs The blueprint of the loop's new current revision.
- * @param carried The clashes of the draft that the user has not settled yet.
+ * @param context The reapply inputs.
+ * @param context.carried The clashes of the draft that the user has not closed yet.
+ * @param context.from The revision the draft started from, as an id and a name.
+ * @param context.to The revision being reapplied onto, as an id and a name.
  */
-export function reapply(base, mine, theirs, carried = []) {
+export function reapply(base, mine, theirs, { carried = [], from, to }) {
   const a = keyed(base);
   const m = keyed(mine);
   const t = keyed(theirs);
@@ -69,36 +73,43 @@ export function reapply(base, mine, theirs, carried = []) {
   for (const kind of ["field", "node", "edge"]) {
     const group = GROUPS[kind];
     const held = new Map(carried.filter((c) => c.kind === kind).map((c) => [c.key, c]));
-    for (const key of orderedKeys(t[group], m[group], a[group], held)) {
+    for (const key of orderedKeys(t[group], m[group], a[group])) {
       const theirValue = valueOf(t[group], key);
+      const mineValue = valueOf(m[group], key);
       const old = held.get(key);
-      const mineValue = old ? (old.mineAbsent ? ABSENT : old.mine) : valueOf(m[group], key);
+      const chosen = old ? (equal(mineValue, theirValue) ? { value: mineValue } : null) : pick(valueOf(a[group], key), mineValue, theirValue);
+      const value = chosen ? chosen.value : mineValue;
+      if (value !== ABSENT) parts[group].set(key, value);
+      if (chosen) continue;
       const baseValue = old ? (old.baseAbsent ? ABSENT : old.base) : valueOf(a[group], key);
-      const choice = old && !equal(mineValue, theirValue) ? null : pick(baseValue, mineValue, theirValue);
-      if (choice) {
-        if (choice.value !== ABSENT) parts[group].set(key, choice.value);
-        continue;
-      }
-      if (theirValue !== ABSENT) parts[group].set(key, theirValue);
       const sample = present(mineValue) || present(theirValue) || present(baseValue);
-      conflicts.push({ kind, key, label: label(kind, key, sample), base: present(baseValue), baseAbsent: baseValue === ABSENT, mine: present(mineValue), theirs: present(theirValue), mineAbsent: mineValue === ABSENT, theirsAbsent: theirValue === ABSENT, choice: null });
+      conflicts.push({ kind, key, label: label(kind, key, sample), base: present(baseValue), baseAbsent: baseValue === ABSENT, baseRevision: old ? old.baseRevision : from, theirs: present(theirValue), theirsAbsent: theirValue === ABSENT, theirsRevision: to, choice: null });
     }
   }
   return { merged: build(parts), conflicts };
 }
 
 /**
- * Settles one conflict on a copy of the blueprint by taking the user's side or the newer revision's side of that key.
+ * Closes a clash on a copy of the blueprint. Keeping mine writes nothing, because the user's value already is in the blueprint; taking theirs writes the newer revision's value or removes the key.
  * @param blueprint The working blueprint of the reapplied draft.
  * @param conflict The conflict to settle.
  * @param choice Either mine or theirs.
  */
 export function settle(blueprint, conflict, choice) {
-  const absent = choice === "mine" ? conflict.mineAbsent : conflict.theirsAbsent;
-  const value = choice === "mine" ? conflict.mine : conflict.theirs;
+  if (choice === "mine") return blueprint;
   const parts = keyed(blueprint);
   const group = GROUPS[conflict.kind];
-  if (absent) parts[group].delete(conflict.key);
-  else parts[group].set(conflict.key, cloneBlueprint({ value }).value);
+  if (conflict.theirsAbsent) parts[group].delete(conflict.key);
+  else parts[group].set(conflict.key, cloneBlueprint({ value: conflict.theirs }).value);
   return build(parts);
+}
+
+/**
+ * Reads the user's current value of a clashed key from the working blueprint.
+ * @param blueprint The working blueprint.
+ * @param conflict The conflict.
+ */
+export function currentOf(blueprint, conflict) {
+  const parts = keyed(blueprint)[GROUPS[conflict.kind]];
+  return parts.has(conflict.key) ? { value: parts.get(conflict.key), absent: false } : { value: null, absent: true };
 }

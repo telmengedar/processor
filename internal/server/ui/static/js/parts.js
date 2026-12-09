@@ -32,3 +32,25 @@ export function loopsUnavailable() {
     h("p", {}, h("a", { href: "#/processes" }, "Open the processes")),
   );
 }
+
+/**
+ * The success line shown on the loop page the user lands on after a publish.
+ * @param text The message.
+ */
+export function successNotice(text) {
+  return h("p", { class: "notice success", role: "status", tabindex: "-1", "data-banner": "published" }, h("strong", {}, "Success. "), text);
+}
+
+/** Creates the one-shot message that travels from the editor to the loop page after a publish. */
+export function createFlash() {
+  const held = new Map();
+  return {
+    set: (loopId, text) => held.set(Number(loopId), text),
+    peek: (loopId) => held.get(Number(loopId)) || "",
+    take(loopId) {
+      const text = held.get(Number(loopId)) || "";
+      held.delete(Number(loopId));
+      return text;
+    },
+  };
+}

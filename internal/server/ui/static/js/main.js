@@ -1,5 +1,6 @@
 import { ApiError, createClient } from "./api.js";
 import { mount } from "./dom.js";
+import { createFlash, successNotice } from "./parts.js";
 import { createDraftStore, armLeaveGuard } from "./draftstore.js";
 import { editorView } from "./editor.js";
 import { loopView, loopsView } from "./loops.js";
@@ -22,6 +23,7 @@ function sessionStore() {
 
 const tokenStore = createTokenStore(sessionStore());
 const drafts = createDraftStore(sessionStore());
+const flash = createFlash();
 armLeaveGuard(window, drafts);
 const client = createClient({ fetch: window.fetch.bind(window), tokenStore });
 let generation = 0;
@@ -56,9 +58,10 @@ async function render() {
     if (error instanceof ApiError && error.kind === "unauthorized") showToken("The token was rejected.");
     else mount(app, errorView(error, ({ process: "process", run: "run", loop: "loop", edit: "loop" })[route.name] || "item", render));
   };
-  const context = { client, fail, live: current, title: titleSetter(current, document), store: drafts };
+  const context = { client, fail, live: current, title: titleSetter(current, document), store: drafts, flash };
 
-  mount(app, document.createTextNode("Loading…"));
+  const waiting = route.name === "loop" ? flash.peek(route.id) : "";
+  mount(app, waiting ? successNotice(waiting) : null, document.createTextNode("Loading…"));
   try {
     let view;
     switch (route.name) {

@@ -1,6 +1,6 @@
 import { ApiError } from "./api.js";
 import { conflictPanel } from "./conflictpanel.js";
-import { changeSet, parseBody, parseMaxVisits, parseWhen, patchRow, shiftInvalid, stepSymbols, transitionRows, withBody, withField, withTransitions } from "./draftmodel.js";
+import { changeSet, editedSymbols, parseBody, parseMaxVisits, parseName, parseWhen, patchRow, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withField, withMode, withTransitions } from "./draftmodel.js";
 import { changeCount, hasWork } from "./draftstore.js";
 import { saveText } from "./download.js";
 import { h, mount } from "./dom.js";
@@ -11,9 +11,10 @@ import { countText, countsOf, mapFindings } from "./findings.js";
 import { renderGraph } from "./graph.js";
 import { layout } from "./layout.js";
 import { revisionLabel } from "./loopmodel.js";
-import { reapply, settle } from "./merge.js";
+import { currentOf, reapply, settle } from "./merge.js";
+import { combinedText, linesOf, threeWay } from "./textdiff.js";
 import { buildModel } from "./model.js";
-import { loopsUnavailable } from "./parts.js";
+import { badge, loopsUnavailable } from "./parts.js";
 import { editHash, loopHash, processHash } from "./router.js";
 
 const DEBOUNCE_MS = 800;
@@ -43,6 +44,8 @@ function isKind(error, kind) {
  * @param context.title Sets the document title while this view is on screen.
  * @param context.schedule Runs a function after a delay and returns a function that cancels it; absent means a timer.
  * @param context.download Hands the user a file from a name and a text; absent means an object URL.
+ * @param context.flash Carries a message to the loop page the user lands on after a publish; absent means none.
+ * @param context.now Returns the current time as a Date; absent means the clock.
  * @param route The parsed route with the loop id and the symbol to select.
  */
 export async function editorView(context, route) {
@@ -51,6 +54,7 @@ export async function editorView(context, route) {
   const schedule = context.schedule || defaultSchedule;
   const download = context.download || saveText;
   const setTitle = context.title || (() => {});
+  const now = context.now || (() => new Date());
 
   let loop;
   try {
@@ -60,6 +64,8 @@ export async function editorView(context, route) {
     throw error;
   }
   const loopId = loop.id;
+  const { limits: engine } = await client.catalogue();
+  const limits = { low: engine.maxVisitsLow, high: engine.maxVisitsHigh };
   let draft = store.load(loopId);
   if (draft && !hasWork(draft)) draft = null;
   if (!draft) {
@@ -69,24 +75,26 @@ export async function editorView(context, route) {
     draft = newDraft(loop, revision);
   }
 
-  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || "", busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: null, failure: null, landed: null, json: "" };
+  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || "", busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: null, failure: null, landed: null, check: null, json: "" };
   let cancelTimer = () => {};
   let drawn = null;
   let panel = null;
 
-  const slots = { banners: h("div", { class: "banners" }), findings: h("div"), conflicts: h("div"), summary: h("div"), graph: h("div", { class: "graph-slot" }), fields: h("div"), panel: h("div"), list: h("div") };
+  const slots = { header: h("header", { class: "proc-head" }), banners: h("div", { class: "banners" }), findings: h("div"), conflicts: h("div"), summary: h("div"), changes: h("div"), graph: h("div", { class: "graph-slot" }), fields: h("div"), panel: h("div"), list: h("div") };
   const noteInput = h("input", { type: "text", id: "draft-note", autocomplete: "off", oninput: () => { draft.note = noteInput.value; persist(); } });
   noteInput.value = draft.note;
   const root = h("section", { class: "editor" });
 
   const working = () => draft.working;
   const modelNow = () => buildModel({ blueprint: draft.working, provenance: {} });
+  const editedNow = () => editedSymbols(changesNow());
   const mappedNow = () => mapFindings(state.validation ? state.validation.result : null, draft.working);
   const outdated = () => Boolean(state.validation) && state.validation.generation !== state.generation;
   const unresolved = () => draft.conflicts.filter((c) => !c.choice).length;
   const changesNow = () => changeSet(draft.base.blueprint, draft.working);
   const baseName = () => revisionLabel(state.loop, draft.base.id);
   const setHeld = () => state.busy !== "";
+  const byId = (id) => root.querySelectorAll(`[id="${id}"]`)[0];
 
   function persist() {
     const ok = store.save(draft);
@@ -125,10 +133,12 @@ export async function editorView(context, route) {
     if (Object.keys(draft.invalid).length > 0) return "Some fields hold text that is not valid yet, so the draft cannot be validated.";
     if (state.validateError) return state.validateError;
     if (!state.validation) return "Not validated yet.";
-    if (outdated()) return "Out of date: validated again after your last change.";
-    const { valid, lint, warnings } = state.validation.result;
+    if (outdated()) return "Checking your latest change…";
+    const { valid, lint, warnings, error } = state.validation.result;
     const extras = `${lint.length} ${lint.length === 1 ? "finding" : "findings"}, ${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}`;
-    return valid ? `Valid. ${extras}.` : `Not valid: the loader rejects this draft. ${extras}.`;
+    if (valid) return `Valid. ${extras}.`;
+    if (lint.length === 0 && error) return `Not valid: the loader rejects this draft (${error.message}).`;
+    return `Not valid: the loader rejects this draft. ${extras}.`;
   }
 
   async function runValidate() {
@@ -164,6 +174,7 @@ export async function editorView(context, route) {
     state.failure = null;
     state.validateError = "";
     persist();
+    if (state.stale) drawBanners();
   }
 
   function change(next, redraw = {}) {
@@ -173,6 +184,7 @@ export async function editorView(context, route) {
     if (redraw.graph) drawGraph();
     if (redraw.panel) drawPanel(redraw.focus);
     if (redraw.fields) drawFields();
+    if (draft.conflicts.length > 0) drawConflicts();
     drawSummary();
     drawFindings(true);
   }
@@ -188,7 +200,7 @@ export async function editorView(context, route) {
   }
 
   const handlers = {
-    select: (symbol) => choose(symbol, true),
+    select: (symbol) => choose(symbol, true, "panel"),
     onBody(symbol, text) {
       const node = working().nodes.find((n) => n.symbol === symbol);
       const parsed = parseBody(node.body, text, node.type);
@@ -211,22 +223,43 @@ export async function editorView(context, route) {
         return parsed.error;
       }
       delete draft.invalid[key];
-      const rows = transitionRows(working(), symbol);
-      const clearsDefault = Boolean(parsed.when) && rows[index].default;
-      change(withTransitions(working(), symbol, patchRow(rows, index, { when: parsed.when })), { graph: true, panel: clearsDefault, focus: `row-${index}-when` });
+      change(withTransitions(working(), symbol, patchRow(transitionRows(working(), symbol), index, { when: parsed.when })), { graph: true });
       return "";
     },
-    onRow(symbol, index, patch, quiet) {
-      const rows = transitionRows(working(), symbol);
-      if (patch.default === true) delete draft.invalid[`when:${symbol}:${index}`];
-      const focus = patch.to !== undefined ? `row-${index}-to` : `row-${index}-default`;
-      change(withTransitions(working(), symbol, patchRow(rows, index, patch)), { graph: true, panel: !quiet, focus });
+    onName(symbol, index, text) {
+      const parsed = parseName(text);
+      const key = `name:${symbol}:${index}`;
+      if (!parsed.ok) {
+        draft.invalid[key] = text;
+        pendingChange();
+        return parsed.error;
+      }
+      delete draft.invalid[key];
+      change(withTransitions(working(), symbol, patchRow(transitionRows(working(), symbol), index, { name: parsed.name })), { graph: true });
+      return "";
     },
+    onRow(symbol, index, patch) {
+      const rows = transitionRows(working(), symbol);
+      if (patch.mode === undefined) {
+        change(withTransitions(working(), symbol, patchRow(rows, index, patch)), { graph: true });
+        return;
+      }
+      delete draft.invalid[`when:${symbol}:${index}`];
+      delete draft.invalid[`name:${symbol}:${index}`];
+      const next = withMode(rows, index, patch.mode);
+      if (patch.mode === "when" && !next[index].when) draft.invalid[`when:${symbol}:${index}`] = "";
+      if (patch.mode === "name" && !next[index].name) draft.invalid[`name:${symbol}:${index}`] = "";
+      change(withTransitions(working(), symbol, next), { graph: true, panel: true, focus: `row-${index}-mode` });
+    },
+    toClash,
     onAdd(symbol) {
       const rows = transitionRows(working(), symbol);
       const steps = stepSymbols(working());
       const to = steps.find((s) => s !== symbol) || steps[0];
-      change(withTransitions(working(), symbol, [...rows, { to, name: "", when: null, default: false }]), { graph: true, panel: true, focus: `row-${rows.length}-to` });
+      const index = rows.length;
+      const first = rows.some((row) => row.default) ? "when" : "default";
+      if (first === "when") draft.invalid[`when:${symbol}:${index}`] = "";
+      change(withTransitions(working(), symbol, [...rows, { to, name: "", when: null, default: first === "default" }]), { graph: true, panel: true, focus: `row-${index}-to` });
     },
     onRemove(symbol, index) {
       const rows = transitionRows(working(), symbol);
@@ -237,7 +270,7 @@ export async function editorView(context, route) {
 
   function onField(name, value) {
     if (name === "maxVisits") {
-      const parsed = parseMaxVisits(value);
+      const parsed = parseMaxVisits(value, limits);
       if (!parsed.ok) {
         draft.invalid["field:maxVisits"] = value;
         pendingChange();
@@ -268,6 +301,16 @@ export async function editorView(context, route) {
     mount(slots.graph, drawn.element);
     drawn.setSelected(state.selected, usersOf(model, state.selected));
     drawn.setFindings(countsMap());
+    drawn.setEdited(editedNow());
+  }
+
+  function openClashesOf(symbol) {
+    return draft.conflicts.map((c, index) => ({ c, index })).filter(({ c }) => !c.choice && (c.kind === "node" ? c.key === symbol : c.kind === "edge" && c.key.split(">")[0] === symbol)).map(({ index }) => index);
+  }
+
+  function toClash(index) {
+    const target = slots.conflicts.querySelectorAll(`[data-conflict="${index}"]`)[0];
+    if (target) target.querySelectorAll("h3")[0].focus();
   }
 
   function drawPanel(focus) {
@@ -278,8 +321,9 @@ export async function editorView(context, route) {
       mount(slots.panel, h("div", { class: "panel" }, h("h2", { tabindex: "-1" }, "Details"), h("p", { class: "muted" }, "Select a step or member to edit its body, prompt template or transitions.")));
       return;
     }
-    panel = editPanel({ entry, model, steps: stepSymbols(working()), rows: entry.isStep ? transitionRows(working(), entry.symbol) : [], mapped: mappedNow(), invalid: draft.invalid, disabled: setHeld(), handlers });
+    panel = editPanel({ entry, model, steps: stepSymbols(working()), rows: entry.isStep ? transitionRows(working(), entry.symbol) : [], mapped: mappedNow(), edited: editedNow, clashes: openClashesOf(entry.symbol), invalid: draft.invalid, disabled: setHeld(), handlers });
     mount(slots.panel, panel.element);
+    panel.fit();
     if (focus) {
       const target = slots.panel.querySelectorAll(`[data-focus="${focus}"]`)[0];
       if (target) target.focus({ preventScroll: true });
@@ -287,7 +331,7 @@ export async function editorView(context, route) {
   }
 
   function drawFields() {
-    mount(slots.fields, processFields({ blueprint: working(), steps: stepSymbols(working()), invalid: draft.invalid, disabled: setHeld(), onField }));
+    mount(slots.fields, processFields({ blueprint: working(), steps: stepSymbols(working()), limits, invalid: draft.invalid, disabled: setHeld(), onField }));
   }
 
   function drawList() {
@@ -295,14 +339,21 @@ export async function editorView(context, route) {
     const mapped = mappedNow();
     const item = (entry) => {
       const marks = countText(countsOf(mapped, entry.symbol));
-      return h("li", {}, h("button", { type: "button", "aria-pressed": entry.symbol === state.selected ? "true" : "false", "data-symbol": entry.symbol, onclick: () => choose(entry.symbol, true) }, `${entry.symbol}${entry.isStep ? ` (${entry.kind || "step"})` : ` (${entry.type.replace(/^process-/, "")})`}`, marks ? ` — ${marks}` : ""));
+      return h("li", {}, h("button", { type: "button", "aria-pressed": entry.symbol === state.selected ? "true" : "false", "data-symbol": entry.symbol, onclick: () => choose(entry.symbol, true) }, `${entry.symbol}${entry.isStep ? ` (${entry.kind || "step"})` : ` (${entry.type.replace(/^process-/, "")})`}`, editedNow().has(entry.symbol) ? " ✎ edited" : "", marks ? ` — ${marks}` : ""));
     };
     mount(slots.list, h("details", { class: "panel" }, h("summary", {}, `Step and member list (${model.steps.length} steps, ${model.members.length} members)`), h("h3", {}, "Steps"), h("ul", { class: "picker" }, ...model.steps.map(item)), h("h3", {}, "Members"), model.members.length === 0 ? h("p", { class: "muted" }, "None.") : h("ul", { class: "picker" }, ...model.members.map(item))));
   }
 
+  function unreachableNow(mapped) {
+    if (!mapped.error || !/unreachable/i.test(`${mapped.error.code} ${mapped.error.message}`)) return [];
+    const model = modelNow();
+    if (model.steps.length === 0) return [];
+    return Object.entries(layout(model).nodes).filter(([, node]) => node.lane === "unreachable").map(([symbol]) => symbol);
+  }
+
   function drawFindings(quiet) {
     const mapped = mappedNow();
-    mount(slots.findings, findingsBlock({ mapped, outdated: outdated(), onSelect: (symbol) => choose(symbol, true, true) }));
+    mount(slots.findings, findingsBlock({ mapped, outdated: outdated(), unreachable: unreachableNow(mapped), onSelect: (symbol) => choose(symbol, true, true) }));
     if (panel) panel.refreshFindings(mapped);
     if (drawn) drawn.setFindings(countsMap());
     if (!quiet) drawList();
@@ -318,7 +369,8 @@ export async function editorView(context, route) {
     drawn.setSelected(state.selected, usersOf(model, state.selected));
     const entry = model.bySymbol.get(state.selected);
     if (entry && entry.isStep) drawn.reveal(state.selected);
-    if (focus && entry && entry.isStep) drawn.focusStep(state.selected);
+    if (focus === "panel" && panel) panel.element.querySelector("h2").focus({ preventScroll: true });
+    else if (focus && entry && entry.isStep) drawn.focusStep(state.selected);
     else if (focus && panel) panel.element.querySelector("h2").focus({ preventScroll: true });
   }
 
@@ -326,17 +378,51 @@ export async function editorView(context, route) {
     return h("p", { class: `notice ${tone}`, role: tone === "bad" ? "alert" : "status", tabindex: "-1", "data-banner": name }, h("strong", {}, tone === "success" ? "Done. " : tone === "bad" ? "Problem. " : "Caution. "), text);
   }
 
+  function clock() {
+    return now().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+
+  function unknownText() {
+    const check = state.check;
+    const lost = "The answer to your publish was lost, so it is not known whether the publish went through. Your draft is kept.";
+    if (!check) return lost;
+    if (check.outcome === "unreachable") return `${lost} The server cannot be reached, so nothing could be checked (last try at ${check.at}). Publishing again is safe: if the first publish did land, the server refuses a second one built on the same base instead of creating a duplicate.`;
+    return `${lost} Checked at ${check.at}: no new revision has appeared. Publishing again is safe: if the first publish does turn up later, the server refuses a second one built on the same base instead of creating a duplicate.`;
+  }
+
+  function leftBehind(ids) {
+    if (ids.length === 0) return null;
+    const lead = " Node ids left behind for the owner to clean up";
+    if (ids.length <= 5) return `${lead}: ${ids.join(", ")}.`;
+    return h("details", { class: "left-behind" }, h("summary", {}, `${lead.trim()} (${ids.length})`), h("p", {}, `${ids.join(", ")}.`));
+  }
+
+  function noticeText(note) {
+    if (note.kind !== "reapplied") return note.text;
+    const open = unresolved();
+    const head = `Your changes were reapplied on ${note.name}.`;
+    if (note.clashes === 0) return `${head} Nothing was published; validate, then publish.`;
+    if (open === 0) return `${head} Every clash is settled. Nothing was published; validate, then publish.`;
+    return `${head} ${open} of ${note.clashes} ${note.clashes === 1 ? "change clashes" : "changes clash"} with it and ${open === 1 ? "needs" : "need"} your choice. Nothing was published.`;
+  }
+
+  function noticeTone(note) {
+    if (note.kind !== "reapplied") return note.tone;
+    return unresolved() > 0 ? "caution" : "success";
+  }
+
   function drawBanners(focus) {
     const items = [];
     if (state.storageFailed) items.push(h("div", { class: "notice bad", role: "alert", "data-banner": "storage", tabindex: "-1" }, h("strong", {}, "Not saved. "), "This draft is kept only in this page; do not reload. ", h("button", { type: "button", onclick: () => saveDraft() }, "Download draft")));
     if (state.stale) {
+      const held = Object.keys(draft.invalid).length > 0;
       const text = state.stale === "unread" ? "The loop changed, but its new revision could not be read, so your changes were not reapplied. Your draft is kept." : `The loop moved on: your draft is based on ${baseName()}, which is no longer its current revision. Your draft is kept.`;
-      items.push(h("div", { class: "notice caution", role: "status", "data-banner": "stale", tabindex: "-1" }, h("strong", {}, "Caution. "), text, " ", h("button", { type: "button", disabled: setHeld(), onclick: () => reapplyOnto() }, "Reapply my changes onto the current revision")));
+      items.push(h("div", { class: "notice caution", role: "status", "data-banner": "stale", tabindex: "-1" }, h("strong", {}, "Caution. "), text, " ", h("button", { type: "button", disabled: setHeld() || held, onclick: () => reapplyOnto() }, "Reapply my changes onto the current revision"), held ? h("span", { class: "muted" }, " Fix or clear the fields marked invalid first; a reapply needs every field to read as valid.") : null));
     }
     if (state.landed) items.push(h("div", { class: "notice caution", role: "status", "data-banner": "landed", tabindex: "-1" }, h("strong", {}, "Caution. "), `Your publish probably landed as ${state.landed.name || `revision ${state.landed.revision}`}. `, h("a", { href: processHash(state.landed.revision) }, "View it as a graph"), ". Your draft is kept until you discard it."));
-    else if (draft.outcomeUnknown) items.push(h("div", { class: "notice bad", role: "alert", "data-banner": "unknown", tabindex: "-1" }, h("strong", {}, "Outcome unknown. "), "The answer to your publish was lost and the loop shows no new revision yet. Your draft is kept. ", h("button", { type: "button", disabled: setHeld(), onclick: () => reconcile() }, "Check again")));
-    if (state.failure) items.push(h("div", { class: "notice bad", role: "alert", "data-banner": "failure", tabindex: "-1" }, h("strong", {}, "Problem. "), state.failure.text, state.failure.allocated.length > 0 ? ` Node ids left behind for the owner to clean up: ${state.failure.allocated.join(", ")}.` : ""));
-    if (state.notice) items.push(notice(state.notice.text, state.notice.tone, "notice"));
+    else if (draft.outcomeUnknown) items.push(h("div", { class: "notice bad", role: "alert", "data-banner": "unknown", tabindex: "-1" }, h("strong", {}, "Outcome unknown. "), unknownText(), " ", h("button", { type: "button", disabled: setHeld(), onclick: () => reconcile() }, state.busy === "reconcile" ? "Checking…" : "Check again")));
+    if (state.failure) items.push(h("div", { class: "notice bad", role: "alert", "data-banner": "failure", tabindex: "-1" }, h("strong", {}, "Problem. "), state.failure.text, leftBehind(state.failure.allocated)));
+    if (state.notice) items.push(notice(noticeText(state.notice), noticeTone(state.notice), "notice"));
     mount(slots.banners, ...items);
     if (focus) {
       const target = slots.banners.querySelectorAll(`[data-banner="${focus}"]`)[0];
@@ -344,22 +430,34 @@ export async function editorView(context, route) {
     }
   }
 
+  function drawHeader() {
+    const count = changeCount(draft);
+    const title = `Editing ${state.loop.name || `Loop ${loopId}`}`;
+    const dirty = hasWork(draft);
+    mount(
+      slots.header,
+      h("div", { class: "title-row" }, h("h1", {}, title), badge(dirty ? `Unsaved draft · ${count} ${count === 1 ? "change" : "changes"} · based on ${baseName()}` : `Draft based on ${baseName()} · no changes yet`, dirty ? "warn" : "")),
+      h("p", { class: "muted" }, "The draft is kept in this tab. The server is the only judge: validate before you publish. ", h("a", { href: loopHash(loopId) }, "Back to the loop")),
+    );
+  }
+
   function drawConflicts() {
-    mount(slots.conflicts, draft.conflicts.length > 0 ? conflictPanel({ conflicts: draft.conflicts, disabled: setHeld(), onChoose: onChoose }) : null);
+    mount(slots.conflicts, draft.conflicts.length > 0 ? conflictPanel({ conflicts: draft.conflicts, currentOf: (c) => currentOf(working(), c), disabled: setHeld(), onChoose, onCombine }) : null);
   }
 
   function drawSummary(focus) {
     const changes = changesNow();
     const block = publishBlock();
     const pending = Object.keys(draft.invalid).length;
-    const confirm = state.confirming ? publishConfirm({ changes, warnings: state.validation ? state.validation.result.warnings : [], baseName: baseName(), busy: setHeld(), onConfirm: () => doPublish(), onCancel: () => closeConfirm() }) : null;
+    const confirm = state.confirming ? publishConfirm({ changes, note: draft.note, warnings: state.validation ? state.validation.result.warnings : [], baseName: baseName(), busy: setHeld(), onConfirm: () => doPublish(), onCancel: () => closeConfirm() }) : null;
     const discard = state.discarding ? discardConfirm({ count: changeCount(draft), onConfirm: () => doDiscard(), onCancel: () => closeDiscard() }) : null;
+    drawHeader();
     const publish = h("button", { type: "button", class: "primary", id: "publish", disabled: block !== "", "aria-describedby": "publish-reason", onclick: () => openConfirm() }, "Publish…");
+    mount(slots.changes, h("details", { class: "change-details" }, h("summary", {}, `Your changes (${changes.length + pending})`), changes.length + pending === 0 ? h("p", { class: "muted" }, "No changes yet.") : h("ul", { class: "change-list" }, ...changes.map((c) => h("li", {}, `${c.label} ${c.change}`)), pending > 0 ? h("li", {}, `${pending} ${pending === 1 ? "field holds" : "fields hold"} text that is not valid yet`) : null)));
     mount(
       slots.summary,
-      h("p", { class: "validation-status", role: "status", "aria-live": "polite" }, statusText()),
-      h("details", { class: "change-details" }, h("summary", {}, `Your changes (${changes.length + pending})`), changes.length + pending === 0 ? h("p", { class: "muted" }, "No changes yet.") : h("ul", { class: "change-list" }, ...changes.map((c) => h("li", {}, `${c.label} ${c.change}`)), pending > 0 ? h("li", {}, `${pending} ${pending === 1 ? "field holds" : "fields hold"} text that is not valid yet`) : null)),
-      confirm ? confirm.element : discard ? discard.element : h("div", { class: "actions" }, h("button", { type: "button", id: "validate", disabled: setHeld() || pending > 0, onclick: () => runValidate() }, "Validate"), publish, h("button", { type: "button", disabled: setHeld(), onclick: () => { state.discarding = true; drawSummary("discard"); } }, "Discard draft"), h("button", { type: "button", onclick: () => saveDraft() }, "Download draft")),
+      h("p", { class: "validation-status", role: "status", "aria-live": "polite", title: statusText() }, statusText(), " ", state.validation && !state.validation.result.valid && mappedNow().all.length > 0 ? h("button", { type: "button", class: "link", onclick: () => focusFindings() }, "Show the findings") : null),
+      confirm ? confirm.element : discard ? discard.element : h("div", { class: "actions" }, h("button", { type: "button", id: "validate", disabled: setHeld() || pending > 0, onclick: () => runValidate() }, "Validate"), publish, h("button", { type: "button", id: "discard", disabled: setHeld(), onclick: () => { state.discarding = true; drawSummary("discard"); } }, "Discard draft"), h("button", { type: "button", onclick: () => saveDraft() }, "Download draft")),
       h("p", { class: "muted", id: "publish-reason" }, block && !state.confirming ? `Publish is held: ${block}` : ""),
       state.json ? h("div", {}, h("p", { class: "muted" }, "Your browser did not offer the file. Copy this JSON instead."), h("textarea", { class: "body-edit", readonly: true, rows: "10", "aria-label": "Draft JSON", "data-json": "1" })) : null,
     );
@@ -367,6 +465,12 @@ export async function editorView(context, route) {
     if (focus === "confirm" && confirm) confirm.cancel.focus({ preventScroll: true });
     if (focus === "discard" && discard) discard.keep.focus({ preventScroll: true });
     if (focus === "publish") publish.focus({ preventScroll: true });
+    if (focus === "trigger") slots.summary.querySelectorAll('[id="discard"]')[0].focus({ preventScroll: true });
+  }
+
+  function focusFindings() {
+    const target = slots.findings.querySelectorAll("summary")[0] || slots.findings.querySelectorAll("h2")[0];
+    if (target) target.focus();
   }
 
   function openConfirm() {
@@ -383,7 +487,7 @@ export async function editorView(context, route) {
 
   function closeDiscard() {
     state.discarding = false;
-    drawSummary();
+    drawSummary("trigger");
   }
 
   function saveDraft() {
@@ -406,8 +510,28 @@ export async function editorView(context, route) {
     drawPanel();
     drawFields();
     drawConflicts();
+    drawBanners();
     drawSummary();
     drawFindings(true);
+    focusNextClash(conflict);
+  }
+
+  function onCombine(conflict) {
+    if (setHeld()) return;
+    const mine = currentOf(working(), conflict).value;
+    const rows = threeWay(linesOf(conflict.base.body), linesOf(mine.body), linesOf(conflict.theirs.body));
+    change(withBody(working(), conflict.key, combinedText(rows)), { graph: false, panel: true });
+    const target = slots.conflicts.querySelectorAll(`[data-conflict="${draft.conflicts.indexOf(conflict)}"]`)[0];
+    if (target) target.querySelectorAll("h3")[0].focus({ preventScroll: true });
+  }
+
+  function focusNextClash(from) {
+    const at = draft.conflicts.indexOf(from);
+    const order = [...draft.conflicts.slice(at + 1), ...draft.conflicts.slice(0, at + 1)];
+    const next = order.find((c) => !c.choice);
+    const target = next ? slots.conflicts.querySelectorAll(`[data-conflict="${draft.conflicts.indexOf(next)}"]`)[0] : slots.conflicts.querySelectorAll(`[id="conflicts-summary"]`)[0];
+    const focusable = next && target ? target.querySelectorAll("h3")[0] : target;
+    if (focusable) focusable.focus({ preventScroll: false });
   }
 
   function doDiscard() {
@@ -422,13 +546,18 @@ export async function editorView(context, route) {
     state.confirming = false;
     state.failure = null;
     const sent = draft;
-    const attemptedAt = new Date().toISOString();
+    const attemptedAt = now().toISOString();
     draw();
     try {
-      await client.publish(loopId, { baseRevision: sent.base.id, blueprint: sent.working, note: sent.note });
-      store.clear(loopId);
+      const answer = await client.publish(loopId, { baseRevision: sent.base.id, blueprint: sent.working, note: sent.note });
+      const stored = store.load(loopId);
+      if (stored && stored.base.id === sent.base.id && sameValue(stored.working, sent.working) && stored.note === sent.note) store.clear(loopId);
       state.busy = "";
-      if (alive()) window.location.hash = loopHash(loopId);
+      if (alive()) {
+        const made = answer && answer.revision ? answer.revision : null;
+        if (context.flash) context.flash.set(loopId, `Published as ${made && made.name ? made.name : `${state.loop.name || `loop ${loopId}`} · revision ${made ? made.id : ""}`.trim()}.`);
+        window.location.hash = loopHash(loopId);
+      }
     } catch (error) {
       state.busy = "";
       await publishFailed(error, attemptedAt);
@@ -452,6 +581,7 @@ export async function editorView(context, route) {
       state.failure = { text: "The server refused the draft as not valid. The findings are shown below; your draft is kept.", allocated: [] };
     } else if (isKind(error, "network") || (error instanceof ApiError && error.status === 0)) {
       draft.outcomeUnknown = { at: attemptedAt };
+      state.check = null;
       persist();
       state.failure = null;
       draw();
@@ -472,6 +602,7 @@ export async function editorView(context, route) {
       const landed = landedRevision(fresh, draft);
       state.loop = fresh;
       state.landed = landed;
+      state.check = { at: clock(), outcome: landed ? "landed" : "nothing" };
       if (!landed && fresh.current.id !== draft.base.id) state.stale = "moved";
     } catch (error) {
       if (isKind(error, "unauthorized")) {
@@ -479,6 +610,7 @@ export async function editorView(context, route) {
         fail(error);
         return;
       }
+      state.check = { at: clock(), outcome: "unreachable" };
     }
     state.busy = "";
     draw(state.landed ? "landed" : "unknown");
@@ -486,6 +618,10 @@ export async function editorView(context, route) {
 
   async function reapplyOnto() {
     if (state.busy === "reapply") return;
+    if (Object.keys(draft.invalid).length > 0) {
+      draw("stale");
+      return;
+    }
     state.busy = "reapply";
     draw();
     try {
@@ -503,7 +639,7 @@ export async function editorView(context, route) {
         draw("failure");
         return;
       }
-      const { merged, conflicts } = reapply(draft.base.blueprint, draft.working, revision.blueprint, draft.conflicts.filter((c) => !c.choice));
+      const { merged, conflicts } = reapply(draft.base.blueprint, draft.working, revision.blueprint, { carried: draft.conflicts.filter((c) => !c.choice), from: { id: draft.base.id, name: revisionLabel(state.loop, draft.base.id) }, to: { id: fresh.current.id, name: revisionLabel(fresh, fresh.current.id) } });
       draft = { ...draft, loopName: fresh.name || draft.loopName, base: { id: fresh.current.id, name: revision.process.name || "", hash: revision.process.hash || "", blueprint: JSON.parse(JSON.stringify(revision.blueprint)) }, working: merged, conflicts, known: revisionIds(fresh), outcomeUnknown: null };
       state.loop = fresh;
       state.stale = null;
@@ -513,7 +649,7 @@ export async function editorView(context, route) {
       state.generation += 1;
       persist();
       const name = revisionLabel(fresh, fresh.current.id);
-      state.notice = conflicts.length > 0 ? { tone: "caution", text: `Your changes were reapplied on ${name}. ${conflicts.length} ${conflicts.length === 1 ? "change clashes" : "changes clash"} with it and ${conflicts.length === 1 ? "needs" : "need"} your choice. Nothing was published.` } : { tone: "success", text: `Your changes were reapplied on ${name}. Nothing was published; validate, then publish.` };
+      state.notice = { kind: "reapplied", name, clashes: conflicts.length };
       state.busy = "";
       draw(conflicts.length > 0 ? "conflicts" : "notice");
       queueValidate();
@@ -530,10 +666,10 @@ export async function editorView(context, route) {
 
   function draw(focus) {
     drawBanners(focus === "conflicts" ? "" : focus);
-    drawFindings();
     drawConflicts();
     drawFields();
     drawGraph();
+    drawFindings();
     drawPanel();
     drawSummary();
     if (focus === "conflicts") {
@@ -543,13 +679,22 @@ export async function editorView(context, route) {
   }
 
   setTitle(`Editing ${loop.name || `loop ${loop.id}`} · Processor`);
+  root.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.confirming) closeConfirm();
+    else if (event.key === "Escape" && state.discarding) closeDiscard();
+    else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      const publish = byId("publish");
+      (publish && !publish.disabled ? publish : byId("validate")).focus();
+    }
+  });
   root.append(
-    h("header", { class: "proc-head" }, h("div", { class: "title-row" }, h("h1", {}, `Editing ${loop.name || `Loop ${loop.id}`}`), h("span", { class: "badge" }, `draft based on ${baseName()}`)), h("p", { class: "muted" }, "The draft is kept in this tab. The server is the only judge: validate before you publish. ", h("a", { href: loopHash(loopId) }, "Back to the loop"))),
+    slots.header,
     slots.banners,
-    slots.findings,
     slots.conflicts,
-    h("div", { class: "draft-bar" }, slots.summary, h("div", { class: "note-row" }, h("label", { for: "draft-note", class: "note-label" }, "Note on the new revision"), noteInput)),
+    h("div", { class: "draft-bar" }, slots.summary, h("div", { class: "note-row" }, h("label", { for: "draft-note", class: "note-label" }, "Note on the new revision (optional)"), noteInput, h("p", { class: "muted" }, "Ctrl+Enter jumps to Publish."), slots.changes)),
     h("div", { class: "process-layout" }, slots.graph, h("div", {}, slots.fields, slots.panel, slots.list)),
+    slots.findings,
   );
   draw();
   if (state.selected) choose(state.selected, false);

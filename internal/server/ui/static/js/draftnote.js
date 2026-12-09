@@ -18,7 +18,13 @@ export function draftNote({ store, loopId, loop, onDiscarded }) {
   const based = loop ? revisionLabel(loop, draft.base.id) : draft.base.name || `revision ${draft.base.id}`;
   const count = changeCount(draft);
 
+  let asking = false;
+  root.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && asking) show(true);
+  });
+
   function ask() {
+    asking = true;
     const keep = h("button", { type: "button", onclick: () => show(true) }, "Keep the draft");
     mount(
       root,
@@ -38,6 +44,7 @@ export function draftNote({ store, loopId, loop, onDiscarded }) {
   }
 
   function show(refocus) {
+    asking = false;
     const discardButton = h("button", { type: "button", onclick: ask }, "Discard");
     mount(root, h("strong", {}, `Unsaved draft based on ${based}. `), `${count} ${count === 1 ? "change" : "changes"}. `, h("a", { href: editHash(loopId) }, "Resume"), " ", discardButton);
     if (refocus === true) discardButton.focus({ preventScroll: true });

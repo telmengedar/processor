@@ -66,6 +66,17 @@ export function landedRevision(loop, draft) {
 }
 
 /**
+ * Makes server text read as its own sentence: it starts with a capital and ends with a full stop.
+ * @param text The server's text.
+ */
+export function sentence(text) {
+  const trimmed = (text || "").trim();
+  if (trimmed === "") return "";
+  const capital = `${trimmed[0].toUpperCase()}${trimmed.slice(1)}`;
+  return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+}
+
+/**
  * Words the answer to a failed publish, and says which allocated node ids it leaves behind.
  * @param error The failure of the publish call.
  */
@@ -73,7 +84,7 @@ export function publishFailure(error) {
   const allocated = Array.isArray(error.details && error.details.allocated) ? error.details.allocated : [];
   switch (error.kind) {
     case "publication_failed":
-      return { text: `The publication did not complete and the loop is unchanged. Your draft is kept; you can try again. ${error.message}`.trim(), allocated };
+      return { text: `The publication did not complete and the loop is unchanged. Your draft is kept; you can try again. ${sentence(error.message)}`.trim(), allocated };
     case "rejected":
       return { text: `The server did not accept the draft: ${error.message}`, allocated };
     case "loops_unavailable":
@@ -83,6 +94,6 @@ export function publishFailure(error) {
     case "not_found":
       return { text: "This loop no longer exists. Your draft is kept; download it if you want to keep the work.", allocated };
     default:
-      return { text: `The publish failed${error.status ? ` (HTTP ${error.status})` : ""}. Your draft is kept. ${error.message || ""}`.trim(), allocated };
+      return { text: `The publish failed${error.status ? ` (HTTP ${error.status})` : ""}. Your draft is kept. ${sentence(error.message)}`.trim(), allocated };
   }
 }

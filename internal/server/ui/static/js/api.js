@@ -143,6 +143,9 @@ export function createClient({ fetch, tokenStore }) {
       if (!tokenStore.set(token)) throw new ApiError("storage", 0, "", "session storage is unavailable");
       return catalogue;
     },
+    catalogue() {
+      return request("catalogue", {}, tokenStore.get());
+    },
     processes({ count = 50, cursor, prefix } = {}) {
       return request("processes", { count, continue: cursor, prefix }, tokenStore.get());
     },

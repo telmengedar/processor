@@ -3,7 +3,7 @@ import { h, mount } from "./dom.js";
 import { formatTime, shortHash } from "./format.js";
 import { CALLERS_TEXT, conflictText, historyRows, newerThanCurrent, revisionLabel, STALE_TEXT } from "./loopmodel.js";
 import { createLoopPager } from "./pager.js";
-import { badge, definition, loopsUnavailable } from "./parts.js";
+import { badge, definition, loopsUnavailable, successNotice } from "./parts.js";
 import { draftNote } from "./draftnote.js";
 import { editState } from "./editmodel.js";
 import { editHash, loopHash, processHash } from "./router.js";
@@ -85,9 +85,10 @@ function integrityBadge(integrity) {
  * @param context.fail Called with a failure that ends the view, such as a rejected token.
  * @param context.title Sets the document title while this view is the one on screen; absent means none.
  * @param context.store The draft store of the tab; absent means no draft note.
+ * @param context.flash Holds the message the editor leaves after a publish; absent means none.
  * @param route The parsed route with the loop id.
  */
-export async function loopView({ client, fail, title, store }, route) {
+export async function loopView({ client, fail, title, store, flash }, route) {
   let first;
   try {
     first = await client.loop(route.id);
@@ -96,6 +97,7 @@ export async function loopView({ client, fail, title, store }, route) {
     throw error;
   }
   const root = h("section");
+  let published = flash ? flash.take(route.id) : "";
   const state = { loop: first, edit: await editState(client, first), pending: null, busy: false, error: "", notice: null, stale: false };
   const setTitle = title || (() => {});
 
@@ -188,6 +190,7 @@ export async function loopView({ client, fail, title, store }, route) {
       store ? draftNote({ store, loopId: loop.id, loop, onDiscarded: () => draw("") }) : null,
       currentBlock(loop),
       h("p", { class: "muted" }, CALLERS_TEXT),
+      published ? successNotice(published) : null,
       notice,
       h("h2", {}, "History"),
       built.table,
@@ -202,6 +205,7 @@ export async function loopView({ client, fail, title, store }, route) {
 
   function open(revision) {
     if (state.busy) return;
+    published = "";
     state.pending = { to: revision, from: state.loop.current.id };
     state.error = "";
     draw("confirm");

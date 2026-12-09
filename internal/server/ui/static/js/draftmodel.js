@@ -155,21 +155,33 @@ export function withTransitions(blueprint, symbol, rows) {
 }
 
 /**
- * Applies a user edit to the rows of a step: the default flag and the predicate exclude each other, and only one row of a step is the default.
+ * Tells how a transition row is chosen: it is the default, it holds a condition, or it carries a name the step picks.
+ * @param row The transition row.
+ * @param pendingWhen Whether a condition is being typed that does not hold yet.
+ */
+export function rowMode(row, pendingWhen) {
+  if (row.default) return "default";
+  return row.when || pendingWhen ? "when" : "name";
+}
+
+/**
+ * Changes how one transition row is chosen on a copy of the rows; the other two ways are cleared, so the row never holds more than one.
+ * @param rows The current rows.
+ * @param index The row that changes.
+ * @param mode The new way: default, when or name.
+ */
+export function withMode(rows, index, mode) {
+  return rows.map((row, i) => (i === index ? { ...row, default: mode === "default", when: mode === "when" ? row.when : null, name: mode === "name" ? row.name : "" } : row));
+}
+
+/**
+ * Applies a user edit to a row of a step on a copy of the rows.
  * @param rows The current rows.
  * @param index The row that changed.
  * @param patch The new values of that row.
  */
 export function patchRow(rows, index, patch) {
-  return rows.map((row, i) => {
-    if (i === index) {
-      const next = { ...row, ...patch };
-      if (patch.default === true) next.when = null;
-      if (patch.when) next.default = false;
-      return next;
-    }
-    return patch.default === true ? { ...row, default: false } : row;
-  });
+  return rows.map((row, i) => (i === index ? { ...row, ...patch } : row));
 }
 
 /**
@@ -207,12 +219,17 @@ export function parseBody(original, text, type) {
   return { ok: true, body: value };
 }
 
+const PATH_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+/** The pattern a transition name must match, in words. */
+export const NAME_RULE = "A name starts with a letter or an underscore and continues with letters, digits, - or _.";
+
 /**
- * Reads the text of a transition predicate: blank is no predicate, otherwise a JSON object with a path and an expected value.
+ * Reads the text of a transition predicate: a JSON object with a dotted path and an expected value, as the loader demands.
  * @param text The edited text.
  */
 export function parseWhen(text) {
-  if (text.trim() === "") return { ok: true, when: null };
+  if (text.trim() === "") return { ok: false, error: 'Enter a condition, for example {"path": "kind", "equals": "reply"}.' };
   let value;
   try {
     value = JSON.parse(text);
@@ -220,17 +237,34 @@ export function parseWhen(text) {
     return { ok: false, error: `Not valid JSON: ${error.message}` };
   }
   if (value === null || typeof value !== "object" || Array.isArray(value)) return { ok: false, error: "The predicate must be a JSON object." };
+  if (typeof value.path !== "string" || value.path === "" || !value.path.split(".").every((key) => PATH_KEY.test(key))) return { ok: false, error: 'The predicate needs a "path" of keys joined by dots, such as "reply" or "result.kind".' };
+  if (!("equals" in value)) return { ok: false, error: 'The predicate needs an "equals" value.' };
   return { ok: true, when: value };
 }
 
 /**
- * Reads the text of the maxVisits field: blank removes it, otherwise a whole number of at least one.
+ * Reads the text of a transition name, which must match the loader's pattern.
  * @param text The edited text.
  */
-export function parseMaxVisits(text) {
+export function parseName(text) {
+  if (text === "") return { ok: false, error: `Enter a name. ${NAME_RULE}` };
+  if (!PATH_KEY.test(text)) return { ok: false, error: NAME_RULE };
+  return { ok: true, name: text };
+}
+
+/**
+ * Reads the text of the maxVisits field: blank removes it, otherwise a whole number within the engine's limits.
+ * @param text The edited text.
+ * @param limits The lowest and highest allowed value, as the catalogue publishes them.
+ * @param limits.low The lowest allowed value.
+ * @param limits.high The highest allowed value.
+ */
+export function parseMaxVisits(text, { low, high }) {
   if (text.trim() === "") return { ok: true, value: undefined };
   const value = Number(text);
-  if (!Number.isInteger(value) || value < 1) return { ok: false, error: "Enter a whole number of at least 1, or leave it blank." };
+  if (!Number.isInteger(value)) return { ok: false, error: `Enter a whole number from ${low} to ${high}, or leave it blank.` };
+  if (value < low) return { ok: false, error: `${value} is below the lowest allowed value, ${low}. Enter a whole number from ${low} to ${high}, or leave it blank.` };
+  if (value > high) return { ok: false, error: `${value} is above the highest allowed value, ${high}. Enter a whole number from ${low} to ${high}, or leave it blank.` };
   return { ok: true, value };
 }
 
@@ -242,9 +276,10 @@ export function parseMaxVisits(text) {
  */
 export function shiftInvalid(invalid, symbol, removed) {
   const next = {};
-  const prefix = `when:${symbol}:`;
+  const prefixes = [`when:${symbol}:`, `name:${symbol}:`];
   for (const [key, text] of Object.entries(invalid)) {
-    if (!key.startsWith(prefix)) {
+    const prefix = prefixes.find((p) => key.startsWith(p));
+    if (!prefix) {
       next[key] = text;
       continue;
     }
@@ -253,4 +288,17 @@ export function shiftInvalid(invalid, symbol, removed) {
     next[index > removed ? `${prefix}${index - 1}` : key] = text;
   }
   return next;
+}
+
+/**
+ * Lists the steps and members whose own definition or transitions differ from the base.
+ * @param changes The change set of the draft.
+ */
+export function editedSymbols(changes) {
+  const symbols = new Set();
+  for (const change of changes) {
+    if (change.kind === "node" && change.change !== "removed") symbols.add(change.key);
+    if (change.kind === "edge") symbols.add(change.key.split(">")[0]);
+  }
+  return symbols;
 }

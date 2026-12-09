@@ -1,4 +1,4 @@
-import { bodyToText, parseBody, parseMaxVisits, parseWhen } from "./draftmodel.js";
+import { bodyToText, parseBody, parseMaxVisits, parseName, parseWhen, rowMode } from "./draftmodel.js";
 import { countText, countsOf, rowFindings } from "./findings.js";
 import { h, mount } from "./dom.js";
 import { definition } from "./parts.js";
@@ -21,60 +21,75 @@ function setError(element, text) {
   element.hidden = text === "";
 }
 
-function chip(member, role, mapped, select) {
+function chip(member, role, mapped, edited, select) {
   const counts = countsOf(mapped, member.symbol);
   const marks = countText(counts);
-  return h("li", {}, h("button", { type: "button", "aria-pressed": "false", "data-symbol": member.symbol, onclick: () => select(member.symbol) }, `${role}: ${member.symbol}`, marks ? ` — ${marks}` : ""));
+  const glyphs = [counts.lint > 0 ? `✕${counts.lint}` : "", counts.warnings > 0 ? `▲${counts.warnings}` : ""].filter(Boolean).join(" ");
+  const label = [`${role}: ${member.symbol}`, edited.has(member.symbol) ? "edited" : "", marks].filter(Boolean).join(", ");
+  return h("li", {}, h("button", { type: "button", "aria-pressed": "false", "aria-label": label, "data-symbol": member.symbol, onclick: () => select(member.symbol) }, `${role}: ${member.symbol}`, edited.has(member.symbol) ? h("span", { class: "chip-edited" }, " ✎ edited") : null, h("span", { class: "chip-mark", "aria-hidden": "true" }, glyphs)));
 }
 
+const MODES = [
+  ["default", "Default: taken when no other transition matches"],
+  ["when", "Condition: taken when the step's output matches"],
+  ["name", "Name: taken when the step picks this name"],
+];
+
 /**
- * The editable detail panel of one node: its findings, the steps and members it uses, its transitions with controls, and its body in a text area.
+ * The editable detail panel of one node: the steps and members it uses, its transitions with controls, its body in a text area and its findings.
  * The symbol, the node type and the name are shown but fixed; typing updates the draft through the handlers without rebuilding the panel.
+ * Everything a validation can change sits below the controls, so a result never moves the field being edited.
  * @param options The panel inputs.
  * @param options.entry The model entry of the node.
  * @param options.model The model derived from the working blueprint.
  * @param options.steps The symbols of the steps a transition may lead to.
  * @param options.rows The transition rows of the step, empty for a member.
  * @param options.mapped The findings mapped to symbols.
+ * @param options.clashes The indices of the open clashes that concern this node.
+ * @param options.edited Returns the symbols of the nodes whose definition or transitions differ from the base.
  * @param options.invalid The pending texts that are not valid yet, by key.
  * @param options.disabled Whether the controls are held, as while a publish is in flight.
  * @param options.handlers The callbacks that change the draft.
  * @param options.handlers.select Called with a symbol to select.
  * @param options.handlers.onBody Called with the symbol and the edited body text; returns the error text, empty when the text is valid.
  * @param options.handlers.onWhen Called with the symbol, the row index and the predicate text; returns the error text, empty when valid.
+ * @param options.handlers.onName Called with the symbol, the row index and the name; returns the error text, empty when valid.
  * @param options.handlers.onRow Called with the symbol, the row index and a patch of that row.
+ * @param options.handlers.toClash Called with the index of a clash to move focus to it.
  * @param options.handlers.onAdd Called with the symbol to add a transition row.
  * @param options.handlers.onRemove Called with the symbol and the row index to remove.
  */
-export function editPanel({ entry, model, steps, rows, mapped, invalid, disabled, handlers }) {
+export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, handlers }) {
   const symbol = entry.symbol;
   const own = h("ul", { class: "finding-list" });
   const rowSlots = [];
   const chipSlot = h("ul", { class: "chips-list" });
+  const editedTag = h("span");
   const refList = entry.isStep ? [["prompt", entry.prompts], ["tool", entry.tools], ["code", entry.codes]].flatMap(([role, list]) => list.map((member) => [member, role])) : [];
 
   function refreshFindings(next) {
     const found = symbolFindings(next, symbol);
+    mount(editedTag, edited().has(symbol) ? h("span", { class: "badge warn lead" }, "✎ edited") : null);
     mount(own, found.length === 0 ? h("li", { class: "muted" }, "No findings for this node.") : findingItems(found));
     if (!entry.isStep) return;
-    mount(chipSlot, refList.map(([member, role]) => chip(member, role, next, handlers.select)));
+    mount(chipSlot, refList.map(([member, role]) => chip(member, role, next, edited(), handlers.select)));
     const perRow = rowFindings(next, symbol, rows);
     rowSlots.forEach((slot, index) => mount(slot, perRow[index].map((finding) => h("span", {}, h("strong", {}, "Error "), `${finding.message}`))));
   }
 
   const parts = [
-    h("h2", { tabindex: "-1" }, symbol),
+    h("h2", { tabindex: "-1" }, symbol, editedTag),
     definition(["Type", entry.type], ["Name", entry.name], ["Kind", entry.isStep ? entry.kind : ""], symbol === model.entry ? ["Role", "entry"] : null, symbol === model.exception ? ["Role", "exception handler"] : null),
     h("p", { class: "muted" }, "The symbol, the node type and the name are fixed in this editor."),
-    h("h3", {}, "Findings"),
-    own,
+    clashes.length > 0 ? h("p", { class: "notice caution", role: "status" }, h("strong", {}, "Clash. "), "What you edit here clashes with the newer revision and stays open until you choose. ", h("button", { type: "button", class: "link", onclick: () => handlers.toClash(clashes[0]) }, "Go to the clash")) : null,
   ];
 
   if (entry.isStep) {
     if (refList.length > 0) parts.push(h("h3", {}, "Uses"), chipSlot);
-    parts.push(h("h3", {}, "Transitions out"));
+    parts.push(h("h3", {}, "Transitions out"), h("p", { class: "muted" }, "Each transition is the default, holds a condition on the step's output, or carries a name the step picks. A step has at most one default."));
     const targets = [...new Set([...steps, ...rows.map((row) => row.to)])];
     const list = h("div", { class: "rows" });
+    const defaultAt = rows.findIndex((row) => row.default);
     rows.forEach((row, index) => {
       const slot = h("p", { class: "row-finding", role: "status" });
       rowSlots.push(slot);
@@ -84,27 +99,37 @@ export function editPanel({ entry, model, steps, rows, mapped, invalid, disabled
         ...targets.map((target) => h("option", { value: target, selected: target === row.to }, target)),
       );
       to.value = row.to;
-      const name = h("input", { type: "text", id: `row-${index}-name`, autocomplete: "off", disabled, oninput: () => handlers.onRow(symbol, index, { name: name.value }, true) });
-      name.value = row.name;
-      const pending = invalid[`when:${symbol}:${index}`];
-      const whenText = pending !== undefined ? pending : row.when ? JSON.stringify(row.when) : "";
-      const whenError = fieldError(`row-${index}-when-error`, pending !== undefined ? parseWhen(pending).error || "" : "");
-      const when = h("input", { type: "text", id: `row-${index}-when`, "data-focus": `row-${index}-when`, autocomplete: "off", spellcheck: "false", placeholder: '{"path": "…", "equals": …}', disabled, "aria-describedby": `row-${index}-when-error`, oninput: () => setError(whenError, handlers.onWhen(symbol, index, when.value)) });
-      when.value = whenText;
-      const isDefault = h("input", { type: "checkbox", id: `row-${index}-default`, "data-focus": `row-${index}-default`, checked: row.default, disabled, onchange: () => handlers.onRow(symbol, index, { default: isDefault.checked }) });
-      isDefault.checked = row.default;
+      const pendingWhen = invalid[`when:${symbol}:${index}`];
+      const mode = rowMode(row, pendingWhen !== undefined);
+      const pick = h(
+        "select",
+        { id: `row-${index}-mode`, "data-focus": `row-${index}-mode`, disabled, onchange: () => handlers.onRow(symbol, index, { mode: pick.value }) },
+        ...MODES.map(([value, text]) => h("option", { value, selected: value === mode, disabled: value === "default" && defaultAt >= 0 && defaultAt !== index }, text)),
+      );
+      pick.value = mode;
+      const detail = [];
+      if (mode === "when") {
+        const whenText = pendingWhen !== undefined ? pendingWhen : JSON.stringify(row.when);
+        const whenError = fieldError(`row-${index}-when-error`, pendingWhen !== undefined ? parseWhen(pendingWhen).error || "" : "");
+        const when = h("input", { type: "text", id: `row-${index}-when`, "data-focus": `row-${index}-when`, autocomplete: "off", spellcheck: "false", placeholder: '{"path": "kind", "equals": "reply"}', disabled, "aria-describedby": `row-${index}-when-error`, oninput: () => setError(whenError, handlers.onWhen(symbol, index, when.value)) });
+        when.value = whenText;
+        detail.push(h("label", { for: `row-${index}-when` }, "Condition (JSON)"), when, whenError);
+      } else if (mode === "name") {
+        const pendingName = invalid[`name:${symbol}:${index}`];
+        const nameError = fieldError(`row-${index}-name-error`, pendingName !== undefined ? parseName(pendingName).error || "" : "");
+        const name = h("input", { type: "text", id: `row-${index}-name`, "data-focus": `row-${index}-name`, autocomplete: "off", spellcheck: "false", disabled, "aria-describedby": `row-${index}-name-error`, oninput: () => setError(nameError, handlers.onName(symbol, index, name.value)) });
+        name.value = pendingName !== undefined ? pendingName : row.name;
+        detail.push(h("label", { for: `row-${index}-name` }, "Name"), name, nameError);
+      }
       list.append(
         h(
           "div",
           { class: "row", role: "group", "aria-label": `Transition ${index + 1}` },
           h("label", { for: `row-${index}-to` }, "Target"),
           to,
-          h("label", { for: `row-${index}-name` }, "Label"),
-          name,
-          h("label", { for: `row-${index}-when` }, "Condition (JSON)"),
-          when,
-          whenError,
-          h("label", { class: "check", for: `row-${index}-default` }, isDefault, " Default"),
+          h("label", { for: `row-${index}-mode` }, "Taken"),
+          pick,
+          ...detail,
           h("button", { type: "button", disabled, "aria-label": `Remove transition ${index + 1} to ${row.to}`, onclick: () => handlers.onRemove(symbol, index) }, "Remove"),
           slot,
         ),
@@ -118,13 +143,19 @@ export function editPanel({ entry, model, steps, rows, mapped, invalid, disabled
 
   const pendingBody = invalid[`body:${symbol}`];
   const bodyError = fieldError("body-error", pendingBody !== undefined ? parseBody(entry.body, pendingBody, entry.type).error || "" : "");
-  const body = h("textarea", { id: "body-edit", class: "body-edit", spellcheck: "false", rows: "16", disabled, "aria-describedby": "body-error", oninput: () => setError(bodyError, handlers.onBody(symbol, body.value)) });
+  const body = h("textarea", { id: "body-edit", class: "body-edit", spellcheck: "false", rows: "12", disabled, "aria-describedby": "body-error", oninput: () => { setError(bodyError, handlers.onBody(symbol, body.value)); grow(body); } });
   body.value = pendingBody !== undefined ? pendingBody : bodyToText(entry.body);
-  parts.push(h("h3", {}, entry.isStep ? "Step definition" : "Body"), h("label", { for: "body-edit", class: "sr-only" }, `Body of ${symbol}`), body, bodyError);
+  parts.push(h("h3", {}, entry.isStep ? "Step definition" : "Body"), h("label", { for: "body-edit", class: "sr-only" }, `Body of ${symbol}`), body, bodyError, h("h3", {}, "Findings"), own);
 
   const element = h("div", { class: "panel edit-panel", "aria-live": "polite" }, ...parts);
   refreshFindings(mapped);
-  return { element, refreshFindings };
+  return { element, refreshFindings, fit: () => grow(body) };
+}
+
+function grow(area) {
+  if (!area.scrollHeight) return;
+  area.style.height = "auto";
+  area.style.height = `${area.scrollHeight + 2}px`;
 }
 
 function selectOf(id, options, value, disabled, onchange) {
@@ -138,19 +169,20 @@ function selectOf(id, options, value, disabled, onchange) {
  * @param options The inputs.
  * @param options.blueprint The working blueprint.
  * @param options.steps The step symbols.
+ * @param options.limits The lowest and highest visit limit the engine allows.
  * @param options.invalid The pending texts that are not valid yet, by key.
  * @param options.disabled Whether the controls are held.
  * @param options.onField Called with the field name and a value; for maxVisits the value is the edited text, and the call returns the error text, empty when valid.
  */
-export function processFields({ blueprint, steps, invalid, disabled, onField }) {
+export function processFields({ blueprint, steps, limits, invalid, disabled, onField }) {
   const pending = invalid["field:maxVisits"];
-  const error = fieldError("max-visits-error", pending !== undefined ? parseMaxVisits(pending).error || "" : "");
-  const max = h("input", { type: "text", inputmode: "numeric", id: "max-visits", autocomplete: "off", disabled, "aria-describedby": "max-visits-error", oninput: () => setError(error, onField("maxVisits", max.value)) });
+  const error = fieldError("max-visits-error", pending !== undefined ? parseMaxVisits(pending, limits).error || "" : "");
+  const max = h("input", { type: "text", inputmode: "numeric", id: "max-visits", autocomplete: "off", disabled, "aria-describedby": "max-visits-hint max-visits-error", oninput: () => setError(error, onField("maxVisits", max.value)) });
   max.value = pending !== undefined ? pending : blueprint.maxVisits ? String(blueprint.maxVisits) : "";
   return h(
     "div",
     { class: "panel process-fields" },
     h("h2", {}, "Process"),
-    h("div", { class: "fields" }, h("label", { for: "entry-step" }, "Entry step"), selectOf("entry-step", steps.map((s) => [s, s]), blueprint.entry, disabled, (value) => onField("entry", value)), h("label", { for: "exception-step" }, "Exception handler"), selectOf("exception-step", [["", "none"], ...steps.map((s) => [s, s])], blueprint.exception || "", disabled, (value) => onField("exception", value)), h("label", { for: "max-visits" }, "Max visits"), max, error),
+    h("div", { class: "fields" }, h("label", { for: "entry-step" }, "Entry step"), selectOf("entry-step", steps.map((s) => [s, s]), blueprint.entry, disabled, (value) => onField("entry", value)), h("label", { for: "exception-step" }, "Exception handler"), selectOf("exception-step", [["", "none"], ...steps.map((s) => [s, s])], blueprint.exception || "", disabled, (value) => onField("exception", value)), h("label", { for: "max-visits" }, `Max visits (${limits.low} to ${limits.high})`), max, h("p", { class: "muted field-hint", id: "max-visits-hint" }, `How often one step may run in one run: a whole number from ${limits.low} to ${limits.high}. Leave it blank to leave the field out.`), error),
   );
 }

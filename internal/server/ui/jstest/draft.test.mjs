@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "../static/js/api.js";
-import { bodyToText, changeSet, cloneBlueprint, parseBody, parseMaxVisits, parseWhen, patchRow, shiftInvalid, stepSymbols, transitionRows, withBody, withField, withTransitions } from "../static/js/draftmodel.js";
+import { bodyToText, changeSet, cloneBlueprint, editedSymbols, parseBody, parseMaxVisits, parseName, parseWhen, patchRow, rowMode, shiftInvalid, stepSymbols, transitionRows, withBody, withField, withMode, withTransitions } from "../static/js/draftmodel.js";
 import { armLeaveGuard, changeCount, createDraftStore, hasWork } from "../static/js/draftstore.js";
 import { editability, landedRevision, newDraft, publishFailure } from "../static/js/editmodel.js";
 import { countText, countsOf, mapFindings, mentions, rowFindings } from "../static/js/findings.js";
-import { reapply, settle } from "../static/js/merge.js";
+import { currentOf, reapply, settle } from "../static/js/merge.js";
+import { combinedText, threeWay } from "../static/js/textdiff.js";
 import { gangolfRevision } from "./fixtures.mjs";
 
 function small() {
@@ -86,14 +87,20 @@ test("transition rows leave references alone and a replace keeps the position of
   assert.equal(next.edges[3].role, "prompt");
 });
 
-test("a step has at most one default and a predicate and the default exclude each other", () => {
-  const rows = [{ to: "b", name: "", when: null, default: true }, { to: "c", name: "", when: { path: "p", equals: 1 }, default: false }];
-  const chosen = patchRow(rows, 1, { default: true });
-  assert.deepEqual(chosen.map((r) => r.default), [false, true]);
-  assert.equal(chosen[1].when, null);
-  const conditional = patchRow(rows, 0, { when: { path: "q", equals: 2 } });
-  assert.equal(conditional[0].default, false);
-  assert.deepEqual(patchRow(rows, 0, { name: "n" })[1], rows[1]);
+test("a transition row holds exactly one of default, condition or name, whichever way it is switched", () => {
+  const rows = [{ to: "b", name: "", when: null, default: true }, { to: "c", name: "n", when: null, default: false }, { to: "d", name: "", when: { path: "p", equals: 1 }, default: false }];
+  assert.deepEqual(rows.map((r) => rowMode(r, false)), ["default", "name", "when"]);
+  for (const mode of ["default", "when", "name"]) {
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = withMode(rows, i, mode)[i];
+      const held = [row.default, Boolean(row.when), row.name !== ""].filter(Boolean).length;
+      assert.equal(held <= 1, true, `${mode} on row ${i} holds ${held}`);
+      assert.equal(row.default, mode === "default");
+    }
+  }
+  assert.equal(withMode(rows, 1, "when")[1].when, null, "a new condition starts empty");
+  assert.equal(rowMode({ to: "x", name: "", when: null, default: false }, true), "when", "a condition being typed counts as the condition mode");
+  assert.deepEqual(patchRow(rows, 1, { name: "m" })[0], rows[0]);
 });
 
 test("the step key is locked, a body keeps its shape and bad JSON names its problem", () => {
@@ -108,61 +115,138 @@ test("the step key is locked, a body keeps its shape and bad JSON names its prob
   assert.equal(bodyToText({ a: 1 }), '{\n  "a": 1\n}');
 });
 
-test("predicate and visit limit texts are read strictly", () => {
-  assert.deepEqual(parseWhen("  "), { ok: true, when: null });
-  assert.deepEqual(parseWhen('{"path":"p","equals":1}'), { ok: true, when: { path: "p", equals: 1 } });
+test("conditions, names and visit limits are read as the loader reads them", () => {
+  assert.equal(parseWhen("  ").ok, false);
+  assert.match(parseWhen("  ").error, /Enter a condition/);
+  assert.deepEqual(parseWhen('{"path":"p.q","equals":1}'), { ok: true, when: { path: "p.q", equals: 1 } });
   assert.equal(parseWhen("nope").ok, false);
   assert.equal(parseWhen("[1]").ok, false);
-  assert.deepEqual(parseMaxVisits(""), { ok: true, value: undefined });
-  assert.deepEqual(parseMaxVisits("12"), { ok: true, value: 12 });
-  for (const bad of ["0", "-1", "1.5", "x"]) assert.equal(parseMaxVisits(bad).ok, false, bad);
+  assert.match(parseWhen('{"equals":1}').error, /"path"/);
+  assert.match(parseWhen('{"path":"a..b","equals":1}').error, /"path"/);
+  assert.match(parseWhen('{"path":"a"}').error, /"equals"/);
+  assert.deepEqual(parseName("reply-2"), { ok: true, name: "reply-2" });
+  for (const bad of ["", "2fast", "has space", "dot.ted"]) assert.equal(parseName(bad).ok, false, bad);
+  const limits = { low: 1, high: 32 };
+  assert.deepEqual(parseMaxVisits("", limits), { ok: true, value: undefined });
+  assert.deepEqual(parseMaxVisits("12", limits), { ok: true, value: 12 });
+  assert.deepEqual(parseMaxVisits("32", limits), { ok: true, value: 32 });
+  assert.match(parseMaxVisits("33", limits).error, /33 is above the highest allowed value, 32/);
+  assert.match(parseMaxVisits("0", limits).error, /0 is below the lowest allowed value, 1/);
+  for (const bad of ["-1", "1.5", "x"]) assert.equal(parseMaxVisits(bad, limits).ok, false, bad);
+  assert.equal(parseMaxVisits("40", { low: 1, high: 64 }).ok, true, "the range is the catalogue's, not a constant");
 });
 
 test("removing a transition row re-keys the pending texts of that step only", () => {
   const invalid = { "when:a:0": "x", "when:a:1": "y", "when:a:2": "z", "when:b:1": "k", "body:a": "q" };
   assert.deepEqual(shiftInvalid(invalid, "a", 1), { "when:a:0": "x", "when:a:1": "z", "when:b:1": "k", "body:a": "q" });
+  assert.deepEqual(shiftInvalid({ "name:a:0": "p", "name:a:1": "q", "name:a:2": "r" }, "a", 1), { "name:a:0": "p", "name:a:1": "r" });
 });
 
 test("steps are listed by type", () => {
   assert.deepEqual(stepSymbols(small()), ["a", "b", "c"]);
 });
 
-test("a reapply takes the side that changed, agrees on equal changes and lists a clash for both-different", () => {
+const REVS = { from: { id: 1, name: "r1" }, to: { id: 2, name: "r2" } };
+const re = (base, mine, theirs, carried = []) => reapply(base, mine, theirs, { carried, ...REVS });
+const bodyIn = (blueprint) => blueprint.nodes.find((n) => n.symbol === "t").body;
+
+test("a reapply takes the side that changed, agrees on equal changes and raises a clash holding the user's value for both-different", () => {
   const base = small();
   const mine = withField(withBody(base, "t", "mine"), "maxVisits", 7);
   const theirs = withField(withBody(base, "t", "theirs"), "entry", "b");
-  const { merged, conflicts } = reapply(base, mine, theirs);
+  const { merged, conflicts } = re(base, mine, theirs);
   assert.equal(merged.maxVisits, 7, "only mine changed it");
   assert.equal(merged.entry, "b", "only theirs changed it");
   assert.deepEqual(conflicts.map((c) => [c.kind, c.key, c.choice]), [["node", "t", null]]);
-  assert.equal(merged.nodes.find((n) => n.symbol === "t").body, "theirs", "a clash starts on the new revision's value");
-  const same = reapply(base, withBody(base, "t", "x"), withBody(base, "t", "x"));
-  assert.deepEqual(same.conflicts, []);
+  assert.equal(bodyIn(merged), "mine", "the user's value stays in the working blueprint while the clash is open");
+  const clash = conflicts[0];
+  assert.equal(clash.base.body, bodyIn(base), "the true base");
+  assert.equal(clash.theirs.body, "theirs");
+  assert.deepEqual([clash.baseRevision, clash.theirsRevision], [REVS.from, REVS.to]);
+  assert.equal("mine" in clash || "mineAbsent" in clash, false, "a clash holds no user value");
+  assert.deepEqual(re(base, withBody(base, "t", "x"), withBody(base, "t", "x")).conflicts, []);
 });
 
-test("a clash the user has not settled survives the next reapply and is still offered, however the loop moved", () => {
+test("a clash left untouched survives a second reapply with the user's value still in the working blueprint", () => {
   const base = small();
-  const mine = withBody(base, "t", "mine");
-  const first = reapply(base, mine, withBody(base, "t", "theirs"));
-  assert.equal(first.conflicts.length, 1);
+  const first = re(base, withBody(base, "t", "mine"), withBody(base, "t", "theirs"));
   const moved = withField(withBody(base, "t", "theirs"), "maxVisits", 9);
-  const second = reapply(withBody(base, "t", "theirs"), first.merged, moved, first.conflicts);
+  const second = reapply(withBody(base, "t", "theirs"), first.merged, moved, { carried: first.conflicts, from: { id: 2, name: "r2" }, to: { id: 3, name: "r3" } });
   assert.equal(second.conflicts.length, 1);
-  assert.equal(second.conflicts[0].mine, first.conflicts[0].mine, "the user's side is kept");
-  assert.equal(second.conflicts[0].theirs.body, "theirs");
-  assert.equal(second.conflicts[0].choice, null);
+  assert.equal(bodyIn(second.merged), "mine");
   assert.equal(second.merged.maxVisits, 9);
-  assert.equal(settle(second.merged, second.conflicts[0], "mine").nodes.find((n) => n.symbol === "t").body, "mine");
-  const changedAgain = reapply(withBody(base, "t", "theirs"), first.merged, withBody(base, "t", "theirs again"), first.conflicts);
-  assert.equal(changedAgain.conflicts[0].theirs.body, "theirs again");
-  assert.equal(changedAgain.merged.nodes.find((n) => n.symbol === "t").body, "theirs again");
-  const dropped = reapply(withBody(base, "t", "theirs"), first.merged, withBody(base, "t", "mine"), first.conflicts);
-  assert.deepEqual(dropped.conflicts, [], "when the new revision agrees with the user there is nothing to choose");
-  assert.equal(dropped.merged.nodes.find((n) => n.symbol === "t").body, "mine");
-  const reverted = reapply(withBody(base, "t", "theirs"), first.merged, base, first.conflicts);
-  assert.equal(reverted.conflicts.length, 1, "a new revision that went back to the original is still not the user's choice");
-  const forgotten = reapply(withBody(base, "t", "theirs"), first.merged, moved);
-  assert.deepEqual(forgotten.conflicts, [], "without the carried clash the user's side would be gone");
+  assert.equal(second.conflicts[0].base.body, bodyIn(base), "the true base is kept through the second reapply");
+  assert.deepEqual(second.conflicts[0].baseRevision, REVS.from);
+  assert.deepEqual(second.conflicts[0].theirsRevision, { id: 3, name: "r3" });
+  assert.equal(second.conflicts[0].choice, null);
+});
+
+test("a value typed into a clashed key after the clash opened is not dropped by the next reapply", () => {
+  const base = small();
+  const first = re(base, withBody(base, "t", "mine"), withBody(base, "t", "theirs"));
+  const typed = withBody(first.merged, "t", "Third, typed after the clash.");
+  const moved = withField(withBody(base, "t", "theirs"), "maxVisits", 9);
+  const second = re(withBody(base, "t", "theirs"), typed, moved, first.conflicts);
+  assert.equal(bodyIn(second.merged), "Third, typed after the clash.");
+  assert.equal(second.conflicts.length, 1);
+  assert.equal(second.conflicts[0].theirs.body, "theirs");
+  assert.equal(second.conflicts[0].base.body, bodyIn(base));
+});
+
+test("a carried clash stays open when the new revision went back to the original base or changed again", () => {
+  const base = small();
+  const first = re(base, withBody(base, "t", "mine"), withBody(base, "t", "theirs"));
+  const reverted = re(withBody(base, "t", "theirs"), first.merged, base, first.conflicts);
+  assert.equal(reverted.conflicts.length, 1, "a revision that went back is not the user's choice");
+  assert.equal(bodyIn(reverted.merged), "mine");
+  const again = re(withBody(base, "t", "theirs"), first.merged, withBody(base, "t", "theirs again"), first.conflicts);
+  assert.equal(again.conflicts[0].theirs.body, "theirs again");
+  assert.equal(bodyIn(again.merged), "mine");
+});
+
+test("a carried clash whose key the user now holds exactly as the new revision does is dropped with the value kept", () => {
+  const base = small();
+  const first = re(base, withBody(base, "t", "mine"), withBody(base, "t", "theirs"));
+  const agreed = re(withBody(base, "t", "theirs"), withBody(first.merged, "t", "same"), withBody(base, "t", "same"), first.conflicts);
+  assert.deepEqual(agreed.conflicts, []);
+  assert.equal(bodyIn(agreed.merged), "same");
+});
+
+test("only open clashes are carried: a clash kept as mine is not raised again when the loop moves on", () => {
+  const base = small();
+  const first = re(base, withBody(base, "t", "mine"), withBody(base, "t", "theirs"));
+  const closed = first.conflicts.map((c) => ({ ...c, choice: "mine" }));
+  const moved = withField(withBody(base, "t", "theirs"), "maxVisits", 9);
+  const open = first.conflicts;
+  const carriedOpen = re(withBody(base, "t", "theirs"), first.merged, moved, open);
+  assert.equal(carriedOpen.conflicts.length, 1, "scenario: an open clash is raised again");
+  const filtered = re(withBody(base, "t", "theirs"), first.merged, moved, closed.filter((c) => !c.choice));
+  assert.deepEqual(filtered.conflicts, [], "a clash the user closed is the user's value against the new base");
+  assert.equal(bodyIn(filtered.merged), "mine");
+});
+
+test("keeping mine writes nothing and keeping theirs writes their value or removes the key", () => {
+  const base = small();
+  const first = re(base, withBody(base, "t", "mine"), withBody(base, "t", "theirs"));
+  const edited = withBody(first.merged, "t", "later edit");
+  assert.equal(settle(edited, first.conflicts[0], "mine"), edited, "Keep mine returns the blueprint untouched");
+  assert.equal(bodyIn(settle(edited, first.conflicts[0], "mine")), "later edit");
+  assert.equal(bodyIn(settle(edited, first.conflicts[0], "theirs")), "theirs");
+  const gone = cloneBlueprint(base);
+  gone.nodes = gone.nodes.filter((n) => n.symbol !== "t");
+  gone.edges = gone.edges.filter((e) => e.from !== "t");
+  const removed = re(base, withBody(base, "t", "mine"), gone);
+  assert.equal(removed.conflicts[0].theirsAbsent, true);
+  assert.equal(settle(removed.merged, removed.conflicts[0], "theirs").nodes.some((n) => n.symbol === "t"), false);
+});
+
+test("the user's current value of a clashed key is read from the working blueprint, absent when the key is gone", () => {
+  const base = small();
+  const first = re(base, withBody(base, "t", "mine"), withBody(base, "t", "theirs"));
+  assert.equal(currentOf(withBody(first.merged, "t", "now"), first.conflicts[0]).value.body, "now");
+  const gone = cloneBlueprint(first.merged);
+  gone.nodes = gone.nodes.filter((n) => n.symbol !== "t");
+  assert.equal(currentOf(gone, first.conflicts[0]).absent, true);
 });
 
 test("a carried clash over a node the user added or a field they removed keeps both shapes", () => {
@@ -171,50 +255,56 @@ test("a carried clash over a node the user added or a field they removed keeps b
   added.nodes.push({ symbol: "u", type: "process-prompt-template", name: "u", body: "added by me" });
   const theirs = cloneBlueprint(base);
   theirs.nodes.push({ symbol: "u", type: "process-prompt-template", name: "u", body: "added by them" });
-  const first = reapply(base, added, theirs);
-  const second = reapply(theirs, first.merged, withField(theirs, "maxVisits", 9), first.conflicts);
-  assert.deepEqual(second.conflicts.map((c) => [c.kind, c.key, c.baseAbsent, c.mineAbsent, c.theirsAbsent]), [["node", "u", true, false, false]]);
+  const first = re(base, added, theirs);
+  const second = re(theirs, first.merged, withField(theirs, "maxVisits", 9), first.conflicts);
+  assert.deepEqual(second.conflicts.map((c) => [c.kind, c.key, c.baseAbsent, c.theirsAbsent]), [["node", "u", true, false]]);
+  assert.equal(second.merged.nodes.find((n) => n.symbol === "u").body, "added by me");
   const removed = withField(base, "maxVisits", undefined);
-  const firstField = reapply(base, removed, withField(base, "maxVisits", 6));
-  assert.equal(firstField.conflicts[0].mineAbsent, true);
-  const secondField = reapply(withField(base, "maxVisits", 6), firstField.merged, withField(base, "maxVisits", 8), firstField.conflicts);
-  assert.deepEqual(secondField.conflicts.map((c) => [c.key, c.mineAbsent, c.theirs]), [["maxVisits", true, 8]]);
-  assert.equal(settle(secondField.merged, secondField.conflicts[0], "mine").maxVisits, undefined);
+  const firstField = re(withField(base, "maxVisits", 5), removed, withField(base, "maxVisits", 6));
+  assert.equal(firstField.merged.maxVisits, undefined, "the user's removal stays while the clash is open");
+  const secondField = re(withField(base, "maxVisits", 6), firstField.merged, withField(base, "maxVisits", 8), firstField.conflicts);
+  assert.deepEqual(secondField.conflicts.map((c) => [c.key, c.theirs]), [["maxVisits", 8]]);
+  assert.equal(secondField.merged.maxVisits, undefined);
 });
 
 test("a node removed on one side and edited on the other clashes instead of vanishing", () => {
   const base = small();
-  const mine = withBody(base, "t", "mine");
   const theirs = cloneBlueprint(base);
   theirs.nodes = theirs.nodes.filter((n) => n.symbol !== "t");
   theirs.edges = theirs.edges.filter((e) => e.from !== "t");
-  const { merged, conflicts } = reapply(base, mine, theirs);
+  const { merged, conflicts } = re(base, withBody(base, "t", "mine"), theirs);
   const clash = conflicts.find((c) => c.key === "t");
-  assert.ok(clash && clash.theirsAbsent && !clash.mineAbsent);
-  assert.equal(merged.nodes.some((n) => n.symbol === "t"), false);
-  const back = settle(merged, clash, "mine");
-  assert.equal(back.nodes.find((n) => n.symbol === "t").body, "mine");
-  assert.equal(settle(back, clash, "theirs").nodes.some((n) => n.symbol === "t"), false);
+  assert.ok(clash && clash.theirsAbsent);
+  assert.equal(bodyIn(merged), "mine");
 });
 
 test("edges merge per endpoint pair: a retarget by me and an unrelated retarget by them both survive", () => {
   const base = small();
   const mine = withTransitions(base, "a", [{ to: "c", name: "", when: null, default: true }]);
   const theirs = withTransitions(base, "b", [{ to: "a", name: "", when: null, default: true }]);
-  const { merged, conflicts } = reapply(base, mine, theirs);
+  const { merged, conflicts } = re(base, mine, theirs);
   assert.deepEqual(conflicts, []);
   assert.deepEqual(merged.edges.filter((e) => !e.role).map((e) => `${e.from}>${e.to}`).sort(), ["a>c", "b>a"]);
 });
 
 test("a step whose symbol shifted between revisions shows as remove plus add and is never merged silently", () => {
   const base = small();
-  const mine = withBody(base, "t", "mine");
   const theirs = cloneBlueprint(base);
   theirs.nodes[3].symbol = "t2";
   theirs.edges[2].from = "t2";
-  const { merged, conflicts } = reapply(base, mine, theirs);
+  const { merged, conflicts } = re(base, withBody(base, "t", "mine"), theirs);
   assert.deepEqual(conflicts.map((c) => `${c.kind}:${c.key}`), ["node:t"]);
   assert.equal(merged.nodes.some((n) => n.symbol === "t2"), true);
+});
+
+test("a proposal combining both sides keeps every line either side added or changed, the user's first, and invents none", () => {
+  const base = ["intro", "body", "end"];
+  const appended = combinedText(threeWay(base, [...base, "mine paragraph"], [...base, "their paragraph"]));
+  assert.equal(appended, "intro\nbody\nend\nmine paragraph\ntheir paragraph");
+  const overlap = combinedText(threeWay(base, ["intro", "body mine", "end"], ["intro", "body theirs", "end"]));
+  assert.equal(overlap, "intro\nbody mine\nbody theirs\nend");
+  const lines = (text) => text.split("\n");
+  for (const text of [appended, overlap]) for (const line of lines(text)) assert.equal(["intro", "body", "end", "mine paragraph", "their paragraph", "body mine", "body theirs"].includes(line), true);
 });
 
 test("lint and warnings sort per symbol, the rest becomes draft-level and the loader verdict is kept apart", () => {
@@ -329,16 +419,38 @@ test("a draft cleared while the storage refuses the removal is not served again 
   assert.equal(store.load(3).note, "again");
 });
 
-test("a draft whose every change clashes holds work, and a discard counts the clashes it would lose", () => {
+test("an open clash is counted once, through the change it shows against the base, and a draft whose only change clashes holds work", () => {
+  const base = small();
+  const first = re(base, withBody(base, "t", "mine"), withBody(base, "t", "theirs"));
   const draft = newDraft({ id: 3, name: "L", current: { id: 12 }, history: [] }, gangolfRevision());
   assert.equal(hasWork(draft), false);
-  const clash = { kind: "node", key: "t", label: "node t", base: null, mine: null, theirs: null, mineAbsent: false, theirsAbsent: false, choice: null };
-  draft.conflicts = [clash, { ...clash, key: "u", choice: "mine" }];
-  assert.equal(hasWork(draft), true);
-  assert.equal(changeCount(draft), 1, "only the open clash is counted here; a settled one shows up as a change against the base");
+  draft.base = { id: 2, name: "r2", hash: "h", blueprint: withBody(base, "t", "theirs") };
+  draft.working = first.merged;
+  draft.conflicts = first.conflicts;
+  assert.equal(hasWork(draft), true, "the user's value differs from the new base");
+  assert.equal(changeCount(draft), 1);
+  draft.conflicts = [];
+  assert.equal(changeCount(draft), 1, "closing the clash does not change what a discard loses");
+  draft.working = draft.base.blueprint;
+  assert.equal(hasWork(draft), false, "a clash typed back to exactly theirs holds nothing to lose");
   const store = createDraftStore(memoryStorage());
+  draft.note = "n";
   store.save(draft);
   assert.equal(store.anyWork(), true);
+});
+
+test("reads and saves are clones: changing what was saved or what was loaded does not change the stored draft", () => {
+  const store = createDraftStore(memoryStorage());
+  const draft = newDraft({ id: 3, name: "L", current: { id: 12 }, history: [] }, gangolfRevision());
+  draft.note = "kept";
+  store.save(draft);
+  draft.note = "changed after save";
+  draft.working.entry = "elsewhere";
+  const loaded = store.load(3);
+  assert.equal(loaded.note, "kept");
+  assert.notEqual(loaded.working.entry, "elsewhere");
+  loaded.note = "changed after load";
+  assert.equal(store.load(3).note, "kept");
 });
 
 test("a refused write reports it and the draft is still served from memory", () => {
@@ -383,4 +495,13 @@ test("the leave-page guard is armed exactly when a draft holds work", () => {
   assert.equal(fire().prevented, true);
   store.clear(3);
   assert.equal(fire().prevented, false);
+});
+
+test("edited symbols name the nodes and the sources of transitions that differ from the base", () => {
+  const base = small();
+  const working = withTransitions(withBody(base, "t", "changed"), "a", [{ to: "c", name: "", when: null, default: true }]);
+  const names = editedSymbols(changeSet(base, working));
+  assert.equal(names.has("t"), true);
+  assert.equal(names.has("a"), true);
+  assert.equal(names.has("b"), false);
 });

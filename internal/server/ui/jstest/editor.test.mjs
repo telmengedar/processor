@@ -8,7 +8,9 @@ const { editorView } = await import("../static/js/editor.js");
 const { createDraftStore } = await import("../static/js/draftstore.js");
 const { loopView, loopsView } = await import("../static/js/loops.js");
 const { gangolfRevision } = await import("./fixtures.mjs");
+const { createFlash } = await import("../static/js/parts.js");
 
+const bodyOf = (draft) => draft.working.nodes.find((n) => n.symbol === "assessment_template").body;
 const text = (node) => node.textContent;
 const byId = (root, id) => findAll(root, (n) => n.getAttribute("id") === id)[0];
 const button = (root, label) => findAll(root, (n) => n.tag === "button" && text(n) === label)[0];
@@ -40,6 +42,9 @@ function setup(over = {}) {
   const revision = over.revision || gangolfRevision();
   const state = { loop: over.loop || loopRead(), revision, validations: [], publishes: [], reads: 0 };
   const client = {
+    async catalogue() {
+      return { limits: { maxVisitsLow: 1, maxVisitsHigh: 32 } };
+    },
     async loop() {
       state.reads += 1;
       if (over.loopRead) return over.loopRead(state);
@@ -62,7 +67,7 @@ function setup(over = {}) {
   const queued = [];
   const downloads = [];
   const failures = [];
-  const context = { client, store, fail: (e) => failures.push(e), schedule: (run) => { queued.push(run); return () => {}; }, download: (name, content) => downloads.push({ name, content }), live: over.live };
+  const context = { client, store, fail: (e) => failures.push(e), schedule: (run) => { queued.push(run); return () => {}; }, download: (name, content) => downloads.push({ name, content }), live: over.live, now: over.now, flash: over.flash };
   return { state, client, store, queued, downloads, failures, context };
 }
 
@@ -105,7 +110,7 @@ test("opening the editor starts a draft on the current revision, validates it, a
   assert.match(text(byId(env.view, "publish-reason")), /nothing to publish/);
   assert.equal(byId(env.view, "publish").disabled, true);
   assert.match(text(env.view), /Valid\. 0 findings, 0 warnings\./);
-  assert.match(text(env.view), /draft based on r2/);
+  assert.match(text(env.view), /Draft based on r2 · no changes yet/);
 });
 
 test("the editor view writes nothing to the history while it is built, also when its reads resolve late", async () => {
@@ -289,8 +294,9 @@ test("a 409 keeps the edits, reapplies them on the new current revision and list
   assert.equal(stored.base.id, 14);
   assert.equal(stored.working.maxVisits, 21, "the user's unclashed edit survives");
   assert.equal(stored.conflicts.length, 1);
-  assert.equal(stored.conflicts[0].mine.body, "My prompt, edited.");
+  assert.equal(bodyOf(stored), "My prompt, edited.", "the user's value stays in the working draft while the clash is open");
   assert.equal(stored.conflicts[0].theirs.body, "Their prompt.");
+  assert.equal("mine" in stored.conflicts[0], false);
   assert.match(text(env.view), /Changes that clash \(1\)/);
   assert.match(text(env.view), /Nothing was published/);
   assert.equal(byId(env.view, "publish").disabled, true);
@@ -592,7 +598,7 @@ test("a clash left unsettled survives a second reapply after the loop moved agai
   assert.equal(stored.base.id, 15);
   assert.equal(stored.working.maxVisits, 77, "their unrelated change came along");
   assert.equal(stored.conflicts.length, 1, "the clash did not vanish");
-  assert.equal(stored.conflicts[0].mine.body, "My prompt, edited.");
+  assert.equal(bodyOf(stored), "My prompt, edited.");
   assert.match(text(view), /Changes that clash \(1\)/);
   assert.match(text(byId(view, "publish-reason")), /Settle every clash/);
   button(view, "Keep mine").click();
@@ -604,7 +610,7 @@ test("a draft whose only change clashes with an empty note stays a draft, is res
   const stored = env.store.load(3);
   assert.equal(stored.note, "");
   assert.equal(stored.conflicts.length, 1);
-  assert.equal(stored.working.nodes.find((n) => n.symbol === "assessment_template").body, "Their prompt.", "nothing differs from the base any more");
+  assert.equal(bodyOf(stored), "My prompt, edited.", "the user's value is what the draft holds");
   const page = await loopView({ client: env.client, fail: () => {}, store: env.store }, { name: "loop", id: "3" });
   assert.match(text(page), /Unsaved draft based on r3/);
   assert.match(text(page), /1 change\./);
@@ -646,7 +652,6 @@ async function leftAndBack(whenLeft) {
   return { env, reads };
 }
 
-const bodyOf = (draft) => draft.working.nodes.find((n) => n.symbol === "assessment_template").body;
 
 test("a 409 answered after the user left and came back does not reapply or overwrite the newer view's draft", async () => {
   const { env, reads } = await leftAndBack("publish");
@@ -665,4 +670,452 @@ test("a reapply still reading when the user left and came back does not overwrit
   assert.equal(stored.base.id, 12);
   assert.equal(stored.conflicts.length, 0);
   assert.equal(bodyOf(stored), "Second view.");
+});
+
+const input = (view, id, value) => {
+  const field = byId(view, id);
+  field.value = value;
+  field.listeners.get(field.tag === "select" ? "change" : "input")();
+  return field;
+};
+const statusOf = (view) => text(findAll(view, (n) => n.classes.has("validation-status"))[0]);
+const focused = () => document.activeElement;
+
+test("the header says in words that the draft is unsaved, with the change count and its base", async () => {
+  const env = await open();
+  typeBody(env.view, "Edited.");
+  assert.match(text(findAll(env.view, (n) => n.classes.has("title-row"))[0]), /Unsaved draft · 1 change · based on r2/);
+  input(env.view, "max-visits", "9");
+  assert.match(text(findAll(env.view, (n) => n.classes.has("title-row"))[0]), /Unsaved draft · 2 changes · based on r2/);
+});
+
+test("a step whose transition changed carries an edited mark and says so to a screen reader", async () => {
+  const env = await open({}, "assess_situation");
+  input(env.view, "row-0-to", "return_draft");
+  const step = findAll(env.view, (n) => n.getAttribute("data-symbol") === "assess_situation" && n.classes.has("node"))[0];
+  assert.equal(step.classes.has("edited"), true);
+  assert.match(step.getAttribute("aria-label"), /edited/);
+  assert.equal(findAll(step, (n) => n.classes.has("edited-tag") && text(n).includes("edited")).length, 1);
+  const other = findAll(env.view, (n) => n.getAttribute("data-symbol") === "execute_tool" && n.classes.has("node"))[0];
+  assert.equal(other.classes.has("edited"), false);
+  assert.match(text(findAll(env.view, (n) => n.tag === "h2" && n.getAttribute("tabindex") === "-1" && text(n).includes("assess_situation"))[0]), /edited/);
+});
+
+test("the pending status reads as pending, and a rejection the page cannot place says why in one sentence instead of counting zero findings", async () => {
+  const env = await open({ validate: async () => ({ valid: false, lint: [], warnings: [], error: { code: "invalid_definition", message: "invalid directed transition" } }) });
+  assert.match(statusOf(env.view), /the loader rejects this draft \(invalid directed transition\)/);
+  assert.doesNotMatch(statusOf(env.view), /0 findings/);
+  typeBody(env.view, "Again.");
+  assert.match(statusOf(env.view), /Checking your latest change…/);
+  assert.doesNotMatch(statusOf(env.view), /Out of date/);
+});
+
+test("a loader rejection about unreachable steps names them and links to their boxes", async () => {
+  const env = await open({ validate: async () => ({ valid: false, lint: [], warnings: [], error: { code: "invalid_definition", message: "unreachable member step" } }) }, "check_draft");
+  input(env.view, "row-1-to", "check_repair");
+  await settleValidation(env);
+  const banner = findAll(env.view, (n) => n.classes.has("loader-banner"))[0];
+  assert.match(text(banner), /not reachable from the entry: .*repair_response/);
+  const link = findAll(banner, (n) => n.tag === "button" && text(n) === "repair_response")[0];
+  link.click();
+  assert.equal(findAll(env.view, (n) => n.tag === "h2" && text(n).startsWith("repair_response")).length, 1);
+});
+
+test("the findings and the loader verdict sit below the editing area, so a result cannot push the edited field down", async () => {
+  const env = await open({ validate: async () => ({ valid: false, lint: [{ symbol: "assess_situation", code: "self_edge", message: "x" }], warnings: [], error: { code: "c", message: "m" } }) });
+  const layoutAt = env.view.children.findIndex((n) => n.classes.has("process-layout"));
+  const findingsAt = env.view.children.findIndex((n) => n.all((c) => c.classes.has("loader-banner")).length > 0);
+  assert.equal(layoutAt >= 0 && findingsAt > layoutAt, true);
+  const panelRows = findAll(env.view, (n) => n.classes.has("row-finding"));
+  assert.equal(panelRows.length, 0, "scenario: the selected member has no transition rows");
+});
+
+test("a transition is the default, a condition or a name and never more than one; each way is checked where it is typed", async () => {
+  const env = await open({}, "check_draft");
+  const modes = findAll(byId(env.view, "row-1-mode"), (n) => n.tag === "option");
+  assert.deepEqual(modes.map((n) => n.getAttribute("value")), ["default", "when", "name"]);
+  assert.equal(findAll(byId(env.view, "row-0-mode"), (n) => n.tag === "option" && n.getAttribute("value") === "default")[0].disabled, true, "the step already has a default");
+  assert.equal(byId(env.view, "row-1-name"), undefined);
+  input(env.view, "row-0-mode", "name");
+  assert.match(text(byId(env.view, "row-0-name-error")), /Enter a name/);
+  assert.equal(byId(env.view, "publish").disabled, true);
+  input(env.view, "row-0-name", "2fast");
+  assert.match(text(byId(env.view, "row-0-name-error")), /starts with a letter/);
+  input(env.view, "row-0-name", "accept");
+  assert.equal(text(byId(env.view, "row-0-name-error")), "");
+  await settleValidation(env);
+  const edge = env.state.validations.at(-1).edges.find((e) => e.from === "check_draft" && e.to === "return_draft");
+  assert.deepEqual({ name: edge.name, when: edge.when, default: edge.default }, { name: "accept", when: undefined, default: undefined });
+  input(env.view, "row-0-mode", "when");
+  assert.equal(byId(env.view, "row-0-name"), undefined, "the name input leaves with its mode");
+  assert.match(text(byId(env.view, "row-0-when-error")), /Enter a condition/);
+  input(env.view, "row-0-when", '{"path":"reply","equals":"ACCEPT"}');
+  await settleValidation(env);
+  const back = env.state.validations.at(-1).edges.find((e) => e.from === "check_draft" && e.to === "return_draft");
+  assert.deepEqual({ name: back.name, when: back.when }, { name: undefined, when: { path: "reply", equals: "ACCEPT" } });
+});
+
+test("a transition added to a step that has a default starts as a condition that must be given before the draft validates", async () => {
+  const env = await open({}, "check_draft");
+  button(env.view, "Add transition").click();
+  assert.match(text(byId(env.view, "row-2-when-error")), /Enter a condition/);
+  assert.equal(byId(env.view, "validate").disabled, true);
+  const before = env.state.validations.length;
+  input(env.view, "row-2-when", '{"path":"x","equals":1}');
+  await settleValidation(env);
+  assert.equal(env.state.validations.length, before + 1);
+  button(env.view, "Remove").click();
+});
+
+test("max visits shows the catalogue's range and refuses a value outside it at the field, with the reason", async () => {
+  const env = await open();
+  assert.match(text(env.view), /Max visits \(1 to 32\)/);
+  for (const [value, reason] of [["33", /33 is above the highest allowed value, 32/], ["70", /70 is above/], ["0", /0 is below the lowest allowed value, 1/]]) {
+    input(env.view, "max-visits", value);
+    assert.match(text(byId(env.view, "max-visits-error")), reason);
+    assert.equal(byId(env.view, "max-visits-error").hidden, false);
+  }
+  input(env.view, "max-visits", "32");
+  assert.equal(byId(env.view, "max-visits-error").hidden, true);
+  await settleValidation(env);
+  assert.equal(env.state.validations.at(-1).maxVisits, 32);
+});
+
+test("activating a member chip keeps focus in the newly shown member, and Escape closes each confirmation and returns focus to its trigger", async () => {
+  const env = await open({}, "assess_situation");
+  const chip = findAll(env.view, (n) => n.tag === "button" && n.getAttribute("data-symbol") === "assessment_template")[0];
+  chip.click();
+  assert.equal(focused().tag, "h2");
+  assert.equal(text(focused()), "assessment_template");
+  typeBody(env.view, "Escape me.");
+  await settleValidation(env);
+  button(env.view, "Publish…").click();
+  assert.ok(button(env.view, "Publish revision"));
+  env.view.press("Escape");
+  assert.equal(button(env.view, "Publish revision"), undefined);
+  assert.equal(focused(), byId(env.view, "publish"));
+  button(env.view, "Discard draft").click();
+  assert.match(text(env.view), /You will lose/);
+  env.view.press("Escape");
+  assert.doesNotMatch(text(env.view), /You will lose/);
+  assert.equal(focused(), byId(env.view, "discard"));
+  assert.equal(env.store.load(3) !== null, true);
+});
+
+test("Escape on the loop page's discard confirmation keeps the draft and returns focus to Discard", async () => {
+  const env = await open();
+  typeBody(env.view, "Keep.");
+  const page = await loopView({ client: env.client, fail: () => {}, store: env.store }, { name: "loop", id: "3" });
+  button(page, "Discard").click();
+  assert.match(text(page), /You will lose/);
+  findAll(page, (n) => n.classes.has("draft-note"))[0].press("Escape");
+  assert.doesNotMatch(text(page), /You will lose/);
+  assert.equal(text(focused()), "Discard");
+  assert.equal(env.store.load(3) !== null, true);
+});
+
+test("Ctrl+Enter from the prompt jumps to Publish when it is allowed and to Validate when it is not", async () => {
+  const env = await open();
+  env.view.listeners.get("keydown")({ key: "Enter", ctrlKey: true, preventDefault() {} });
+  assert.equal(focused(), byId(env.view, "validate"));
+  typeBody(env.view, "Go.");
+  await settleValidation(env);
+  env.view.listeners.get("keydown")({ key: "Enter", ctrlKey: true, preventDefault() {} });
+  assert.equal(focused(), byId(env.view, "publish"));
+});
+
+test("a successful publish leaves a message naming the new revision for the loop page, which shows it as success", async () => {
+  const flash = createFlash();
+  const env = await open({ flash, publish: async () => ({ revision: { id: 99, name: "Gangolf chat · r4" } }) });
+  typeBody(env.view, "Shipped.");
+  await settleValidation(env);
+  await publishNow(env);
+  assert.equal(flash.peek(3), "Published as Gangolf chat · r4.");
+  const page = await loopView({ client: env.client, fail: () => {}, store: env.store, flash }, { name: "loop", id: "3" });
+  const success = findAll(page, (n) => n.classes.has("success") && text(n).includes("Published as Gangolf chat · r4."))[0];
+  assert.ok(success);
+  assert.equal(flash.peek(3), "", "the message is shown once");
+});
+
+test("a publish answered after the user left leaves no message for a later visit", async () => {
+  const flash = createFlash();
+  let alive = true;
+  const env = await open({ flash, live: () => alive });
+  typeBody(env.view, "Late.");
+  await settleValidation(env);
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  env.client.publish = async () => {
+    await gate;
+    return { revision: { id: 99, name: "r4" } };
+  };
+  button(env.view, "Publish…").click();
+  button(env.view, "Publish revision").click();
+  await later();
+  alive = false;
+  release();
+  await later();
+  assert.equal(env.store.load(3), null, "the publish did happen");
+  assert.equal(flash.peek(3), "");
+});
+
+test("each Check again reports its own result with its time: unreachable, nothing landed, then landed", async () => {
+  let reachable = false;
+  let landed = false;
+  let tick = 0;
+  const env = await open({
+    now: () => new Date(2026, 11, 9, 14, 3, (tick += 1)),
+    publish: async () => {
+      throw new ApiError("network", 0, "", "network failure");
+    },
+    loopRead: (state) => {
+      if (state.publishes.length === 0) return loopRead();
+      if (!reachable) throw new ApiError("network", 0, "", "network failure");
+      return landed ? loopRead(12, [{ revision: 13, name: "r3", basedOn: 12, createdAt: new Date(2026, 11, 9, 14, 10).toISOString(), current: false }]) : loopRead();
+    },
+  });
+  typeBody(env.view, "Maybe.");
+  await settleValidation(env);
+  await publishNow(env);
+  await later();
+  const first = text(banner(env.view, "unknown"));
+  assert.match(first, /The server cannot be reached/);
+  assert.doesNotMatch(first, /no new revision/);
+  assert.match(first, /Publishing again is safe/);
+  button(env.view, "Check again").click();
+  await later();
+  const second = text(banner(env.view, "unknown"));
+  assert.match(second, /cannot be reached/);
+  assert.notEqual(second, first, "a second press shows its own time");
+  reachable = true;
+  button(env.view, "Check again").click();
+  await later();
+  const third = text(banner(env.view, "unknown"));
+  assert.match(third, /Checked at .*: no new revision has appeared/);
+  assert.doesNotMatch(third, /cannot be reached/);
+  landed = true;
+  button(env.view, "Check again").click();
+  await later();
+  assert.match(text(banner(env.view, "landed")), /probably landed as r3/);
+});
+
+test("the server's words in a failed publication read as their own sentence, and a long list of left-behind ids is collapsed", async () => {
+  const ids = Array.from({ length: 21 }, (_, i) => 600 + i);
+  const env = await open({
+    publish: async () => {
+      throw new ApiError("publication_failed", 502, "publication_incomplete", "the publication stopped before it was complete", { allocated: ids });
+    },
+  });
+  typeBody(env.view, "Half.");
+  await settleValidation(env);
+  await publishNow(env);
+  await later();
+  const failure = banner(env.view, "failure");
+  assert.match(text(failure), /try again\. The publication stopped before it was complete\./);
+  const details = findAll(failure, (n) => n.tag === "details");
+  assert.equal(details.length, 1);
+  assert.match(text(details[0]), /\(21\)/);
+  assert.match(text(details[0]), /600, 601/);
+});
+
+test("the publish confirmation shows the note that will be stored, or says there is none", async () => {
+  const env = await open();
+  typeBody(env.view, "Noted.");
+  await settleValidation(env);
+  button(env.view, "Publish…").click();
+  assert.match(text(findAll(env.view, (n) => n.classes.has("confirm-publish"))[0]), /Note: No note/);
+  env.view.press("Escape");
+  input(env.view, "draft-note", "tone fix");
+  button(env.view, "Publish…").click();
+  assert.match(text(findAll(env.view, (n) => n.classes.has("confirm-publish"))[0]), /Note: tone fix/);
+});
+
+test("a clash shows only what differs, marked by whose it is, with the first difference near the top of its list", async () => {
+  const lines = (tail) => `${Array.from({ length: 24 }, (_, i) => `line ${i + 1}`).join("\n")}\n${tail}`;
+  const base = gangolfRevision();
+  base.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = lines("end");
+  const theirs = gangolfRevision();
+  theirs.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = lines("their paragraph");
+  theirs.process = { id: 14, name: "r3", hash: "sha256:new" };
+  const moved = loopRead(14, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }]);
+  const env = await open({
+    revision: base,
+    publish: async () => {
+      throw new ApiError("conflict", 409, "revision_conflict", "moved", { current: 14 });
+    },
+    loopRead: (state) => (state.publishes.length > 0 ? moved : loopRead()),
+    process: (id) => (id === 14 ? theirs : base),
+  });
+  typeBody(env.view, lines("my paragraph"));
+  await settleValidation(env);
+  await publishNow(env);
+  await later();
+  const rows = findAll(env.view, (n) => n.tag === "li" && n.classes.has("diff-gap") || n.classes.has("diff-line"));
+  assert.equal(rows.length <= 8, true, `a 25-line text shows ${rows.length} rows`);
+  const firstChanged = rows.findIndex((n) => n.classes.has("diff-line") && !n.classes.has("same"));
+  assert.equal(firstChanged >= 0 && firstChanged <= 2, true, "the first difference is at the top");
+  const gutters = rows.map((n) => text(findAll(n, (c) => c.classes.has("gutter"))[0] || { textContent: "" }));
+  assert.equal(gutters.includes("you +") && gutters.includes("they +") && gutters.includes("both −"), true, "added by you, added by them, and the line both replaced");
+  assert.match(text(rows[0]), /unchanged/);
+});
+
+test("after a choice the header, the banner and the panel agree, and focus moves to the next clash, then to the summary", async () => {
+  const { env } = await (async () => {
+    const theirs = gangolfRevision();
+    theirs.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = "Their A.";
+    theirs.blueprint.nodes.find((n) => n.symbol === "response_template").body = "Their B.";
+    theirs.process = { id: 14, name: "r3", hash: "sha256:new" };
+    const moved = loopRead(14, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }]);
+    const e = await open({
+      publish: async () => {
+        throw new ApiError("conflict", 409, "revision_conflict", "moved", { current: 14 });
+      },
+      loopRead: (state) => (state.publishes.length > 0 ? moved : loopRead()),
+      process: (id) => (id === 14 ? theirs : gangolfRevision()),
+    });
+    typeBody(e.view, "Mine A.");
+    const chip = findAll(e.view, (n) => n.tag === "button" && n.getAttribute("data-symbol") === "response_template")[0];
+    chip.click();
+    typeBody(e.view, "Mine B.");
+    await settleValidation(e);
+    await publishNow(e);
+    await later();
+    return { env: e };
+  })();
+  assert.match(text(findAll(env.view, (n) => n.classes.has("title-row"))[0]), /based on r3/);
+  assert.match(text(banner(env.view, "notice")), /2 of 2 changes clash/);
+  button(env.view, "Keep mine").click();
+  assert.match(text(banner(env.view, "notice")), /1 of 2 changes clash with it and needs your choice/);
+  assert.equal(text(focused()).startsWith("node "), true, "focus is on the next undecided clash");
+  assert.equal(focused().tag, "h3");
+  findAll(env.view, (n) => n.tag === "button" && text(n) === "Keep theirs")[1].click();
+  assert.doesNotMatch(text(banner(env.view, "notice")), /needs your choice|need your choice/);
+  assert.match(text(banner(env.view, "notice")), /Every clash is settled/);
+  assert.equal(focused().getAttribute("id"), "conflicts-summary");
+  assert.match(text(findAll(env.view, (n) => n.classes.has("title-row"))[0]), /based on r3/);
+});
+
+test("a value typed into a clashed key after the clash opened survives the next reapply, and the clash stays open against the true base", async () => {
+  const { env, theirs } = await clashed();
+  typeBody(env.view, "Third, typed after the clash.");
+  assert.equal(findAll(env.view, (n) => n.tag === "pre" && text(n).includes("Third, typed after the clash.")).length >= 1, true, "the Your change side is live");
+  const newest = gangolfRevision();
+  newest.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = "Their prompt.";
+  newest.blueprint.maxVisits = 5;
+  newest.process = { id: 15, name: "r4", hash: "sha256:newest" };
+  const again = loopRead(15, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: false }, { revision: 15, name: "r4", basedOn: 14, createdAt: "2026-12-05T10:00:00Z", current: true }]);
+  const client = { ...env.client, loop: async () => again, process: async (id) => (id === 15 ? newest : id === 14 ? theirs : gangolfRevision()) };
+  const view = await editorView({ ...env.context, client }, { name: "edit", id: "3", select: "" });
+  await later();
+  button(view, "Reapply my changes onto the current revision").click();
+  await later();
+  const stored = env.store.load(3);
+  assert.equal(bodyOf(stored), "Third, typed after the clash.");
+  assert.equal(stored.conflicts.length, 1);
+  assert.equal(stored.conflicts[0].theirsRevision.name, "r4");
+  assert.equal(stored.working.maxVisits, 5);
+});
+
+test("keeping mine after a later edit keeps that edit; keeping theirs takes their text without asking", async () => {
+  const { env } = await clashed();
+  typeBody(env.view, "Later edit.");
+  button(env.view, "Keep mine").click();
+  assert.equal(bodyOf(env.store.load(3)), "Later edit.");
+  assert.equal(env.store.load(3).conflicts[0].choice, "mine");
+  button(env.view, "Keep theirs").click();
+  assert.equal(bodyOf(env.store.load(3)), "Their prompt.");
+  assert.equal(env.store.load(3).conflicts[0].choice, "theirs");
+});
+
+test("a clash kept as mine is not raised again when the loop moves on", async () => {
+  const { env, theirs } = await clashed();
+  button(env.view, "Keep mine").click();
+  const newest = gangolfRevision();
+  newest.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = "Their prompt.";
+  newest.blueprint.maxVisits = 5;
+  newest.process = { id: 15, name: "r4", hash: "sha256:newest" };
+  const again = loopRead(15, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: false }, { revision: 15, name: "r4", basedOn: 14, createdAt: "2026-12-05T10:00:00Z", current: true }]);
+  const client = { ...env.client, loop: async () => again, process: async (id) => (id === 15 ? newest : id === 14 ? theirs : gangolfRevision()) };
+  const view = await editorView({ ...env.context, client }, { name: "edit", id: "3", select: "" });
+  await later();
+  button(view, "Reapply my changes onto the current revision").click();
+  await later();
+  assert.equal(env.store.load(3).conflicts.length, 0);
+  assert.equal(bodyOf(env.store.load(3)), "My prompt, edited.");
+});
+
+test("Combine both writes the user's lines first and then theirs, leaves the clash open, and Keep mine afterwards keeps the combined text", async () => {
+  const lines = (tail) => `first\nsecond\n${tail}`;
+  const base = gangolfRevision();
+  base.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = "first\nsecond";
+  const theirs = gangolfRevision();
+  theirs.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = lines("their paragraph");
+  theirs.process = { id: 14, name: "r3", hash: "sha256:new" };
+  const moved = loopRead(14, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }]);
+  const env = await open({ revision: base, publish: async () => { throw new ApiError("conflict", 409, "revision_conflict", "moved", { current: 14 }); }, loopRead: (state) => (state.publishes.length > 0 ? moved : loopRead()), process: (id) => (id === 14 ? theirs : base) });
+  typeBody(env.view, lines("my paragraph"));
+  await settleValidation(env);
+  await publishNow(env);
+  await later();
+  button(env.view, "Combine both").click();
+  assert.equal(bodyOf(env.store.load(3)), "first\nsecond\nmy paragraph\ntheir paragraph");
+  assert.equal(env.store.load(3).conflicts[0].choice, null, "still open");
+  assert.equal(byId(env.view, "publish").disabled, true);
+  button(env.view, "Keep mine").click();
+  assert.equal(bodyOf(env.store.load(3)), "first\nsecond\nmy paragraph\ntheir paragraph");
+});
+
+test("a reapply is held while a field holds text that is not valid, and nothing is reapplied", async () => {
+  const env = await open();
+  typeBody(env.view, "Mine.");
+  const moved = loopRead(14, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }]);
+  const view = await editorView({ ...env.context, client: { ...env.client, loop: async () => moved } }, { name: "edit", id: "3", select: "assess_situation" });
+  await later();
+  input(view, "row-0-when", "{nope");
+  const reapplyButton = button(banner(view, "stale"), "Reapply my changes onto the current revision");
+  assert.equal(reapplyButton.disabled, true);
+  assert.match(text(banner(view, "stale")), /Fix or clear the fields marked invalid first/);
+  reapplyButton.click();
+  await later();
+  assert.equal(env.store.load(3).base.id, 12, "nothing was reapplied");
+});
+
+test("a publish answered after the user left and came back does not clear the newer view's draft", async () => {
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  let alive = true;
+  const env = await open({ live: () => alive });
+  typeBody(env.view, "Sent.");
+  await settleValidation(env);
+  env.client.publish = async () => {
+    await gate;
+    return { revision: { id: 99, name: "r4" } };
+  };
+  button(env.view, "Publish…").click();
+  button(env.view, "Publish revision").click();
+  await later();
+  alive = false;
+  const second = await editorView({ ...env.context, live: () => true }, { name: "edit", id: "3", select: "assessment_template" });
+  await later();
+  typeBody(second, "Second view, more work.");
+  release();
+  await later();
+  assert.equal(bodyOf(env.store.load(3)), "Second view, more work.");
+});
+
+test("a revision created after the attempt but before the answer was lost is still claimed as the outcome", async () => {
+  let clock = new Date(2026, 11, 9, 14, 0, 0);
+  const env = await open({
+    now: () => clock,
+    publish: async () => {
+      clock = new Date(2026, 11, 9, 14, 0, 9);
+      throw new ApiError("network", 0, "", "network failure");
+    },
+    loopRead: (state) => (state.publishes.length > 0 ? loopRead(12, [{ revision: 13, name: "r3", basedOn: 12, createdAt: new Date(2026, 11, 9, 14, 0, 3).toISOString(), current: false }]) : loopRead()),
+  });
+  typeBody(env.view, "Maybe.");
+  await settleValidation(env);
+  await publishNow(env);
+  await later();
+  assert.match(text(banner(env.view, "landed")), /probably landed as r3/);
 });

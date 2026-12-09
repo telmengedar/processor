@@ -3,20 +3,20 @@ import { changeSet, cloneBlueprint, sameValue } from "./draftmodel.js";
 const PREFIX = "processor.draft.";
 
 /**
- * Tells whether a draft holds work that would be lost: changes against its base, a note, text not yet valid or unsettled conflicts.
+ * Tells whether a draft holds work that would be lost: changes against its base, a note or text not yet valid; an open clash already shows as a change.
  * @param draft The draft record.
  */
 export function hasWork(draft) {
   if (!draft) return false;
-  return !sameValue(draft.base.blueprint, draft.working) || draft.note !== "" || Object.keys(draft.invalid).length > 0 || draft.conflicts.length > 0;
+  return !sameValue(draft.base.blueprint, draft.working) || draft.note !== "" || Object.keys(draft.invalid).length > 0;
 }
 
 /**
- * Counts what a discard would lose: changes against the base, texts not yet valid and clashes still waiting for a choice.
+ * Counts what a discard would lose: changes against the base and texts not yet valid.
  * @param draft The draft record.
  */
 export function changeCount(draft) {
-  return changeSet(draft.base.blueprint, draft.working).length + Object.keys(draft.invalid).length + draft.conflicts.filter((c) => !c.choice).length;
+  return changeSet(draft.base.blueprint, draft.working).length + Object.keys(draft.invalid).length;
 }
 
 function shaped(value) {
@@ -66,7 +66,6 @@ export function createDraftStore(storage) {
     },
     save(draft) {
       memory.set(draft.loopId, cloneBlueprint(draft));
-      removalFailed.delete(draft.loopId);
       try {
         storage.setItem(`${PREFIX}${draft.loopId}`, JSON.stringify({ v: 1, ...draft }));
       } catch {
