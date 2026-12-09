@@ -87,7 +87,11 @@ function countText(blueprint, map, noun) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-function needsAttention(invalid) {
+/**
+ * Tells whether a row of the declarations panel holds text that is not valid yet, which keeps the panel open.
+ * @param invalid The pending texts that are not valid yet, by key.
+ */
+export function declarationsNeedAttention(invalid) {
   return Object.keys(invalid).some((key) => key.startsWith("decl:") || key.startsWith("declnode:"));
 }
 
@@ -97,7 +101,7 @@ function needsAttention(invalid) {
  * @param invalid The pending texts that are not valid yet, by key.
  */
 export function declarationsSummary(blueprint, invalid) {
-  return `Inputs and outputs: ${countText(blueprint, "inputs", "input")}, ${countText(blueprint, "outputs", "output")}${needsAttention(invalid) ? " (a row needs attention)" : ""}`;
+  return `Inputs and outputs: ${countText(blueprint, "inputs", "input")}, ${countText(blueprint, "outputs", "output")}${declarationsNeedAttention(invalid) ? " (a row needs attention)" : ""}`;
 }
 
 /**
@@ -121,7 +125,7 @@ export function declarationsSummary(blueprint, invalid) {
  * @param options.handlers.onRestore Called with the map and a removed declaration name to bring back.
  */
 export function declarationsPanel({ blueprint, types, invalid, removed, open, disabled, handlers }) {
-  const attention = needsAttention(invalid);
+  const attention = declarationsNeedAttention(invalid);
   const body = types === null ? h("p", { class: "muted" }, "The server did not say which types an input or output may have, so they cannot be edited here.") : SECTIONS.map((section) => declarationSection({ section, blueprint, types, invalid, removed: removed[section.map], disabled, handlers }));
   const summary = h("summary", { id: "decl-summary", "data-focus": "decl-summary" }, declarationsSummary(blueprint, invalid));
   const details = h("details", { class: "panel declarations", open: open || attention }, summary, body);

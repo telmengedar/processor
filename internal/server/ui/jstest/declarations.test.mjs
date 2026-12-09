@@ -325,7 +325,7 @@ test("pending node types follow their rows when a row is removed or restored", a
   assert.deepEqual(Object.keys(stored(env).invalid), [declNodeKey("inputs", 0)], "the removed row's text went and the later one moved up");
   assert.equal(byId(env.view, "decl-inputs-0-name").value, "persona");
   button(env.view, "Restore message").click();
-  assert.deepEqual(Object.keys(stored(env).invalid), [declNodeKey("inputs", 1)], "the restore moved it down again");
+  assert.deepEqual(Object.keys(stored(env).invalid).sort(), [declNodeKey("inputs", 0), declNodeKey("inputs", 1)], "the restore moved it down again, and the restored node reference holds as well");
   assert.deepEqual(unshiftDecl({ "decl:inputs:1": "a", "declnode:inputs:0": "b", "decl:outputs:1": "c" }, "inputs", 1), { "decl:inputs:2": "a", "declnode:inputs:0": "b", "decl:outputs:1": "c" });
 });
 
@@ -465,7 +465,91 @@ test("a reapply forgets the removed declarations, and Edit your value on an inpu
   await publishNow(env);
   assert.equal(button(env.view, "Restore message"), undefined, "the restore of the old revision is gone");
   panelOf(env.view).open = false;
+  globalThis.scrolled.length = 0;
   button(env.view, "Edit your value").click();
   assert.equal(isOpen(env.view), true);
   assert.equal(document.activeElement, byId(env.view, "decl-inputs-title"));
+  assert.deepEqual(globalThis.scrolled.filter(([node]) => node === byId(env.view, "decl-inputs-title")).at(-1), [byId(env.view, "decl-inputs-title"), { block: "center" }]);
+});
+
+test("a node reference with an empty node type holds publishing however its row got there", async () => {
+  const env = await open();
+  choose(env.view, "decl-inputs-0-type", "nodeRef");
+  assert.equal(stored(env).invalid[declNodeKey("inputs", 0)], "");
+  labelled(env.view, "Remove input message").click();
+  assert.deepEqual(stored(env).invalid, {}, "scenario: the removal dropped the row's hold");
+  button(env.view, "Restore message").click();
+  assert.deepEqual(working(env).inputs.message, { type: "nodeRef" }, "scenario: the restored row is a node reference without a node type");
+  assert.equal(stored(env).invalid[declNodeKey("inputs", 0)], "", "the hold is back");
+  assert.match(reason(env.view), /Fill in or remove the empty fields first/);
+  assert.match(reason(env.view), /Input 1, node type/);
+  assert.equal(isOpen(env.view), true);
+  button(env.view, "Input 1, node type").click();
+  assert.equal(document.activeElement, byId(env.view, "decl-inputs-0-nodetype"));
+});
+
+test("a chain of held names settles completely, however many commits it takes", async () => {
+  const env = await open();
+  button(env.view, "New input").click();
+  typeInto(env.view, "decl-inputs-2-name", "topic");
+  typeInto(env.view, "decl-inputs-0-name", "persona");
+  typeInto(env.view, "decl-inputs-1-name", "topic");
+  assert.deepEqual(Object.keys(stored(env).invalid).sort(), [declKey("inputs", 0), declKey("inputs", 1)], "scenario: two names wait on the names of other rows");
+  typeInto(env.view, "decl-inputs-2-name", "t2");
+  assert.deepEqual(Object.keys(working(env).inputs), ["persona", "topic", "t2"], "the second commit freed the name the first one waited for");
+  assert.deepEqual(stored(env).invalid, {});
+  assert.doesNotMatch(reason(env.view), /Fix the fields marked invalid/);
+});
+
+test("the hold link keeps the panel open for the rest of the visit", async () => {
+  const env = await open();
+  button(env.view, "New input").click();
+  typeInto(env.view, "decl-inputs-2-name", "bad name");
+  button(env.view, "Input 3, name").click();
+  typeInto(env.view, "decl-inputs-2-name", "topic");
+  assert.deepEqual(stored(env).invalid, {}, "scenario: nothing needs attention any more");
+  choose(env.view, "decl-inputs-2-type", "integer");
+  assert.equal(isOpen(env.view), true, "the panel the link opened stays open after a redraw");
+});
+
+const stepButton = (view, symbol) => findAll(view, (n) => n.tag === "button" && n.getAttribute("data-symbol") === symbol)[0];
+const lastScrollOf = (target) => globalThis.scrolled.filter(([node]) => node === target).at(-1);
+
+test("selecting a step folds an open panel back to its summary, so the heading is on screen", async () => {
+  const env = await open();
+  byId(env.view, "decl-summary").click();
+  button(env.view, "New input").click();
+  typeInto(env.view, "decl-inputs-2-name", "topic");
+  assert.equal(isOpen(env.view), true, "scenario: the panel is open and no row needs attention");
+  stepButton(env.view, "compose_response").click();
+  assert.equal(isOpen(env.view), false, "the panel folded");
+  assert.equal(summaryText(env.view), "Inputs and outputs: 3 inputs, 1 output");
+  assert.ok(findAll(env.view, (n) => n.tag === "h2" && text(n) === "compose_response")[0], "the step's details are shown");
+});
+
+test("selecting a step while a row needs attention keeps the panel open and brings the heading to the middle of the view", async () => {
+  const env = await open();
+  button(env.view, "New input").click();
+  typeInto(env.view, "decl-inputs-2-name", "bad name");
+  globalThis.scrolled.length = 0;
+  stepButton(env.view, "compose_response").click();
+  assert.equal(isOpen(env.view), true, "scenario: the row still needs attention");
+  const heading = findAll(env.view, (n) => n.tag === "h2" && text(n) === "compose_response")[0];
+  assert.deepEqual(lastScrollOf(heading), [heading, { block: "center" }]);
+});
+
+test("every hold link brings its field to the middle of the view, clear of the sticky bar", async () => {
+  const env = await open();
+  button(env.view, "New input").click();
+  typeInto(env.view, "decl-inputs-2-name", "bad name");
+  typeInto(env.view, "max-visits", "0");
+  globalThis.scrolled.length = 0;
+  button(env.view, "Input 3, name").click();
+  const name = byId(env.view, "decl-inputs-2-name");
+  assert.equal(document.activeElement, name);
+  assert.deepEqual(lastScrollOf(name), [name, { block: "center" }]);
+  button(env.view, "Max visits").click();
+  const max = byId(env.view, "max-visits");
+  assert.equal(document.activeElement, max);
+  assert.deepEqual(lastScrollOf(max), [max, { block: "center" }]);
 });

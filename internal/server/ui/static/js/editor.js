@@ -6,7 +6,7 @@ import { saveText } from "./download.js";
 import { h, mount } from "./dom.js";
 import { discardConfirm, findingsBlock, publishConfirm } from "./editparts.js";
 import { createModeStore } from "./editmode.js";
-import { declarationsPanel, declarationsSummary } from "./declforms.js";
+import { declarationsNeedAttention, declarationsPanel, declarationsSummary } from "./declforms.js";
 import { editPanel, processFields } from "./editpanel.js";
 import { editability, landedRevision, newDraft, publishFailure, revisionIds } from "./editmodel.js";
 import { countText, countsOf, mapFindings } from "./findings.js";
@@ -188,7 +188,19 @@ export async function editorView(context, route) {
     cancelTimer = schedule(runValidate, DEBOUNCE_MS);
   }
 
+  function holdEmptyNodeTypes() {
+    for (const map of ["inputs", "outputs"]) {
+      declarationEntries(working(), map).forEach(([, declaration], index) => {
+        const key = declNodeKey(map, index);
+        const { type, nodeType } = declBody(declaration);
+        if (type !== NODE_REF || (typeof nodeType === "string" && nodeType.trim() !== "")) delete draft.invalid[key];
+        else if (draft.invalid[key] === undefined) draft.invalid[key] = "";
+      });
+    }
+  }
+
   function bump() {
+    holdEmptyNodeTypes();
     const summary = slots.fields.querySelectorAll('[id="decl-summary"]')[0];
     if (summary) summary.textContent = declarationsSummary(working(), draft.invalid);
     state.generation += 1;
@@ -414,8 +426,6 @@ export async function editorView(context, route) {
       const { nodeType, ...rest } = declBody(entries[index][1]);
       const keep = type === NODE_REF && typeof nodeType === "string" && nodeType.trim() !== "";
       const declaration = keep ? { ...rest, type, nodeType } : { ...rest, type };
-      delete draft.invalid[declNodeKey(map, index)];
-      if (type === NODE_REF && !keep) draft.invalid[declNodeKey(map, index)] = "";
       change(withDeclarations(working(), map, entries.map(([name, old], i) => [name, i === index ? declaration : old])), { fields: true, focus: `decl-${map}-${index}-type` });
     },
     onNodeType(map, index, text) {
@@ -581,6 +591,10 @@ export async function editorView(context, route) {
     const model = modelNow();
     state.selected = model.bySymbol.has(symbol) ? symbol : "";
     if (state.removed && state.removed.symbol !== state.selected) state.removed = null;
+    if (user && state.declOpen) {
+      state.declOpen = false;
+      drawFields();
+    }
     drawPanel();
     for (const button of slots.list.querySelectorAll("button")) if (button.dataset && button.dataset.symbol !== undefined) button.setAttribute("aria-pressed", button.dataset.symbol === state.selected ? "true" : "false");
     if (user) history.replaceState(null, "", editHash(loopId, state.selected));
@@ -588,6 +602,7 @@ export async function editorView(context, route) {
     drawn.setSelected(state.selected, usersOf(model, state.selected));
     const entry = model.bySymbol.get(state.selected);
     if (entry && entry.isStep) drawn.reveal(state.selected);
+    if (user && focus !== "panel" && panel && declarationsNeedAttention(draft.invalid)) panel.element.querySelector("h2").scrollIntoView({ block: "center" });
     if (focus === "panel" && panel) {
       const heading = panel.element.querySelector("h2");
       heading.focus({ preventScroll: true });
@@ -690,15 +705,18 @@ export async function editorView(context, route) {
     });
   }
 
+  function reveal(target) {
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "center" });
+  }
+
   function openPending(field) {
     if (field.key.startsWith("decl")) {
       state.declOpen = true;
-      drawFields(field.target);
-      return;
-    }
-    if (field.symbol) choose(field.symbol, true);
+      drawFields();
+    } else if (field.symbol) choose(field.symbol, true);
     const target = byId(field.target);
-    if (target) target.focus();
+    if (target) reveal(target);
   }
 
   function pendingLinks() {
@@ -815,7 +833,7 @@ export async function editorView(context, route) {
     const ids = { field: { entry: "entry-step", exception: "exception-step", maxVisits: "max-visits", inputs: "decl-inputs-title", outputs: "decl-outputs-title" }[conflict.key], node: "body-edit", edge: row >= 0 ? `row-${row}-to` : "" };
     const field = conflict.kind === "node" ? clashedField(conflict) : "";
     const target = conflict.kind === "node" ? [field === "kind" ? "node-kind" : field ? fieldId(field) : "", "body-edit", "node-kind", "nf-name"].filter(Boolean).map(byId).find(Boolean) : ids[conflict.kind] ? byId(ids[conflict.kind]) : null;
-    (target || (panel && panel.element.querySelector("h2")) || byId("conflicts-title")).focus();
+    reveal(target || (panel && panel.element.querySelector("h2")) || byId("conflicts-title"));
   }
 
   function focusNextClash(from) {
