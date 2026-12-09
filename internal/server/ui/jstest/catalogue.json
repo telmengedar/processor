@@ -3,9 +3,13 @@
     {
       "description": "Read one memory node by id.",
       "effectful": false,
+      "forbidden": [
+        "memory"
+      ],
       "name": "read_node",
       "needsCaller": false,
       "operatorOnly": false,
+      "required": [],
       "versions": [
         1,
         2
@@ -14,9 +18,13 @@
     {
       "description": "Recall relevant memory for a query.",
       "effectful": false,
+      "forbidden": [
+        "memory"
+      ],
       "name": "recall",
       "needsCaller": false,
       "operatorOnly": false,
+      "required": [],
       "versions": [
         1,
         2
@@ -25,9 +33,13 @@
     {
       "description": "Select explicitly supplied data.",
       "effectful": false,
+      "forbidden": [
+        "memory"
+      ],
       "name": "select",
       "needsCaller": false,
       "operatorOnly": false,
+      "required": [],
       "versions": [
         1,
         2
@@ -36,9 +48,13 @@
     {
       "description": "Execute the preceding judgement's validated tool selection.",
       "effectful": false,
+      "forbidden": [
+        "memory"
+      ],
       "name": "execute_selected_tool",
       "needsCaller": false,
       "operatorOnly": false,
+      "required": [],
       "versions": [
         1,
         2
@@ -47,9 +63,13 @@
     {
       "description": "Recall relevant memory within a retained byte bound.",
       "effectful": false,
+      "forbidden": [
+        "memory"
+      ],
       "name": "recall_bounded",
       "needsCaller": false,
       "operatorOnly": false,
+      "required": [],
       "versions": [
         2
       ]
@@ -57,9 +77,13 @@
     {
       "description": "Write a memory node under the authored root and anchor.",
       "effectful": true,
+      "forbidden": [],
       "name": "memorize",
       "needsCaller": false,
       "operatorOnly": false,
+      "required": [
+        "memory"
+      ],
       "versions": [
         2
       ]
@@ -67,9 +91,13 @@
     {
       "description": "Ask the authenticated caller to clarify a task.",
       "effectful": false,
+      "forbidden": [
+        "memory"
+      ],
       "name": "ask",
       "needsCaller": true,
       "operatorOnly": false,
+      "required": [],
       "schema": {
         "additionalProperties": false,
         "properties": {
@@ -90,9 +118,13 @@
     {
       "description": "Discover reusable processes inside the operator scope.",
       "effectful": false,
+      "forbidden": [
+        "memory"
+      ],
       "name": "find_process",
       "needsCaller": false,
       "operatorOnly": true,
+      "required": [],
       "versions": [
         2
       ]
@@ -100,9 +132,13 @@
     {
       "description": "Publish a proposed process inside the operator scope.",
       "effectful": false,
+      "forbidden": [
+        "memory"
+      ],
       "name": "publish_process",
       "needsCaller": false,
       "operatorOnly": true,
+      "required": [],
       "versions": [
         2
       ]
@@ -110,9 +146,13 @@
     {
       "description": "Run a pinned process inside the operator scope.",
       "effectful": false,
+      "forbidden": [
+        "memory"
+      ],
       "name": "call_process",
       "needsCaller": false,
       "operatorOnly": true,
+      "required": [],
       "versions": [
         2
       ]
