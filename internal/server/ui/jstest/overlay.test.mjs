@@ -53,6 +53,16 @@ test("the verdict lets a run through only when the revision is loadable, of the 
   assert.match(broken.message, /member_drift: a member changed/);
 });
 
+test("an ordinary hash mismatch names both hashes in their short forms, not the full digests", () => {
+  const { revision } = modelOf();
+  const record = runOver(revision, GANGOLF_TOOL_RUN);
+  const full = "sha256:" + "f".repeat(64);
+  const changed = overlayVerdict({ revision, failure: null, record: { ...record, process: { ...record.process, hash: full } } });
+  assert.equal(changed.code, "hash-mismatch");
+  assert.ok(changed.message.includes(`the run recorded revision hash ${"f".repeat(12)}\u2026, but this process now has abc.`));
+  assert.ok(!changed.message.includes("f".repeat(13)));
+});
+
 test("a revision that is gone or cannot be read is told apart", () => {
   const { record } = { record: runOver(gangolfRevision(), ["recall_context"]) };
   const gone = overlayVerdict({ revision: null, failure: new ApiError("not_found", 404, "", "x"), record });

@@ -320,3 +320,23 @@ func TestEveryAnswerDeclaresJSONContent(t *testing.T) {
 		}
 	}
 }
+
+func TestAProcessListWithALoopIdBeyondTheIntegerRangeIsABadRequestWhereAnUnknownLoopIsNotFound(t *testing.T) {
+	t.Parallel()
+
+	handler := New("token", &workflow.Reader{}, nil, nil, nil)
+	get := func(query string) (int, string) {
+		request := httptest.NewRequest(http.MethodGet, "/workflow/processes?"+query, nil)
+		request.Header.Set("Authorization", "Bearer token")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		_, code, _ := envelopeOf(t, response.Code, response.Body.Bytes())
+		return response.Code, code
+	}
+	if status, code := get("loop=5"); status != http.StatusNotFound || code != "not_found" {
+		t.Fatalf("scenario broken: an unknown loop answered %d %s", status, code)
+	}
+	if status, code := get("loop=99999999999999999999"); status != http.StatusBadRequest || code != "invalid_request" {
+		t.Fatalf("a loop id beyond the integer range answered %d %s", status, code)
+	}
+}

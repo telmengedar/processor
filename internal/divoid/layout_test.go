@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"sort"
 	"strconv"
 	"testing"
 
@@ -30,31 +29,28 @@ func TestFirstLinkedAsksForTheLowestIdNodeOfTheTypeBesideTheNodeWithItsBodyInOne
 	}
 }
 
-func TestFirstLinkedReturnsTheLowestIdRowTheGraphOrdersFirstWhateverTheCreationOrder(t *testing.T) {
+func TestFirstLinkedAsksForAscendingIdOrderSoAGraphListingTheHigherIdFirstOnRequestStillYieldsTheLowest(t *testing.T) {
 	t.Parallel()
-	for name, ids := range map[string][]int{"ascending": {20, 30}, "descending": {30, 20}} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			q := r.URL.Query()
-			rows := append([]int(nil), ids...)
-			sort.Ints(rows)
-			if q.Get("descending") == "true" {
-				sort.Sort(sort.Reverse(sort.IntSlice(rows)))
-			}
-			count, _ := strconv.Atoi(q.Get("count"))
-			body := `{"result":[`
-			for i, id := range rows[:min(count, len(rows))] {
-				if i > 0 {
-					body += ","
-				}
-				body += `{"id":` + strconv.Itoa(id) + `}`
-			}
-			_, _ = w.Write([]byte(body + `]}`))
-		}))
-		node, found, err := NewClient(srv.URL, "", srv.Client(), nil).FirstLinked(context.Background(), "process-layout", 12)
-		srv.Close()
-		if err != nil || !found || node.ID != 20 {
-			t.Errorf("%s: %+v %v %v", name, node, found, err)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		rows := []int{20, 30}
+		if q.Get("descending") == "true" {
+			rows = []int{30, 20}
 		}
+		count, _ := strconv.Atoi(q.Get("count"))
+		body := `{"result":[`
+		for i, id := range rows[:min(count, len(rows))] {
+			if i > 0 {
+				body += ","
+			}
+			body += `{"id":` + strconv.Itoa(id) + `}`
+		}
+		_, _ = w.Write([]byte(body + `]}`))
+	}))
+	defer srv.Close()
+	node, found, err := NewClient(srv.URL, "", srv.Client(), nil).FirstLinked(context.Background(), "process-layout", 12)
+	if err != nil || !found || node.ID != 20 {
+		t.Errorf("%+v %v %v", node, found, err)
 	}
 }
 
