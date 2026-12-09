@@ -1,4 +1,4 @@
-import { changeLines } from "./draftmodel.js";
+import { INTERFACE_TEXT, changeLines, interfaceChanged } from "./draftmodel.js";
 import { h } from "./dom.js";
 import { CALLERS_TEXT } from "./loopmodel.js";
 
@@ -46,6 +46,7 @@ export function publishConfirm({ changes, note, warnings, baseName, busy, onConf
     { class: "panel confirm-publish", role: "group", "aria-label": "Confirm publishing a new revision" },
     h("h3", {}, `Publish a new revision based on ${baseName}?`),
     h("ul", {}, ...changeLines(changes).map((line) => h("li", {}, line))),
+    interfaceChanged(changes) ? h("p", { class: "notice caution" }, h("strong", {}, "Interface. "), INTERFACE_TEXT) : null,
     h("p", {}, h("strong", {}, "Note: "), note.trim() === "" ? "No note" : note),
     warnings.length > 0 ? h("h4", {}, "Warnings that apply") : null,
     warnings.length > 0 ? h("ul", { class: "finding-list" }, ...warnings.map((w) => h("li", { class: "finding warning" }, h("strong", {}, `${w.symbol} `), h("code", {}, w.code), `: ${w.message}`))) : null,

@@ -415,3 +415,102 @@ export function editedSymbols(changes) {
   }
   return symbols;
 }
+
+/**
+ * Names the pending-text key of the name of one declaration row.
+ * @param map The declaration map, inputs or outputs.
+ * @param index The row index in the map's order.
+ */
+export function declKey(map, index) {
+  return `decl:${map}:${index}`;
+}
+
+/**
+ * Lists the declarations of a map as name and declaration pairs in the order the draft holds them.
+ * @param blueprint The blueprint to read.
+ * @param map The declaration map, inputs or outputs.
+ */
+export function declarationEntries(blueprint, map) {
+  const value = blueprint[map];
+  return value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
+}
+
+/**
+ * Replaces the declarations of a map on a copy of the blueprint, keeping the order of the pairs.
+ * @param blueprint The blueprint to start from.
+ * @param map The declaration map, inputs or outputs.
+ * @param entries The new name and declaration pairs.
+ */
+export function withDeclarations(blueprint, map, entries) {
+  const next = cloneBlueprint(blueprint);
+  next[map] = Object.fromEntries(entries);
+  return next;
+}
+
+/**
+ * Reads the text of a declaration name: a name the loader's pattern accepts that no other row of the same map uses. Empty text waits for a name.
+ * @param text The edited text.
+ * @param others The names the other rows of the map hold.
+ * @param noun The word for one declaration, input or output.
+ */
+export function parseDeclName(text, others, noun) {
+  if (text === "") return { ok: false, empty: true, error: `Empty. Type a name for the ${noun}, for example message.` };
+  if (!PATH_KEY.test(text)) return { ok: false, error: NAME_RULE };
+  if (others.includes(text)) return { ok: false, error: `Another ${noun} is already called ${text}. Choose a different name.` };
+  return { ok: true, name: text };
+}
+
+/**
+ * Names the pending-text key of the node type of one declaration row.
+ * @param map The declaration map, inputs or outputs.
+ * @param index The row index in the map's order.
+ */
+export function declNodeKey(map, index) {
+  return `declnode:${map}:${index}`;
+}
+
+function moveDecl(invalid, map, move) {
+  const next = {};
+  const prefixes = [declKey(map, ""), declNodeKey(map, "")];
+  for (const [key, text] of Object.entries(invalid)) {
+    const prefix = prefixes.find((p) => key.startsWith(p));
+    if (!prefix) {
+      next[key] = text;
+      continue;
+    }
+    const index = move(Number(key.slice(prefix.length)));
+    if (index !== null) next[`${prefix}${index}`] = text;
+  }
+  return next;
+}
+
+/**
+ * Re-keys the pending declaration texts of one map after a row was removed: the removed row's texts go and later rows move up.
+ * @param invalid The pending invalid texts by key.
+ * @param map The declaration map, inputs or outputs.
+ * @param removed The index of the removed row.
+ */
+export function shiftDecl(invalid, map, removed) {
+  return moveDecl(invalid, map, (index) => (index === removed ? null : index > removed ? index - 1 : index));
+}
+
+/**
+ * Re-keys the pending declaration texts of one map after a row was inserted: the rows from the insertion point on move down.
+ * @param invalid The pending invalid texts by key.
+ * @param map The declaration map, inputs or outputs.
+ * @param at The index the new row takes.
+ */
+export function unshiftDecl(invalid, map, at) {
+  return moveDecl(invalid, map, (index) => (index >= at ? index + 1 : index));
+}
+
+/**
+ * Tells whether a change set alters the process interface, its inputs or outputs.
+ * @param changes The change set of the draft.
+ */
+export function interfaceChanged(changes) {
+  return changes.some((change) => change.kind === "field" && (change.key === "inputs" || change.key === "outputs"));
+}
+
+/** The sentence that says a publish changes what callers pass and receive. */
+export const INTERFACE_TEXT = "The process interface changed: its inputs or outputs differ from the base revision.";

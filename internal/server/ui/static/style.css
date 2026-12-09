@@ -443,3 +443,13 @@ html { scroll-padding-top: 220px; }
 .node-form .form-row .field-hint { grid-column: 1 / -1; margin: 0; }
 .field-area .field-hint { margin: 0; font-size: 13px; }
 .tool-actions { justify-self: start; }
+.declarations { margin-bottom: 12px; }
+.declarations h3 { margin: 10px 0 4px; font-size: 14px; }
+.declarations .rows { display: grid; gap: 10px; }
+.declarations .row { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: center; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
+.declarations .row input[type="text"], .declarations .row select { width: 100%; min-width: 0; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.declarations .row .field-hint, .declarations .row .field-error { grid-column: 1 / -1; margin: 0; font-size: 13px; }
+.declarations .row button { justify-self: start; grid-column: 1 / -1; }
+.declarations .decl-section > button { margin-top: 8px; }
+.declarations > summary { cursor: pointer; font-weight: 600; }
+.declarations[open] > summary { margin-bottom: 8px; }
