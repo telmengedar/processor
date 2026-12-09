@@ -26,6 +26,11 @@ function shapeBody({ shape, symbol, field, value, invalid, shapes, disabled, han
   return memoryForm({ ...base, memberList: shapes.members || [] });
 }
 
+function marked(shapes, field, area, note) {
+  shapes.marks.set(field, { area, note });
+  return area;
+}
+
 function fieldArea({ symbol, field, body, invalid, disabled, handlers, note, onType, owner, shapes }) {
   const pending = invalid[fieldKey(symbol, field)];
   const text = pending !== undefined ? pending : JSON.stringify(body[field], null, 2);
@@ -41,10 +46,11 @@ function fieldArea({ symbol, field, body, invalid, disabled, handlers, note, onT
   const title = TITLES[field] || field;
   const about = facts ? h("p", { class: "muted field-hint", id: `${id}-about` }, facts.description) : null;
   const heading = [title, h("code", { class: "muted field-key" }, ` ${field}`), note ? h("span", { class: "muted" }, ` ${note}`) : null];
+  const refusal = h("p", { class: "refusal-note", role: "status" });
   const remove = h("button", { type: "button", disabled, "aria-label": `Remove field ${field}`, onclick: () => handlers.onFieldRemove(symbol, field) }, "Remove");
   if (asForm) {
     const switchJson = h("button", { type: "button", id: `${id}-switch`, "data-focus": `${id}-switch`, "data-switch": field, disabled: disabled || held, "aria-label": `Edit ${field} as JSON`, onclick: () => handlers.onFieldJson(symbol, field, true) }, "Edit as JSON");
-    return h("div", { class: "field-area shaped", role: "group", "aria-labelledby": `${id}-title`, "aria-describedby": `${id}-about` }, h("span", { class: "label", id: `${id}-title` }, ...heading), about, shapeBody({ shape: facts.shape, symbol, field, value, invalid, shapes, disabled, handlers }), h("div", { class: "actions" }, switchJson, remove), h("p", { class: "muted field-hint", "data-hold-hint": field }, holdReason(invalid, symbol, field)));
+    return marked(shapes, field, h("div", { class: "field-area shaped", role: "group", "aria-labelledby": `${id}-title`, "aria-describedby": `${id}-about` }, h("span", { class: "label", id: `${id}-title` }, ...heading), refusal, about, shapeBody({ shape: facts.shape, symbol, field, value, invalid, shapes, disabled, handlers }), h("div", { class: "actions" }, switchJson, remove), h("p", { class: "muted field-hint", "data-hold-hint": field }, holdReason(invalid, symbol, field))), refusal);
   }
   const error = fieldError(`${id}-error`, typed ? parseFieldText(pending).error : "");
   const hint = h("p", { class: "muted field-hint", id: `${id}-hint`, hidden: pending === undefined || typed }, EMPTY_HINT);
@@ -65,7 +71,7 @@ function fieldArea({ symbol, field, body, invalid, disabled, handlers, note, onT
   area.value = text;
   const reason = shaped && !verdict.ok && verdict.reason ? h("p", { class: "muted field-hint", id: `${id}-reason` }, verdict.reason) : null;
   const switchForm = shaped && verdict.ok ? h("button", { type: "button", id: `${id}-switch`, "data-focus": `${id}-switch`, disabled, "aria-label": `Edit ${field} as a form`, onclick: () => handlers.onFieldJson(symbol, field, false) }, "Edit as form") : null;
-  return h("div", { class: "field-area" }, h("label", { for: id }, ...heading), about, area, hint, error, reason, h("div", { class: "actions" }, switchForm, remove));
+  return marked(shapes, field, h("div", { class: "field-area" }, h("label", { for: id }, ...heading), refusal, about, area, hint, error, reason, h("div", { class: "actions" }, switchForm, remove)), refusal);
 }
 
 function removedCard({ symbol, field, disabled, handlers }) {
@@ -114,7 +120,7 @@ export function stepForm({ entry, catalogue, version, kinds, shapes, invalid, re
     if (inForm.includes(field)) return [area(field, plan.required.includes(field) ? "(required)" : "")];
     if (gone.includes(field)) return [card(field)];
     if (!plan.required.includes(field)) return [];
-    return [missingCard(symbol, field, disabled, handlers)];
+    return [missingCard(symbol, field, shapes, disabled, handlers)];
   });
   const optional = plan.allowed.filter((field) => !plan.required.includes(field) && !inForm.includes(field) && !gone.includes(field));
   return h(
@@ -145,8 +151,9 @@ function builtinLabel(tool) {
   return flags.length > 0 ? `${tool.name} (${flags.join(", ")})` : tool.name;
 }
 
-function missingCard(symbol, field, disabled, handlers) {
-  return h("div", { class: "field-area missing" }, h("span", { class: "label" }, TITLES[field] || field, h("code", { class: "muted field-key" }, ` ${field}`), h("span", { class: "muted" }, " (required)")), h("p", { class: "muted" }, "Required, not set."), h("button", { type: "button", disabled, "data-focus": `add-${fieldId(field)}`, onclick: () => handlers.onFieldAdd(symbol, field) }, `Add ${field}`));
+function missingCard(symbol, field, shapes, disabled, handlers) {
+  const note = h("p", { class: "refusal-note", role: "status" });
+  return marked(shapes, field, h("div", { class: "field-area missing" }, h("span", { class: "label" }, TITLES[field] || field, h("code", { class: "muted field-key" }, ` ${field}`), h("span", { class: "muted" }, " (required)")), note, h("p", { class: "muted" }, "Required, not set."), h("button", { type: "button", disabled, "data-focus": `add-${fieldId(field)}`, onclick: () => handlers.onFieldAdd(symbol, field) }, `Add ${field}`)), note);
 }
 
 function textRow(symbol, body, field, label, explanation, disabled, handlers) {
@@ -191,7 +198,7 @@ export function toolForm({ entry, catalogue, builtins, shapes, invalid, removed,
   const gone = [...removed.keys()].filter((field) => !have.includes(field));
   const blocked = (field) => open(field) && toolFieldBlocked(catalogue, body, field);
   const missing = (field) => !open(field) && !gone.includes(field) && plan !== null && plan.required.includes(field);
-  const slot = (field) => (blocked(field) ? null : open(field) ? area(field) : gone.includes(field) ? card(field) : missing(field) ? missingCard(symbol, field, disabled, handlers) : null);
+  const slot = (field) => (blocked(field) ? null : open(field) ? area(field) : gone.includes(field) ? card(field) : missing(field) ? missingCard(symbol, field, shapes, disabled, handlers) : null);
   const schemaPending = invalid[fieldKey(symbol, "schema")];
   mount(fillSlot, fillFor(Boolean(facts && facts.builtin.schema && schemaPending === undefined && Object.hasOwn(body, "schema") && sameValue(body.schema, facts.builtin.schema))));
   const named = ["schema", "memory"];

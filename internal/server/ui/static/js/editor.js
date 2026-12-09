@@ -1028,7 +1028,7 @@ export async function editorView(context, route) {
       return;
     }
     if (isKind(error, "invalid_draft") && error.body) {
-      state.validation = { generation: state.generation, result: { valid: false, lint: error.body.lint || [], warnings: error.body.warnings || [], error: error.body.error } };
+      state.validation = { generation: state.generation, result: { valid: false, lint: error.body.lint || [], warnings: error.body.warnings || [], error: error.body.error, location: error.body.location } };
       state.failure = { text: "The server refused the draft as not valid. The findings are shown below; your draft is kept.", allocated: [] };
     } else if (isKind(error, "network") || (error instanceof ApiError && error.status === 0)) {
       draft.outcomeUnknown = { at: attemptedAt };
