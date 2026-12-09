@@ -83,15 +83,6 @@ function owningLoop(error) {
 }
 
 /**
- * Finds the listed loop whose current revision is a process.
- * @param loops The loop rows of the list read.
- * @param id The process id.
- */
-export function ownerOf(loops, id) {
-  return (loops || []).find((loop) => loop.current && loop.current.id === id) || null;
-}
-
-/**
  * Names the revisions that were created after the current one without being current, newest first.
  * @param loop The loop read.
  */
