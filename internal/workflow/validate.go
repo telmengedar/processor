@@ -28,17 +28,6 @@ type Validation struct {
 	Warnings []Finding      `json:"warnings"`
 }
 
-type referenceRule struct {
-	member  string
-	targets []string
-}
-
-var referenceRules = map[string]referenceRule{
-	"prompt": {member: "process-prompt-template", targets: []string{"judgement"}},
-	"tool":   {member: "process-tool", targets: []string{"action", "judgement"}},
-	"code":   {member: "process-step-code", targets: []string{"code", "action", "judgement"}},
-}
-
 // Validate dry-runs b through the executor's own staged import and reports lint findings and runtime warnings; nothing is written anywhere.
 func Validate(ctx context.Context, b process.Blueprint) Validation {
 	catalogue := NewCatalogue()
@@ -87,7 +76,7 @@ func lint(b process.Blueprint, catalogue Catalogue) []Finding {
 	}
 	pairs := map[[2]string]bool{}
 	for _, edge := range b.Edges {
-		lintEdge(edge, types, kinds, pairs, add)
+		lintEdge(edge, catalogue.ReferenceRules, types, kinds, pairs, add)
 	}
 	table := catalogue.StepKinds[strconv.Itoa(max(b.Version, 1))]
 	keys := map[string]bool{}
@@ -105,7 +94,7 @@ func lint(b process.Blueprint, catalogue Catalogue) []Finding {
 	return findings
 }
 
-func lintEdge(edge process.DraftEdge, types, kinds map[string]string, pairs map[[2]string]bool, add func(symbol, code, message string)) {
+func lintEdge(edge process.DraftEdge, rules []ReferenceRule, types, kinds map[string]string, pairs map[[2]string]bool, add func(symbol, code, message string)) {
 	_, fromKnown := types[edge.From]
 	_, toKnown := types[edge.To]
 	if !fromKnown {
@@ -126,13 +115,13 @@ func lintEdge(edge process.DraftEdge, types, kinds map[string]string, pairs map[
 	if edge.Role == "" || !fromKnown {
 		return
 	}
-	rule, known := referenceRules[edge.Role]
+	index := slices.IndexFunc(rules, func(r ReferenceRule) bool { return r.Role == edge.Role })
 	switch {
-	case !known:
+	case index < 0:
 		add(edge.From, "invalid_reference_role", "a reference role is prompt, tool or code")
-	case types[edge.From] != rule.member:
-		add(edge.From, "invalid_reference_role", "a "+edge.Role+" reference comes from a "+rule.member+" node")
-	case kinds[edge.To] != "" && !slices.Contains(rule.targets, kinds[edge.To]):
+	case types[edge.From] != rules[index].Member:
+		add(edge.From, "invalid_reference_role", "a "+edge.Role+" reference comes from a "+rules[index].Member+" node")
+	case kinds[edge.To] != "" && !slices.ContainsFunc(rules[index].Targets, func(t ReferenceTarget) bool { return t.Kind == kinds[edge.To] }):
 		add(edge.From, "invalid_reference_role", "a "+edge.Role+" reference cannot enter a "+kinds[edge.To]+" step")
 	}
 }
