@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -623,6 +624,29 @@ func TestFixtureServerLetsTheExportedCurrentRevisionValidateAndPublishUnedited(t
 	}
 	if status := chat.publish(t, server, &published); status != http.StatusCreated || published.Revision.ID == 0 || published.Loop.Current.ID != published.Revision.ID || len(published.Loop.History) != 4 {
 		t.Fatalf("publishing answered %d with current %d revision %d and %d history entries, want 201 and a fourth revision made current", status, published.Loop.Current.ID, published.Revision.ID, len(published.Loop.History))
+	}
+}
+
+func TestFixtureServerValidateNamesTheStepsThatUseTheChatInputsAndOutputs(t *testing.T) {
+	t.Parallel()
+
+	server := fixtureServer(t, options{token: "fixture"})
+	chat := editableChat(t, server)
+	var verdict struct {
+		Valid bool
+		Uses  struct{ Inputs, Outputs map[string][]string }
+	}
+	if status := send(t, server, http.MethodPost, "/workflow/validate", string(chat.blueprint), &verdict); status != http.StatusOK || !verdict.Valid {
+		t.Fatalf("validating the unedited export answered %d valid %v, want 200 true", status, verdict.Valid)
+	}
+	want := map[string][]string{
+		"message": {"recall_context", "assess_situation", "assess_again", "compose_response", "check_draft", "repair_response", "check_repair"},
+		"persona": {"load_persona"},
+		"reply":   {"return_draft", "return_repaired"},
+	}
+	got := map[string][]string{"message": verdict.Uses.Inputs["message"], "persona": verdict.Uses.Inputs["persona"], "reply": verdict.Uses.Outputs["reply"]}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("uses %+v, want message, persona and reply used by exactly %v", got, want)
 	}
 }
 
