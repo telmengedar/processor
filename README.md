@@ -50,11 +50,12 @@ the steps (by symbol, in node order) that select it through an `argument` bindin
 context values, and `uses.outputs` maps each output name to the return steps whose object output names it. Names the
 Blueprint no longer declares are listed too, so a renamed or removed declaration keeps its steps; a return output that is
 a binding rather than an object lists nothing.
-When the loader refuses while checking one member or declaration, the answer also carries `location` beside `error`: the
+When the loader refuses a version 2 draft while checking one member or declaration, the answer also carries
+`location` beside `error`; a version 1 draft answers `unsupported_version` without one. The location holds the
 `symbol` of the node it was checking, the body `field` when it knows it (every refusal of a `memory` on a tool names
 `memory`; an unknown input names the step's `input`, `output`, `exports` or `context`), and the `declaration` name when the
-refusal concerns one. Members are checked in node order, so one draft always draws the same located refusal. Refusals
-about the draft as a whole (bounds, entry, reachability of nothing in particular) carry no `location`; the error's code
+refusal concerns one. Members are checked in node order, so one draft always draws the same located refusal. An unreachable
+step is located on that step; refusals about the draft as a whole (bounds, entry) carry no `location`; the error's code
 and message are the same either way.
 
 **Layout.** A revision's layout is where its members sit on the workflow canvas, kept in one `process-layout` node linked to the

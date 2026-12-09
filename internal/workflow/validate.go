@@ -76,8 +76,8 @@ func lint(b process.Blueprint, catalogue Catalogue) []Finding {
 	}
 	kinds := map[string]string{}
 	for _, node := range b.Nodes {
-		if node.Type == "process-step" {
-			kinds[node.Symbol], _ = bodyMap(node.Body)["kind"].(string)
+		if step, ok := process.DraftStep(node.Body); node.Type == "process-step" && ok {
+			kinds[node.Symbol] = step.Kind
 		}
 	}
 	pairs := map[[2]string]bool{}
@@ -86,19 +86,24 @@ func lint(b process.Blueprint, catalogue Catalogue) []Finding {
 	}
 	table := catalogue.StepKinds[strconv.Itoa(max(b.Version, 1))]
 	keys := map[string]bool{}
+	symbols := draftSymbols(b.Nodes, 0)
 	for _, node := range b.Nodes {
 		if node.Type == "process-tool" {
-			lintTool(node, catalogue.BuiltinTools, add)
-		}
-		if node.Type != "process-step" {
+			if tool, ok := process.DraftTool(node.Body, symbols); ok {
+				lintTool(node.Symbol, tool, catalogue.BuiltinTools, add)
+			}
 			continue
 		}
-		lintStep(node, table, add)
-		lintReturn(node, b.Outputs, add)
-		if key, _ := bodyMap(node.Body)["key"].(string); keys[key] {
-			add(node.Symbol, "duplicate_step_key", "another step carries the key "+strconv.Quote(key))
+		step, ok := process.DraftStep(node.Body)
+		if node.Type != "process-step" || !ok {
+			continue
+		}
+		lintStep(node.Symbol, step, table, add)
+		lintReturn(node.Symbol, step, b.Outputs, add)
+		if keys[step.Key] {
+			add(node.Symbol, "duplicate_step_key", "another step carries the key "+strconv.Quote(step.Key))
 		} else {
-			keys[key] = true
+			keys[step.Key] = true
 		}
 	}
 	return findings
@@ -136,29 +141,28 @@ func lintEdge(edge process.DraftEdge, rules []ReferenceRule, types, kinds map[st
 	}
 }
 
-func lintStep(node process.DraftNode, table []StepKind, add func(symbol, code, message string)) {
-	body := bodyMap(node.Body)
-	kind, _ := body["kind"].(string)
+func lintStep(symbol string, step process.Step, table []StepKind, add func(symbol, code, message string)) {
+	body := fieldsOf(step)
+	kind := step.Kind
 	index := slices.IndexFunc(table, func(k StepKind) bool { return k.Kind == kind })
 	if index < 0 {
-		add(node.Symbol, "unknown_step_kind", "this version has no step kind "+strconv.Quote(kind))
+		add(symbol, "unknown_step_kind", "this version has no step kind "+strconv.Quote(kind))
 		return
 	}
 	for _, field := range table[index].Required {
 		if body[field] == nil {
-			add(node.Symbol, "missing_field", "a "+kind+" step needs "+field)
+			add(symbol, "missing_field", "a "+kind+" step needs "+field)
 		}
 	}
 	for _, field := range table[index].Forbidden {
 		if isSet(body[field]) {
-			add(node.Symbol, "forbidden_field", "a "+kind+" step takes no "+field)
+			add(symbol, "forbidden_field", "a "+kind+" step takes no "+field)
 		}
 	}
 }
 
-func lintReturn(node process.DraftNode, outputs map[string]process.Declaration, add func(symbol, code, message string)) {
-	step, ok := process.DraftStep(node.Body)
-	if !ok || step.Kind != "return" {
+func lintReturn(symbol string, step process.Step, outputs map[string]process.Declaration, add func(symbol, code, message string)) {
+	if step.Kind != "return" {
 		return
 	}
 	keys, object := process.ReturnOutputKeys(step)
@@ -167,58 +171,60 @@ func lintReturn(node process.DraftNode, outputs map[string]process.Declaration, 
 	}
 	for _, key := range keys {
 		if _, declared := outputs[key]; !declared {
-			add(node.Symbol, "undeclared_output", "the output "+strconv.Quote(key)+" is not declared, so a run reaching this step fails with invalid_output")
+			add(symbol, "undeclared_output", "the output "+strconv.Quote(key)+" is not declared, so a run reaching this step fails with invalid_output")
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(outputs)) {
 		if !slices.Contains(keys, name) {
-			add(node.Symbol, "missing_output", "the declared output "+strconv.Quote(name)+" is not supplied, so a run reaching this step fails with invalid_output")
+			add(symbol, "missing_output", "the declared output "+strconv.Quote(name)+" is not supplied, so a run reaching this step fails with invalid_output")
 		}
 	}
 }
 
-func lintTool(node process.DraftNode, builtins []process.BuiltinTool, add func(symbol, code, message string)) {
-	body := bodyMap(node.Body)
-	name, _ := body["builtin"].(string)
+func lintTool(symbol string, tool process.Tool, builtins []process.BuiltinTool, add func(symbol, code, message string)) {
+	body := fieldsOf(tool)
+	name := tool.Builtin
 	index := slices.IndexFunc(builtins, func(t process.BuiltinTool) bool { return t.Name == name })
 	if index < 0 {
 		return
 	}
 	for _, field := range builtins[index].Required {
 		if body[field] == nil {
-			add(node.Symbol, "missing_field", "a "+name+" tool needs "+field)
+			add(symbol, "missing_field", "a "+name+" tool needs "+field)
 		}
 	}
 	for _, field := range builtins[index].Forbidden {
 		if body[field] != nil {
-			add(node.Symbol, "forbidden_field", "a "+name+" tool takes no "+field)
+			add(symbol, "forbidden_field", "a "+name+" tool takes no "+field)
 		}
 	}
 }
 
 func warnings(b process.Blueprint, catalogue Catalogue) []Finding {
 	found := []Finding{}
+	symbols := draftSymbols(b.Nodes, 0)
+	shifted := draftSymbols(b.Nodes, referenceShift)
 	for _, node := range b.Nodes {
-		body := bodyMap(node.Body)
 		switch node.Type {
 		case "process-tool":
-			builtin, _ := body["builtin"].(string)
-			index := slices.IndexFunc(catalogue.BuiltinTools, func(t process.BuiltinTool) bool { return t.Name == builtin })
-			if index < 0 {
+			tool, ok := process.DraftTool(node.Body, symbols)
+			moved, _ := process.DraftTool(node.Body, shifted)
+			index := slices.IndexFunc(catalogue.BuiltinTools, func(t process.BuiltinTool) bool { return t.Name == tool.Builtin })
+			if !ok || index < 0 {
 				continue
 			}
-			tool := catalogue.BuiltinTools[index]
-			if tool.NeedsCaller {
-				found = append(found, Finding{Symbol: node.Symbol, Code: "needs_caller", Message: tool.Name + " needs a caller and fails under /process-runs"})
+			builtin := catalogue.BuiltinTools[index]
+			if builtin.NeedsCaller {
+				found = append(found, Finding{Symbol: node.Symbol, Code: "needs_caller", Message: builtin.Name + " needs a caller and fails under /process-runs"})
 			}
-			if tool.OperatorOnly {
-				found = append(found, Finding{Symbol: node.Symbol, Code: "operator_only", Message: tool.Name + " grants nothing outside the operator scope"})
+			if builtin.OperatorOnly {
+				found = append(found, Finding{Symbol: node.Symbol, Code: "operator_only", Message: builtin.Name + " grants nothing outside the operator scope"})
 			}
-			if tool.Effectful {
-				found = append(found, Finding{Symbol: node.Symbol, Code: "effectful", Message: tool.Name + " writes to the graph when the process runs" + memoryTarget(body)})
+			if builtin.Effectful {
+				found = append(found, Finding{Symbol: node.Symbol, Code: "effectful", Message: builtin.Name + " writes to the graph when the process runs" + memoryTarget(tool, moved, b.Nodes)})
 			}
 		case "process-step":
-			if isSet(body["model"]) {
+			if step, ok := process.DraftStep(node.Body); ok && step.Model != "" {
 				found = append(found, Finding{Symbol: node.Symbol, Code: "model_unverified", Message: "validation does not check that the provider offers the named model"})
 			}
 		}
@@ -226,26 +232,31 @@ func warnings(b process.Blueprint, catalogue Catalogue) []Finding {
 	return found
 }
 
-func memoryTarget(body map[string]any) string {
-	memory, _ := body["memory"].(map[string]any)
-	root, _ := memory["root"].(map[string]any)
-	anchor, _ := memory["anchor"].(map[string]any)
-	rootSymbol, _ := root["nodeRef"].(string)
-	anchorSymbol, _ := anchor["nodeRef"].(string)
-	if rootSymbol == "" || anchorSymbol == "" {
+const referenceShift = 1 << 32
+
+func memoryTarget(tool, moved process.Tool, nodes []process.DraftNode) string {
+	if tool.Memory == nil {
 		return ""
 	}
-	return ", under " + rootSymbol + " anchored at " + anchorSymbol
+	root, anchor := tool.Memory.Root, tool.Memory.Anchor
+	if moved.Memory.Root-root != referenceShift || moved.Memory.Anchor-anchor != referenceShift {
+		return ""
+	}
+	return ", under " + nodes[root-1].Symbol + " anchored at " + nodes[anchor-1].Symbol
 }
 
-func bodyMap(body any) map[string]any {
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return nil
+func draftSymbols(nodes []process.DraftNode, shift int64) func(string) (int64, bool) {
+	return func(symbol string) (int64, bool) {
+		index := slices.IndexFunc(nodes, func(n process.DraftNode) bool { return n.Symbol == symbol })
+		return int64(index+1) + shift, index >= 0
 	}
-	var m map[string]any
-	_ = json.Unmarshal(encoded, &m)
-	return m
+}
+
+func fieldsOf(member any) map[string]any {
+	encoded, _ := json.Marshal(member)
+	var fields map[string]any
+	_ = json.Unmarshal(encoded, &fields)
+	return fields
 }
 
 func isSet(value any) bool {
