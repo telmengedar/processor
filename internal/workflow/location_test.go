@@ -1,6 +1,7 @@
 package workflow_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -338,5 +339,22 @@ func TestOtherMemberRefusalsAreLocatedOnTheirNodeAndField(t *testing.T) {
 				t.Errorf("location %+v, want %+v", got.Location, c.want)
 			}
 		})
+	}
+}
+
+func TestAVersionOneDraftTheLoaderLocatesAnswersUnsupportedVersionWithoutALocation(t *testing.T) {
+	t.Parallel()
+	b := builtinBlueprint(1, process.BuiltinTool{Name: "select"})
+	b.Nodes[0].Body.(map[string]any)["builtin"] = "nope"
+	err := process.Validate(context.Background(), b)
+	if _, located := process.LocationOf(err); !located {
+		t.Fatalf("scenario broken: the loader does not locate its refusal: %v", err)
+	}
+	got := validate(b)
+	if got.Error == nil || got.Error.Code != workflow.UnsupportedVersion {
+		t.Fatalf("scenario broken: %+v", got.Error)
+	}
+	if got.Location != nil {
+		t.Errorf("location %+v, want none for a version 1 draft", got.Location)
 	}
 }

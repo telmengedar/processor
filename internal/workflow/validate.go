@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/telmengedar/processor/internal/process"
 )
@@ -243,8 +244,12 @@ func bodyMap(body any) map[string]any {
 	if err != nil {
 		return nil
 	}
-	var m map[string]any
-	_ = json.Unmarshal(encoded, &m)
+	var raw map[string]any
+	_ = json.Unmarshal(encoded, &raw)
+	m := make(map[string]any, len(raw))
+	for key, value := range raw {
+		m[strings.ToLower(key)] = value
+	}
 	return m
 }
 

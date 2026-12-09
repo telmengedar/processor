@@ -257,3 +257,60 @@ func TestLintReadsAReturnStepWhateverTheSpellingOfItsKeys(t *testing.T) {
 		t.Errorf("outputs %v, want other supplied by done", got.Uses.Outputs)
 	}
 }
+
+func memberReferenceBlueprint() process.Blueprint {
+	b := baseBlueprint(2, "judgement")
+	b.Nodes = append(b.Nodes, process.DraftNode{Symbol: "mem", Type: "knowledge", Name: "mem", Body: "m"})
+	body(&b, "s")["context"] = []any{map[string]any{"key": "note", "node": ref("mem"), "required": false}}
+	body(&b, "s")["input"] = map[string]any{"message": bind("argument", "text")}
+	return b
+}
+
+func TestValidateListsAStepHoldingAMemberReferenceAmongTheUsesOfItsInput(t *testing.T) {
+	t.Parallel()
+	got := validate(memberReferenceBlueprint())
+	if !got.Valid {
+		t.Fatalf("scenario broken: %+v", got)
+	}
+	if want := []string{"s"}; !slices.Equal(got.Uses.Inputs["text"], want) {
+		t.Errorf("inputs %v, want text bound by %v", got.Uses.Inputs, want)
+	}
+}
+
+func TestValidateLintsTheReturnOutputOfAStepHoldingAMemberReference(t *testing.T) {
+	t.Parallel()
+	b := memberReferenceBlueprint()
+	body(&b, "done")["output"] = map[string]any{"reply": "x", "extra": ref("mem")}
+	got := validate(b)
+	if len(lintCodes(got, "done")) == 0 {
+		t.Fatalf("scenario broken: the return step draws no output lint: %+v", got.Lint)
+	}
+	if codes := lintCodes(got, "done"); len(codes) != 1 || !strings.HasPrefix(codes[0], "undeclared_output") {
+		t.Errorf("lint %v, want undeclared_output for extra", codes)
+	}
+}
+
+func TestValidateReadsStepFieldsInAnySpellingTheLoaderAccepts(t *testing.T) {
+	t.Parallel()
+	b := baseBlueprint(2, "action")
+	respell(body(&b, "done"), "output", "Output", map[string]any{"reply": "x"})
+	if err := process.Validate(context.Background(), b); err != nil {
+		t.Fatalf("scenario broken: the loader refuses the spelling: %v", err)
+	}
+	for _, finding := range validate(b).Lint {
+		if finding.Symbol == "done" {
+			t.Errorf("lint %+v on a return step whose output is spelled Output", finding)
+		}
+	}
+	forbidden := baseBlueprint(2, "action")
+	body(&forbidden, "done")["Prompt"] = "p"
+	var codes []string
+	for _, finding := range validate(forbidden).Lint {
+		if finding.Symbol == "done" {
+			codes = append(codes, finding.Code)
+		}
+	}
+	if !slices.Contains(codes, "forbidden_field") {
+		t.Errorf("lint %v, want forbidden_field for a prompt spelled Prompt", codes)
+	}
+}
