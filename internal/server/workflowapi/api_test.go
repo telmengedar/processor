@@ -190,6 +190,26 @@ func TestFailuresCarryTheirOwnStatusCodeAndMessage(t *testing.T) {
 			r := runFailure(errors.New("the graph could not be read"))
 			return r.Status(), r.Body()
 		}, 502, "graph_unavailable", "the graph could not be read"},
+		{"loop not found", func() (int, []byte) { r := loopFailure(workflow.ErrLoopNotFound); return r.Status(), r.Body() }, 404, "not_found", "the loop was not found"},
+		{"adoption target not found", func() (int, []byte) { r := loopFailure(workflow.ErrNotFound); return r.Status(), r.Body() }, 404, "not_found", "the process was not found"},
+		{"loop name taken", func() (int, []byte) { r := loopFailure(workflow.ErrNameTaken); return r.Status(), r.Body() }, 409, "loop_name_taken", "another loop carries this name"},
+		{"operator revision", func() (int, []byte) { r := loopFailure(workflow.ErrOperatorManaged); return r.Status(), r.Body() }, 409, "operator_managed", "the revision belongs to the task operator"},
+		{"revision owned by a loop", func() (int, []byte) { r := loopFailure(&workflow.RevisionInLoop{Loop: 5}); return r.Status(), r.Body() }, 409, "revision_in_loop", "the revision is already a member of loop 5"},
+		{"stale base", func() (int, []byte) {
+			r := loopFailure(&workflow.RevisionConflict{Current: 9})
+			return r.Status(), r.Body()
+		}, 409, "revision_conflict", "the loop's current revision is 9"},
+		{"publication stopped", func() (int, []byte) {
+			r := loopFailure(&workflow.PublicationFailure{Allocated: []int64{1}})
+			return r.Status(), r.Body()
+		}, 502, "publication_incomplete", "the publication stopped before it was complete"},
+		{"publication unverified", func() (int, []byte) {
+			r := loopFailure(&workflow.PublicationFailure{Unverified: true})
+			return r.Status(), r.Body()
+		}, 502, "publication_unverified", "the published revision did not load"},
+		{"request the loop cannot honour", func() (int, []byte) { r := loopFailure(&workflow.Rejected{Message: "no"}); return r.Status(), r.Body() }, 422, "invalid_request", "no"},
+		{"graph outage on a loop", func() (int, []byte) { r := loopFailure(workflow.ErrGraphUnavailable); return r.Status(), r.Body() }, 502, "graph_unavailable", "the graph could not be read"},
+		{"loops not configured", func() (int, []byte) { r := loopsUnavailable(); return r.Status(), r.Body() }, 503, "loops_unavailable", "loops need a configured workflow root"},
 		{"runs not configured", func() (int, []byte) { r := runsUnavailable(); return r.Status(), r.Body() }, 503, "runs_unavailable", "run recording is not configured"},
 	}
 	for _, c := range cases {
@@ -270,13 +290,13 @@ func TestEveryAnswerDeclaresJSONContent(t *testing.T) {
 	t.Parallel()
 
 	const want = "application/json; charset=utf-8"
-	configured := New("fixture", &workflow.Reader{}, nil, nil)
+	configured := New("fixture", &workflow.Reader{}, nil, nil, nil)
 	cases := map[string]struct {
 		handler http.Handler
 		header  string
 		status  int
 	}{
-		"unconfigured":     {New("", nil, nil, nil), "", http.StatusServiceUnavailable},
+		"unconfigured":     {New("", nil, nil, nil, nil), "", http.StatusServiceUnavailable},
 		"wrong credential": {configured, "Bearer wrong", http.StatusUnauthorized},
 		"body":             {configured, "Bearer fixture", http.StatusOK},
 	}

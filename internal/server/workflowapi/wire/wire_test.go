@@ -119,7 +119,7 @@ func TestTheBodyListIsTheDeclaredList(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	want := []string{"&{workflow Catalogue}", "&{workflow ProcessList}", "&{workflow Revision}", "&{workflow RunList}", "&{workflow RunRecord}", "&{workflow Validation}", "RunStarted"}
+	want := []string{"&{workflow Catalogue}", "&{workflow LoopList}", "&{workflow LoopView}", "&{workflow ProcessList}", "&{workflow Published}", "&{workflow Revision}", "&{workflow RunList}", "&{workflow RunRecord}", "&{workflow Validation}", "RunStarted"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the shapes a workflow route may answer with are %v, want exactly %v: widening the list is a reviewed edit of the type set and of this list together", got, want)
 	}
@@ -171,7 +171,9 @@ func TestTheCodeListIsTheDeclaredInventory(t *testing.T) {
 		want string
 	}{
 		{APIUnavailable, "workflow_api_unavailable"}, {Unauthorized, "unauthorized"}, {NotFound, "not_found"}, {InvalidRequest, "invalid_request"},
-		{GraphUnavailable, "graph_unavailable"}, {ExportFailed, "export_failed"}, {RunsUnavailable, "runs_unavailable"}, {internalError, "internal_error"},
+		{GraphUnavailable, "graph_unavailable"}, {ExportFailed, "export_failed"}, {RunsUnavailable, "runs_unavailable"}, {LoopsUnavailable, "loops_unavailable"},
+		{LoopNameTaken, "loop_name_taken"}, {RevisionConflict, "revision_conflict"}, {OperatorManaged, "operator_managed"}, {PublicationIncomplete, "publication_incomplete"},
+		{PublicationUnverified, "publication_unverified"}, {RevisionInLoop, "revision_in_loop"}, {internalError, "internal_error"},
 	}
 	if declared != len(cases) || len(codeNames) != len(cases)+1 {
 		t.Fatalf("%d codes declared and %d names for %d expected plus the unset slot: a new code belongs in the design's error section and in this list", declared, len(codeNames), len(cases))
@@ -245,5 +247,27 @@ func TestABodyThatCannotBeEncodedAnswersItsStatusWithNothing(t *testing.T) {
 	reply := OK(http.StatusOK, unencodable)
 	if reply.Status() != http.StatusOK || len(reply.Body()) != 0 {
 		t.Fatalf("status %d body %q", reply.Status(), reply.Body())
+	}
+}
+
+func TestDetailsAreEncodedOnlyWhenTheyCarryAFactAndNeverOnAnUnsetCode(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		reply  Reply
+		status int
+		want   string
+	}{
+		{"current", FailWith(http.StatusConflict, RevisionConflict, "m", Details{Current: 7}), 409, `{"error":{"code":"revision_conflict","message":"m","details":{"current":7}}}`},
+		{"allocated", FailWith(http.StatusBadGateway, PublicationIncomplete, "m", Details{Allocated: []int64{3, 4}}), 502, `{"error":{"code":"publication_incomplete","message":"m","details":{"allocated":[3,4]}}}`},
+		{"empty details", FailWith(http.StatusConflict, LoopNameTaken, "m", Details{}), 409, `{"error":{"code":"loop_name_taken","message":"m"}}`},
+		{"plain fail", Fail(http.StatusConflict, OperatorManaged, "m"), 409, `{"error":{"code":"operator_managed","message":"m"}}`},
+		{"unset code", FailWith(http.StatusConflict, Code{}, "m", Details{Current: 7}), 500, `{"error":{"code":"internal_error","message":"a handler produced no error code"}}`},
+	}
+	for _, c := range cases {
+		if c.reply.Status() != c.status || string(c.reply.Body()) != c.want+"\n" {
+			t.Errorf("%s: %d %q, want %d %q", c.name, c.reply.Status(), c.reply.Body(), c.status, c.want)
+		}
 	}
 }
