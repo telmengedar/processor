@@ -80,7 +80,8 @@ class FakeNode {
     return this.querySelectorAll(tag)[0] || null;
   }
 
-  focus() {
+  focus(options) {
+    this.focusOptions = options;
     globalThis.document.activeElement = this;
   }
 

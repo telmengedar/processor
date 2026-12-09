@@ -682,6 +682,13 @@ const input = (view, id, value) => {
 const statusOf = (view) => text(findAll(view, (n) => n.classes.has("validation-status"))[0]);
 const focused = () => document.activeElement;
 
+function assertHeadingRevealedWithoutFocusScroll() {
+  const heading = focused();
+  assert.equal(heading.tag, "h2", "scenario: focus is on a detail heading");
+  assert.deepEqual(heading.focusOptions, { preventScroll: true }, "focus does not scroll on its own, so a visible heading stays put");
+  assert.deepEqual(globalThis.scrolled.filter(([node]) => node === heading).at(-1), [heading, { block: "nearest" }], "the heading is brought into view by the least scroll");
+}
+
 test("the header says in words that the draft is unsaved, with the change count and its base", async () => {
   const env = await open();
   typeBody(env.view, "Edited.");
@@ -722,6 +729,7 @@ test("a loader rejection about unreachable steps names them and links to their b
   assert.equal(findAll(env.view, (n) => n.tag === "h2" && text(n).startsWith("repair_response")).length, 1);
   assert.equal(focused().tag, "h2", "focus goes to the detail heading");
   assert.equal(text(focused()).startsWith("repair_response"), true);
+  assertHeadingRevealedWithoutFocusScroll();
 });
 
 test("the findings and the loader verdict sit below the editing area, so a result cannot push the edited field down", async () => {
@@ -813,6 +821,7 @@ test("activating a member chip keeps focus in the newly shown member, and Escape
   chip.click();
   assert.equal(focused().tag, "h2");
   assert.equal(text(focused()), "assessment_template");
+  assertHeadingRevealedWithoutFocusScroll();
   typeBody(env.view, "Escape me.");
   await settleValidation(env);
   button(env.view, "Publish…").click();
@@ -1398,6 +1407,7 @@ test("a rejection about unreachable steps names them in the status line with a w
   assert.equal(findAll(env.view, (n) => n.tag === "h2" && text(n).startsWith("repair_response")).length, 1);
   assert.equal(focused().tag, "h2", "focus goes to the detail heading");
   assert.equal(text(focused()).startsWith("repair_response"), true);
+  assertHeadingRevealedWithoutFocusScroll();
 });
 
 const pillOf = (view, index = 0) => text(findAll(findAll(view, (n) => n.getAttribute("data-conflict") === String(index))[0], (n) => n.tag === "h3")[0]);
