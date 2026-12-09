@@ -163,3 +163,21 @@ func TestBuiltinToolsWireFormCarriesTheFieldFactsAsListsAndKeepsTheOldKeys(t *te
 		t.Errorf("memorize on the wire: %v", wire.BuiltinTools)
 	}
 }
+
+func TestLintReportsEveryNonNullValueOfAForbiddenToolField(t *testing.T) {
+	t.Parallel()
+	values := map[string]any{"empty string": "", "zero": 0, "empty list": []any{}, "false": false, "text": "x", "empty object": map[string]any{}}
+	for name, value := range values {
+		t.Run(name, func(t *testing.T) {
+			b := builtinBlueprint(2, process.BuiltinTool{Name: "select"})
+			b.Nodes[0].Body.(map[string]any)["memory"] = value
+			if accepted(b) == nil {
+				t.Fatal("scenario broken: the loader accepts a non-null memory on select")
+			}
+			want := []workflow.Finding{{Symbol: "pick", Code: "forbidden_field", Message: "a select tool takes no memory"}}
+			if got := toolFindings(b); !slices.Equal(got, want) {
+				t.Errorf("findings %+v, want %+v", got, want)
+			}
+		})
+	}
+}

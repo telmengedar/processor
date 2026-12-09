@@ -162,7 +162,7 @@ func lintTool(node process.DraftNode, builtins []process.BuiltinTool, add func(s
 		}
 	}
 	for _, field := range builtins[index].Forbidden {
-		if isSet(body[field]) {
+		if body[field] != nil {
 			add(node.Symbol, "forbidden_field", "a "+name+" tool takes no "+field)
 		}
 	}
