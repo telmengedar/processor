@@ -28,7 +28,14 @@ type memGraph struct {
 	runIDs  []int64
 	next    int64
 	lossy   bool
+
+	failPublish string
 }
+
+const (
+	failIncomplete = "incomplete"
+	failUnverified = "unverified"
+)
 
 func newMemGraph() *memGraph {
 	return &memGraph{nodes: map[int64]loop.Anchor{}, created: map[int64]time.Time{}, next: 100}
@@ -153,6 +160,9 @@ func (g *memGraph) SetProcessContent(_ context.Context, id int64, body string) e
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	n := g.nodes[id]
+	if g.failPublish == failUnverified && n.Type != "process" && n.Type != workflow.LoopNodeType {
+		body += " "
+	}
 	n.Content = body
 	g.nodes[id] = n
 	return nil
@@ -165,6 +175,9 @@ func (g *memGraph) SetProcessTextContent(ctx context.Context, id int64, body str
 func (g *memGraph) LinkProcessNodes(_ context.Context, e process.Edge) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.failPublish == failIncomplete && e.Context == "supersedes" {
+		return errOutage
+	}
 	g.edges = append(g.edges, e)
 	return nil
 }

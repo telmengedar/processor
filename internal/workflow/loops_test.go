@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -982,5 +983,78 @@ func TestACallerArrivingAfterTheHolderReleasedWhileAnotherWaitsStillWaitsForTheL
 	}
 	if err := <-third; err != nil {
 		t.Fatal(err)
+	}
+}
+
+const backdated = "2000-01-01T00:00:00Z"
+
+func backdate(t *testing.T, g *loopGraph, id int64) {
+	t.Helper()
+	node := g.nodes[id]
+	var body map[string]any
+	if err := json.Unmarshal([]byte(node.Content), &body); err != nil || body["changedAt"] == backdated {
+		t.Fatalf("the loop body %q: %v", node.Content, err)
+	}
+	body["changedAt"] = backdated
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.Content = string(encoded)
+	g.nodes[id] = node
+}
+
+func storedChangedAt(t *testing.T, g *loopGraph, id int64) string {
+	t.Helper()
+	var body struct {
+		ChangedAt string `json:"changedAt"`
+	}
+	if err := json.Unmarshal([]byte(g.nodes[id].Content), &body); err != nil {
+		t.Fatal(err)
+	}
+	return body.ChangedAt
+}
+
+func TestEveryLoopWriteAnswersTheChangeTimeItStored(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	ctx := context.Background()
+	created := createLoop(t, loops, "Chat", retryBlueprint(t))
+	id := created.Loop.ID
+	if created.Loop.ChangedAt == "" || created.Loop.ChangedAt != storedChangedAt(t, g, id) {
+		t.Fatalf("create answered %q, stored %q", created.Loop.ChangedAt, storedChangedAt(t, g, id))
+	}
+	description := "changed"
+	steps := []struct {
+		name string
+		do   func() (workflow.LoopView, error)
+	}{
+		{"patch", func() (workflow.LoopView, error) {
+			return loops.Patch(ctx, id, workflow.LoopPatch{Description: &description})
+		}},
+		{"publish", func() (workflow.LoopView, error) {
+			current, err := loops.Get(ctx, id)
+			if err != nil {
+				return current, err
+			}
+			published, err := loops.Publish(ctx, id, workflow.NewRevision{BaseRevision: current.Current.ID, Blueprint: retryBlueprint(t)})
+			return published.Loop, err
+		}},
+		{"set current", func() (workflow.LoopView, error) {
+			current, err := loops.Get(ctx, id)
+			if err != nil {
+				return current, err
+			}
+			return loops.SetCurrent(ctx, id, workflow.CurrentChange{RevisionID: current.History[0].Revision, BaseRevision: current.Current.ID})
+		}},
+	}
+	for _, step := range steps {
+		backdate(t, g, id)
+		view, err := step.do()
+		stored := storedChangedAt(t, g, id)
+		if err != nil || stored == backdated || view.ChangedAt != stored {
+			t.Errorf("%s answered %q, stored %q: %v", step.name, view.ChangedAt, stored, err)
+		}
 	}
 }

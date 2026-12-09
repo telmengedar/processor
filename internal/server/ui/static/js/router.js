@@ -27,6 +27,7 @@ export function parseRoute(hash) {
   if (parts.length === 0 || (parts.length === 1 && parts[0] === "loops")) return { name: "loops" };
   if (parts.length === 1 && parts[0] === "processes") return { name: "processes" };
   if (parts.length === 2 && parts[0] === "loops" && /^[1-9]\d*$/.test(parts[1])) return { name: "loop", id: parts[1] };
+  if (parts.length === 3 && parts[0] === "loops" && /^[1-9]\d*$/.test(parts[1]) && parts[2] === "edit") return { name: "edit", id: parts[1], select };
   if (parts[0] === "processes" && /^[1-9]\d*$/.test(parts[1] || "")) {
     if (parts.length === 2) return { name: "process", id: parts[1], select, run: params.get("run") || "" };
     if (parts.length === 3 && parts[2] === "runs") return { name: "runs", id: parts[1], ...runFilter(params) };
@@ -80,4 +81,14 @@ export function runHash(runId, step = "") {
  */
 export function loopHash(id) {
   return `#/loops/${id}`;
+}
+
+/**
+ * Builds the hash for the editor of a loop, optionally with a selected symbol.
+ * @param id The loop id.
+ * @param select The symbol to select, empty for none.
+ */
+export function editHash(id, select = "") {
+  const base = `#/loops/${id}/edit`;
+  return select ? `${base}?select=${encodeURIComponent(select)}` : base;
 }

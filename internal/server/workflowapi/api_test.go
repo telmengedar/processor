@@ -221,6 +221,16 @@ func TestFailuresCarryTheirOwnStatusCodeAndMessage(t *testing.T) {
 	}
 }
 
+func TestARevisionOwnedByALoopNamesTheOwnerInMachineReadableDetails(t *testing.T) {
+	t.Parallel()
+
+	reply := loopFailure(&workflow.RevisionInLoop{Loop: 5})
+	want := `{"error":{"code":"revision_in_loop","message":"the revision is already a member of loop 5","details":{"loop":5}}}` + "\n"
+	if reply.Status() != 409 || string(reply.Body()) != want {
+		t.Errorf("%d %q, want 409 %q", reply.Status(), reply.Body(), want)
+	}
+}
+
 func compileProbes(t *testing.T, probes map[string]string) string {
 	t.Helper()
 
