@@ -1000,3 +1000,36 @@ test("no closed select shows a cut sentence: the kind, the builtin and the way a
   const tool = await open({}, "read");
   assert.ok(findAll(byId(tool.view, "nf-builtin"), (n) => n.tag === "option").every((n) => text(n).length < 40), "no builtin option carries its sentence");
 });
+
+test("a context item's restore refuses a key another item took, keeps one item per key and leaves focus on the item that holds the key", async () => {
+  const env = await open({}, "assess_situation");
+  findAll(env.view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Remove context item recalled")[0].click();
+  button(env.view, "Add context item").click();
+  typeInto(env.view, "sf-context-1-name", "recalled");
+  assert.deepEqual(stepBody(env, "assess_situation").context.map((item) => item.key), ["message", "recalled"]);
+  assert.match(text(env.view), /Another context item is called recalled now, so it cannot be restored\./);
+  button(env.view, "Restore recalled").click();
+  assert.deepEqual(stepBody(env, "assess_situation").context.map((item) => item.key), ["message", "recalled"], "no duplicate key reaches the draft");
+  assert.equal(button(env.view, "Restore recalled").disabled, true);
+  assert.equal(focused().getAttribute("id"), "sf-context-1-name");
+});
+
+test("a context restore that was drawn before the key was taken is refused too, and the panel then says why", async () => {
+  const env = await open({}, "assess_situation");
+  findAll(env.view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Remove context item recalled")[0].click();
+  typeInto(env.view, "sf-context-0-name", "recalled");
+  assert.equal(button(env.view, "Restore recalled").disabled, false, "typing did not draw the card again");
+  button(env.view, "Restore recalled").click();
+  assert.deepEqual(stepBody(env, "assess_situation").context.map((item) => item.key), ["recalled"]);
+  assert.equal(button(env.view, "Restore recalled").disabled, true);
+  assert.equal(focused().getAttribute("id"), "sf-context-0-name");
+});
+
+test("a refused entry restore leaves focus on the entry that holds the name, not on the page", async () => {
+  const env = await open({}, "recall_context");
+  findAll(env.view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Remove entry query")[0].click();
+  button(env.view, "Add entry").click();
+  typeInto(env.view, "sf-input-0-name", "query");
+  button(env.view, "Restore query").click();
+  assert.equal(focused().getAttribute("id"), "sf-input-0-name");
+});

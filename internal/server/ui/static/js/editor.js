@@ -447,14 +447,20 @@ export async function editorView(context, route) {
       let next;
       if (card.kept.entry) {
         const entries = entriesOf(current);
-        if (entries.some(([name]) => name === card.kept.entry[0])) {
-          drawPanel(`restore-${partId(field, "gone", id)}`);
+        const taken = entries.findIndex(([name]) => name === card.kept.entry[0]);
+        if (taken >= 0) {
+          drawPanel(partId(field, taken, "name"));
           return;
         }
         at = Math.min(card.index, entries.length);
         entries.splice(at, 0, cloneBlueprint({ value: card.kept.entry }).value);
         next = mapOf(entries);
       } else {
+        const taken = current.findIndex((item) => item.key === card.kept.item.key);
+        if (taken >= 0) {
+          drawPanel(partId(field, taken, "name"));
+          return;
+        }
         at = Math.min(card.index, current.length);
         next = [...current];
         next.splice(at, 0, cloneBlueprint({ value: card.kept.item }).value);
@@ -589,7 +595,12 @@ export async function editorView(context, route) {
     onRestore(map, name) {
       const kept = state.removedDecls[map].get(name);
       const entries = declarationEntries(working(), map);
-      if (kept === undefined || entries.some(([existing]) => existing === name)) return;
+      if (kept === undefined) return;
+      const taken = entries.findIndex(([existing]) => existing === name);
+      if (taken >= 0) {
+        drawFields(`decl-${map}-${taken}-name`);
+        return;
+      }
       state.removedDecls[map].delete(name);
       const at = Math.min(kept.index, entries.length);
       draft.invalid = unshiftDecl(draft.invalid, map, at);

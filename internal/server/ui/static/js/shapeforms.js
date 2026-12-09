@@ -338,7 +338,7 @@ export function contextForm({ symbol, field: name, value, invalid, sources, memb
     return rowFrame("New context item", ...nameInput({ id: partId(name, index, "name"), label: "Key", text: invalid[partKey(symbol, name, index, "name")], hint: "Empty. Type the key the prompt uses for this item.", disabled, onText: text }), h("p", { class: "muted field-hint" }, "Once the item has a key it takes a binding; you can then choose what it is."), removeButton("Remove the new context item", disabled, () => handlers.onRowRemoved(symbol, name, index, value, "", null)));
   });
   const gone = handlers.goneOf(symbol, name);
-  const cards = withGone(rows, gone, (card) => goneCard({ noun: "context item", name: card.kept.item.key, id: `restore-${partId(name, "gone", card.id)}`, taken: false, disabled, onRestore: () => handlers.onRowRestore(symbol, name, card.id) }));
+  const cards = withGone(rows, gone, (card) => goneCard({ noun: "context item", name: card.kept.item.key, id: `restore-${partId(name, "gone", card.id)}`, taken: value.some((item) => item.key === card.kept.item.key), disabled, onRestore: () => handlers.onRowRestore(symbol, name, card.id) }));
   return h("div", { class: "sf-rows" }, value.length === 0 && fresh.length === 0 && gone.length === 0 ? h("p", { class: "muted" }, "No context items yet.") : null, ...cards, ...fresh, h("button", { type: "button", id: partId(name, "add", "item"), "data-focus": partId(name, "add", "item"), disabled: disabled || fresh.length > 0, onclick: () => handlers.onPart(symbol, name, value.length, "name", "", partId(name, value.length, "name")) }, "Add context item"));
 }
 
