@@ -21,11 +21,12 @@ const (
 	statusNotLoadable = "not_loadable"
 )
 
-// ProcessQuery selects one page of process nodes; Name matches exactly, Prefix by leading text and Loop lists the revisions of one loop.
+// ProcessQuery selects one page of process nodes; Name matches exactly, Prefix by leading text, Loop lists the revisions of one loop and IDs restricts the listing to those nodes.
 type ProcessQuery struct {
 	Name     string
 	Prefix   string
 	Loop     int64
+	IDs      []int64
 	Count    int
 	Continue int
 }
@@ -105,24 +106,35 @@ type Reader struct {
 	Lister        ProcessLister
 	OperatorRoots []int64
 	OperatorPins  []int64
+
+	loops *Loops
 }
 
 // List returns one page of process nodes without loading them.
 func (r *Reader) List(ctx context.Context, query ProcessQuery) (ProcessList, error) {
+	index, err := r.index(ctx)
+	if err != nil {
+		return ProcessList{}, err
+	}
+	next := (*int)(nil)
 	if query.Loop > 0 {
-		return r.listLoop(ctx, query)
+		if query, next, err = index.page(query); err != nil {
+			return ProcessList{}, err
+		}
+		if len(query.IDs) == 0 {
+			return ProcessList{Processes: []ProcessSummary{}, Continue: next}, nil
+		}
 	}
 	page, err := r.Lister.ListProcesses(ctx, query)
 	if err != nil {
 		return ProcessList{}, ErrGraphUnavailable
 	}
-	list := ProcessList{Processes: make([]ProcessSummary, 0, len(page.Rows)), Continue: page.Continue}
-	seen := map[int64]*loopBody{}
+	if query.Loop == 0 {
+		next = page.Continue
+	}
+	list := ProcessList{Processes: make([]ProcessSummary, 0, len(page.Rows)), Continue: next}
 	for _, row := range page.Rows {
-		loopID, _, successors, err := r.lineage(ctx, row.ID, seen)
-		if err != nil {
-			return ProcessList{}, err
-		}
+		loopID, _, successors := index.lineage(row.ID)
 		list.Processes = append(list.Processes, ProcessSummary{ID: row.ID, Name: row.Name, Created: row.Created, OperatorManaged: r.managed(row.ID, row.RootNodeID), Loop: loopID, Successors: successors})
 	}
 	return list, nil
@@ -166,9 +178,11 @@ func (r *Reader) Revision(ctx context.Context, id int64) (Revision, error) {
 	if err != nil {
 		return Revision{}, err
 	}
-	if revision.Loop, revision.Predecessor, revision.Successors, err = r.lineage(ctx, id, map[int64]*loopBody{}); err != nil {
+	index, err := r.index(ctx)
+	if err != nil {
 		return Revision{}, err
 	}
+	revision.Loop, revision.Predecessor, revision.Successors = index.lineage(id)
 	if snapshot == nil {
 		return revision, r.describe(ctx, &revision, root.Content)
 	}

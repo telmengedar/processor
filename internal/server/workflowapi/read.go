@@ -50,8 +50,8 @@ func (a *api) processes(r *http.Request) wire.Reply {
 	if !countOK || !cursorOK || query.Count < 1 || query.Count > maxProcessPage || query.Continue < 0 || query.Name != "" && query.Prefix != "" {
 		return wire.Fail(http.StatusBadRequest, wire.InvalidRequest, "count must be 1 to 200, continue a non-negative cursor, and name and prefix exclusive")
 	}
-	if !loopOK || values.Has("loop") && query.Loop < 1 || query.Loop != 0 && (query.Name != "" || query.Prefix != "") {
-		return wire.Fail(http.StatusBadRequest, wire.InvalidRequest, "loop must be a positive loop id and exclusive with name and prefix")
+	if !loopOK || values.Has("loop") && query.Loop < 1 {
+		return wire.Fail(http.StatusBadRequest, wire.InvalidRequest, "loop must be a positive loop id")
 	}
 	list, err := a.reader.List(r.Context(), query)
 	if err != nil {

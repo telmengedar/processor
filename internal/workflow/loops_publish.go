@@ -106,11 +106,11 @@ func (l *Loops) adopt(ctx context.Context, id int64, note string) (revision, err
 }
 
 func (l *Loops) ensureUnowned(ctx context.Context, revisionID int64) error {
-	owner, _, err := l.Reader.owner(ctx, revisionID, map[int64]*loopBody{})
+	index, err := l.index(ctx)
 	if err != nil {
 		return err
 	}
-	if owner != 0 {
+	if owner, listed := index.owner[revisionID]; listed {
 		return &RevisionInLoop{Loop: owner}
 	}
 	return nil

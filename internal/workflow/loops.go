@@ -156,7 +156,9 @@ type Loops struct {
 
 // NewLoops serves loops filed under root in store, reading revisions through reader.
 func NewLoops(store LoopStore, reader *Reader, root int64) *Loops {
-	return &Loops{Store: store, Reader: reader, Root: root, locks: map[int64]*sync.Mutex{}, users: map[int64]int{}}
+	l := &Loops{Store: store, Reader: reader, Root: root, locks: map[int64]*sync.Mutex{}, users: map[int64]int{}}
+	reader.loops = l
+	return l
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
@@ -188,7 +190,15 @@ func decodeLoop(content string) (loopBody, bool) {
 }
 
 func (l *Loops) read(ctx context.Context, id int64) (loopBody, loop.Anchor, error) {
-	return readLoop(ctx, l.Store, id)
+	node, found, err := l.Store.Node(ctx, id, nil)
+	if err != nil {
+		return loopBody{}, node, ErrGraphUnavailable
+	}
+	body, ok := decodeLoop(node.Content)
+	if !found || node.Type != LoopNodeType || !ok {
+		return loopBody{}, node, ErrLoopNotFound
+	}
+	return body, node, nil
 }
 
 func (l *Loops) write(ctx context.Context, id int64, body loopBody) error {

@@ -919,18 +919,19 @@ func TestAFilterCursorThatDoesNotAdvanceEndsNameCheckingWithAnOutageInsteadOfSpi
 	}
 }
 
-func TestAnOutageWhileReadingTheLoopThatMayOwnARevisionRefusesTheAdoptionAsAnOutage(t *testing.T) {
+func TestAnOutageWhileListingTheLoopsThatMayOwnARevisionRefusesTheAdoptionAsAnOutage(t *testing.T) {
 	t.Parallel()
 	g := newLoopGraph()
 	loops := newLoops(g, nil, nil)
 	owner := createLoop(t, loops, "Chat", retryBlueprint(t))
-	g.failOn = owner.Loop.ID
+	g.calls = map[string]int{}
+	g.failAt["list"] = 2
 	before, _ := g.snapshot()
 	adopt := owner.Revision.ID
 	_, err := loops.Create(context.Background(), workflow.NewLoop{Name: "Other", Adopt: &adopt})
 	after, _ := g.snapshot()
-	if !errors.Is(err, workflow.ErrGraphUnavailable) || len(after) != len(before) {
-		t.Fatalf("%v, %d nodes became %d", err, len(before), len(after))
+	if !errors.Is(err, workflow.ErrGraphUnavailable) || len(after) != len(before) || g.calls["list"] != 2 {
+		t.Fatalf("%v, %d nodes became %d after %d list calls", err, len(before), len(after), g.calls["list"])
 	}
 }
 

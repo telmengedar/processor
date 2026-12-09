@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -174,7 +175,7 @@ func (g *memGraph) ListProcesses(_ context.Context, q workflow.ProcessQuery) (wo
 	defer g.mu.Unlock()
 	ids := make([]int64, 0, len(g.nodes))
 	for id, n := range g.nodes {
-		if n.Type == "process" && (q.Name == "" || n.Name == q.Name) && strings.HasPrefix(n.Name, q.Prefix) && (q.Continue == 0 || id < int64(q.Continue)) {
+		if n.Type == "process" && (q.Name == "" || n.Name == q.Name) && strings.HasPrefix(n.Name, q.Prefix) && (len(q.IDs) == 0 || slices.Contains(q.IDs, id)) && (q.Continue == 0 || id < int64(q.Continue)) {
 			ids = append(ids, id)
 		}
 	}
