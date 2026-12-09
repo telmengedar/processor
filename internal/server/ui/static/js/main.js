@@ -50,7 +50,7 @@ async function render() {
     if (error instanceof ApiError && error.kind === "unauthorized") showToken("The token was rejected.");
     else mount(app, errorView(error, route.name === "process" ? "process" : route.name === "run" ? "run" : "item", render));
   };
-  const context = { client, fail };
+  const context = { client, fail, live: current };
 
   mount(app, document.createTextNode("Loading…"));
   try {

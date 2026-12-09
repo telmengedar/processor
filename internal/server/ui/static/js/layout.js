@@ -7,6 +7,7 @@ export const GEOMETRY = {
   laneGap: 44,
   channel: 28,
   margin: 16,
+  labelRoom: 120,
 };
 
 const LANES = [
@@ -158,11 +159,16 @@ export function layout({ steps, transitions, entry, exception }, geometry = GEOM
   }
 
   const longEdges = transitions.filter((t) => isLong(t, nodes, backAll));
-  const pad = longEdges.length > 0 ? longEdges.length * g.channel : 0;
+  const sides = new Map();
+  for (const t of transitions) if (backAll.has(t.index) && t.from !== t.to && nodes[t.from] && nodes[t.to]) sides.set(t.index, backSide(t, nodes));
+  const lefts = [...sides.values()].filter((side) => side === "left").length;
+  const pad = (longEdges.length + lefts) * g.channel + (lefts > 0 ? g.labelRoom : 0);
   for (const node of Object.values(nodes)) node.x += pad;
-  const edges = routeEdges(transitions, nodes, backAll, g, widest + pad, pad);
-  const channels = edges.filter((edge) => edge.back && !edge.self).length;
-  const width = widest + pad + g.margin + (channels > 0 ? (channels + 1) * g.channel : g.channel);
+  const edges = routeEdges(transitions, nodes, { back: backAll, sides }, g, widest + pad, pad);
+  const rights = edges.filter((edge) => edge.back && !edge.self && edge.side !== "left");
+  const channels = rights.length;
+  const labelled = rights.some((edge) => edge.side === "right");
+  const width = widest + pad + g.margin + (channels > 0 ? (channels + 1) * g.channel : g.channel) + (labelled ? g.labelRoom : 0);
   const height = Math.max(g.margin * 2, top - g.laneGap + g.margin);
   return { nodes, edges, lanes, width, height };
 }
@@ -173,13 +179,31 @@ function isLong(t, nodes, back) {
   return Boolean(a && b) && !back.has(t.index) && t.from !== t.to && a.lane === b.lane && b.rank - a.rank > 1;
 }
 
-function routeEdges(transitions, nodes, back, g, widest, pad) {
+function backSide(t, nodes) {
+  const a = nodes[t.from];
+  const b = nodes[t.to];
+  const row = (node) => Object.values(nodes).filter((other) => other !== node && other.lane === node.lane && other.rank === node.rank);
+  const blocked = (sign) => [a, b].some((node) => row(node).some((other) => sign * (other.x - node.x) > 0));
+  if (!blocked(1)) return "right";
+  if (!blocked(-1)) return "left";
+  return "";
+}
+
+function sideRoute(a, b, side, channelX) {
+  const am = a.y + a.h / 2;
+  const bm = b.y + b.h / 2;
+  const [ax, bx] = side === "right" ? [a.x + a.w, b.x + b.w] : [a.x, b.x];
+  return { points: [[ax, am], [channelX, am], [channelX, bm], [bx, bm]], labelAt: [channelX, am], side };
+}
+
+function routeEdges(transitions, nodes, { back, sides }, g, widest, pad) {
   const valid = transitions.filter((t) => nodes[t.from] && nodes[t.to]);
   const plain = valid.filter((t) => !back.has(t.index) && t.from !== t.to && !isLong(t, nodes, back));
   const outPorts = portIndex(plain, "from", nodes);
   const inPorts = portIndex(plain, "to", nodes);
   let channel = 0;
   let detour = 0;
+  let left = 0;
   return valid.map((t) => {
     const a = nodes[t.from];
     const b = nodes[t.to];
@@ -190,6 +214,14 @@ function routeEdges(transitions, nodes, back, g, widest, pad) {
       const right = a.x + a.w;
       const mid = a.y + a.h / 2;
       return { ...base, points: [[right, mid - 10], [right + 24, mid - 10], [right + 24, mid + 10], [right, mid + 10]] };
+    }
+    if (isBack && sides.get(t.index) === "left") {
+      left += 1;
+      return { ...base, ...sideRoute(a, b, "left", g.margin + (left - 1) * g.channel + g.channel / 2) };
+    }
+    if (isBack && sides.get(t.index) === "right") {
+      channel += 1;
+      return { ...base, ...sideRoute(a, b, "right", Math.max(widest + channel * g.channel, a.x + a.w + g.channel, b.x + b.w + g.channel)) };
     }
     if (isBack) {
       channel += 1;

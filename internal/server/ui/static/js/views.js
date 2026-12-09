@@ -6,7 +6,10 @@ import { layout } from "./layout.js";
 import { badge, definition } from "./parts.js";
 import { createPager } from "./pager.js";
 import { buildModel } from "./model.js";
-import { processHash } from "./router.js";
+import { takenText, visitText } from "./overlay.js";
+import { runPicker } from "./runpicker.js";
+import { processHash, runHash } from "./router.js";
+import { ordinalWord } from "./runmodel.js";
 
 const PAGE = 50;
 
@@ -213,7 +216,13 @@ function memberButton(member, role, select) {
   return h("li", {}, h("button", { type: "button", "aria-pressed": "false", "data-symbol": member.symbol, onclick: () => select(member.symbol) }, `${role}: ${member.symbol}`));
 }
 
-function detail(model, symbol, select) {
+function runVisits(run, entry) {
+  const ordinals = run.overlay.visits.get(entry.symbol) || [];
+  const links = ordinals.map((ordinal, index) => h("li", {}, h("a", { href: runHash(run.record.runId, String(ordinal)) }, `${ordinals.length > 1 ? `${ordinalWord(index + 1)} visit, ` : ""}trace step ${ordinal}`)));
+  return [h("h3", {}, "In the shown run"), h("p", {}, `${entry.symbol} was ${visitText(ordinals)}.`), links.length > 0 ? h("ul", { class: "chips-list" }, ...links) : null];
+}
+
+function detail(model, symbol, select, run) {
   const entry = model.bySymbol.get(symbol);
   if (!entry) {
     return h("div", { class: "panel" }, h("h2", { tabindex: "-1" }, "Details"), h("p", { class: "muted" }, "Select a step or member to read its body, prompt template or tools."));
@@ -234,6 +243,7 @@ function detail(model, symbol, select) {
   if (entry.isStep) {
     const refs = [...entry.prompts.map((m) => memberButton(m, "prompt", select)), ...entry.tools.map((m) => memberButton(m, "tool", select)), ...entry.codes.map((m) => memberButton(m, "code", select))];
     if (refs.length > 0) parts.push(h("h3", {}, "Uses"), h("ul", { class: "chips-list" }, ...refs));
+    if (run) parts.push(...runVisits(run, entry));
     const out = model.outgoing.get(entry.symbol) || [];
     parts.push(h("h3", {}, "Transitions out"));
     parts.push(
@@ -243,7 +253,7 @@ function detail(model, symbol, select) {
             "ul",
             { class: "picker" },
             ...out.map((t) =>
-              h("li", {}, h("button", { type: "button", onclick: () => select(t.to) }, `${transitionDetail(t)} → ${t.to}`)),
+              h("li", {}, h("button", { type: "button", onclick: () => select(t.to) }, `${transitionDetail(t)} → ${t.to}`, run ? ` · ${takenText((run.overlay.taken.get(t.index) || []).length, run.backs.has(t.index))}` : "")),
             ),
           ),
     );
@@ -272,9 +282,10 @@ function picker(model, select) {
  * The process view: header, graph with detail panel, or the not-loadable fallback.
  * @param context The view dependencies.
  * @param context.client The API client.
- * @param route The parsed route with the process id and the selected symbol.
+ * @param context.live Returns whether the view is still the one on screen; absent means always.
+ * @param route The parsed route with the process id, the selected symbol and the run to lay over the graph.
  */
-export async function processView({ client }, route) {
+export async function processView({ client, live }, route) {
   const revision = await client.process(route.id);
   const head = header(revision);
   if (revision.integrity.status !== "loadable" || !revision.blueprint) {
@@ -286,6 +297,9 @@ export async function processView({ client }, route) {
   const panel = h("div");
   const listing = picker(model, (symbol) => choose(symbol, false));
   let current = "";
+  let run = null;
+  let shown = "";
+  const alive = live || (() => true);
 
   const graph = model.steps.length === 0 ? h("p", { class: "empty" }, "This process has no steps.") : null;
   const drawn = graph ? null : renderGraph(model, placed, { onSelect: (symbol) => choose(symbol, false) });
@@ -299,9 +313,9 @@ export async function processView({ client }, route) {
     current = model.bySymbol.has(symbol) ? symbol : "";
     const entry = model.bySymbol.get(current);
     const users = usersOf(entry);
-    panel.replaceChildren(detail(model, current, (next) => choose(next, true)));
+    panel.replaceChildren(detail(model, current, (next) => choose(next, true), run));
     for (const button of listing.querySelectorAll("button[data-symbol]")) button.setAttribute("aria-pressed", button.dataset.symbol === current ? "true" : "false");
-    if (remember) history.replaceState(null, "", processHash(route.id, current));
+    if (remember) history.replaceState(null, "", processHash(route.id, current, { run: shown }));
     if (!drawn) return;
     drawn.setSelected(current, users);
     if (entry && entry.isStep) drawn.reveal(current);
@@ -311,7 +325,25 @@ export async function processView({ client }, route) {
     else panel.querySelector("h2").focus({ preventScroll: true });
   }
 
-  const layoutRoot = h("div", { class: "process-layout" }, graph || drawn.element, h("div", {}, panel, listing));
+  const runControl = drawn
+    ? await runPicker({
+        client,
+        revision,
+        model,
+        placed,
+        alive,
+        initial: route.run,
+        onChange: (record, overlay, byUser) => {
+          run = overlay ? { record, overlay, backs: new Set(placed.edges.filter((edge) => edge.back).map((edge) => edge.index)) } : null;
+          shown = record ? record.runId : "";
+          drawn.setOverlay(overlay);
+          choose(current, false, false);
+          if (byUser) history.replaceState(null, "", processHash(route.id, current, { run: shown }));
+        },
+      })
+    : null;
+
+  const layoutRoot = h("div", { class: "process-layout" }, graph || drawn.element, h("div", {}, runControl ? runControl.element : null, panel, listing));
   layoutRoot.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !current) return;
     const inPanel = panel.contains(document.activeElement);

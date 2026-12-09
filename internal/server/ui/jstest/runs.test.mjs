@@ -223,20 +223,20 @@ test("selecting a trace row shows each admission as included or cut with the cut
 });
 
 test("offered tools are named from the process revision, falling back to the id", async () => {
-  const revision = { blueprint: { nodes: [{ symbol: "search", name: "Search the web" }] }, provenance: { search: { node: 4 } } };
+  const revision = { process: { id: 7, hash: "sha256:abc" }, integrity: { status: "not_loadable" }, blueprint: { nodes: [{ symbol: "search", name: "Search the web" }] }, provenance: { search: { node: 4 } } };
   const named = await runView(clientOf({ run: () => record(), process: () => revision }), { runId: "abc", step: "1" });
   assert.match(text(panelOf(named)), /Search the web \(4\), 5/);
   const failing = await runView(clientOf({ run: () => record(), process: () => Promise.reject(new ApiError("graph_unavailable", 502, "", "x")) }), { runId: "abc", step: "1" });
   assert.match(text(panelOf(failing)), /4, 5/);
-  const members = await runView(clientOf({ run: () => record(), process: () => ({ members: [{ id: 5, name: "Persona" }] }) }), { runId: "abc", step: "1" });
+  const members = await runView(clientOf({ run: () => record(), process: () => ({ process: { id: 7, hash: "sha256:abc" }, integrity: { status: "not_loadable" }, members: [{ id: 5, name: "Persona" }] }) }), { runId: "abc", step: "1" });
   assert.match(text(panelOf(members)), /4, Persona \(5\)/);
 });
 
-test("the process is fetched only when a step offered something", async () => {
-  let fetched = 0;
+test("the process is read once per run view, to lay the run over its graph, whether or not a step offered anything", async () => {
+  const fetched = [];
   const quiet = record({ trace: [{ ordinal: 1, stepId: 1, key: "a", kind: "code", outcome: "completed", elapsedMs: 1, context: [], offered: [] }] });
-  await runView(clientOf({ run: () => quiet, process: () => (fetched += 1) }), { runId: "abc", step: "" });
-  assert.equal(fetched, 0);
+  await runView(clientOf({ run: () => quiet, process: (id) => fetched.push(id) && Promise.reject(new ApiError("graph_unavailable", 502, "", "x")) }), { runId: "abc", step: "" });
+  assert.deepEqual(fetched, [7]);
 });
 
 function looping() {
