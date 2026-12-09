@@ -38,6 +38,19 @@ func (g *loopsGraph) SetProcessContent(ctx context.Context, id int64, body strin
 	return g.workflowGraph.SetProcessContent(ctx, id, body)
 }
 
+func (g *loopsGraph) ListProcesses(ctx context.Context, q workflow.ProcessQuery) (workflow.ProcessPage, error) {
+	if len(q.IDs) == 0 {
+		return g.workflowGraph.ListProcesses(ctx, q)
+	}
+	var page workflow.ProcessPage
+	for _, id := range slices.Backward(slices.Sorted(slices.Values(q.IDs))) {
+		if n, ok := g.nodes[id]; ok && n.Type == "process" {
+			page.Rows = append(page.Rows, workflow.ProcessRow{ID: id, Name: n.Name})
+		}
+	}
+	return page, nil
+}
+
 func (g *loopsGraph) RenameNode(_ context.Context, id int64, name string) error {
 	n := g.nodes[id]
 	n.Name = name

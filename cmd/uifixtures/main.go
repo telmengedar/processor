@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"time"
 )
 
@@ -31,10 +32,12 @@ func run(ctx context.Context, args []string, out, diagnostic io.Writer) int {
 	lossy := flags.Bool("lossy", false, "lose the first recorded run, so the run list reports an incomplete recording")
 	noLoops := flags.Bool("no-loops", false, "leave loops unconfigured, so the loop routes answer loops_unavailable")
 	noLoopSeeds := flags.Bool("no-loop-seeds", false, "serve loops but seed none, so the loop list is empty")
-	if flags.Parse(args) != nil || flags.NArg() != 0 {
+	failPublish := flags.String("fail-publish", "", "make publishing a revision fail: incomplete or unverified")
+	delay := flags.Duration("delay", 0, "hold every workflow API answer back by this long")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *delay < 0 || !slices.Contains([]string{"", failIncomplete, failUnverified}, *failPublish) {
 		return 2
 	}
-	handler, err := newHandler(ctx, options{token: *token, noRuns: *noRuns, lossy: *lossy, noLoops: *noLoops, noLoopSeeds: *noLoopSeeds})
+	handler, err := newHandler(ctx, options{token: *token, noRuns: *noRuns, lossy: *lossy, noLoops: *noLoops, noLoopSeeds: *noLoopSeeds, failPublish: *failPublish, delay: *delay})
 	if err != nil {
 		fmt.Fprintln(diagnostic, "seeding failed:", err)
 		return 1

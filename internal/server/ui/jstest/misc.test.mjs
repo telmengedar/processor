@@ -17,7 +17,7 @@ test("routes parse to their views", () => {
 });
 
 test("malformed routes are unknown", () => {
-  for (const hash of ["#/nope", "#/loops/0", "#/loops/x", "#/loops/1/edit", "#/processes/0", "#/processes/x", "#/processes/1/2/3", "#/processes/1/other"]) {
+  for (const hash of ["#/nope", "#/loops/0", "#/loops/x", "#/loops/1/other", "#/loops/0/edit", "#/processes/0", "#/processes/x", "#/processes/1/2/3", "#/processes/1/other"]) {
     assert.deepEqual(parseRoute(hash), { name: "unknown" }, hash);
   }
 });

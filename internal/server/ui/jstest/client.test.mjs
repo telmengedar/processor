@@ -231,3 +231,29 @@ test("describe words the loop refusals", () => {
   assert.equal(word("publication_failed").message, "server says");
   for (const kind of ["conflict", "name_taken", "revision_in_loop", "operator_managed", "rejected", "invalid_draft", "publication_failed", "loops_unavailable"]) assert.equal(word(kind).retry, false, kind);
 });
+
+test("validate posts the blueprint and publish posts baseRevision with the blueprint and an optional note, each once", async () => {
+  const { client, calls } = setup(() => reply(200, { valid: true }));
+  const blueprint = { version: 2, nodes: [], edges: [] };
+  await client.validate(blueprint);
+  await client.publish(3, { baseRevision: 9, blueprint, note: "tone" });
+  await client.publish(3, { baseRevision: 9, blueprint, note: "" });
+  assert.deepEqual(calls.map((c) => [c.init.method, c.url]), [["POST", "/workflow/validate"], ["POST", "/workflow/loops/3/revisions"], ["POST", "/workflow/loops/3/revisions"]]);
+  assert.deepEqual(JSON.parse(calls[0].init.body), blueprint);
+  assert.deepEqual(JSON.parse(calls[1].init.body), { baseRevision: 9, blueprint, note: "tone" });
+  assert.deepEqual(JSON.parse(calls[2].init.body), { baseRevision: 9, blueprint });
+  for (const call of calls) assert.equal(call.init.headers.Authorization, "Bearer secret");
+});
+
+test("a failed publish is never sent again and its refusals reach the caller with their facts", async () => {
+  const lost = setup(() => {
+    throw new TypeError("offline");
+  });
+  await assert.rejects(lost.client.publish(3, { baseRevision: 9, blueprint: {} }), (e) => e.kind === "network");
+  assert.equal(lost.calls.length, 1);
+  const half = setup(() => reply(502, { error: { code: "publication_incomplete", message: "stopped", details: { allocated: [5, 6] } } }));
+  await assert.rejects(half.client.publish(3, { baseRevision: 9, blueprint: {} }), (e) => e.kind === "publication_failed" && e.details.allocated.length === 2);
+  assert.equal(half.calls.length, 1);
+  const invalid = setup(() => reply(422, { valid: false, lint: [{ symbol: "a", code: "c", message: "m" }], warnings: [] }));
+  await assert.rejects(invalid.client.publish(3, { baseRevision: 9, blueprint: {} }), (e) => e.kind === "invalid_draft" && e.body.lint.length === 1);
+});

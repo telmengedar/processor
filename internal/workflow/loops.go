@@ -156,7 +156,9 @@ type Loops struct {
 
 // NewLoops serves loops filed under root in store, reading revisions through reader.
 func NewLoops(store LoopStore, reader *Reader, root int64) *Loops {
-	return &Loops{Store: store, Reader: reader, Root: root, locks: map[int64]*sync.Mutex{}, users: map[int64]int{}}
+	l := &Loops{Store: store, Reader: reader, Root: root, locks: map[int64]*sync.Mutex{}, users: map[int64]int{}}
+	reader.loops = l
+	return l
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
@@ -199,7 +201,7 @@ func (l *Loops) read(ctx context.Context, id int64) (loopBody, loop.Anchor, erro
 	return body, node, nil
 }
 
-func (l *Loops) write(ctx context.Context, id int64, body loopBody) error {
+func (l *Loops) write(ctx context.Context, id int64, body *loopBody) error {
 	body.ChangedAt = now()
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -279,7 +281,7 @@ func (l *Loops) Patch(ctx context.Context, id int64, patch LoopPatch) (LoopView,
 	if patch.Description != nil {
 		body.Description = *patch.Description
 	}
-	if l.write(ctx, id, body) != nil {
+	if l.write(ctx, id, &body) != nil {
 		if node.Name != previous {
 			_ = l.Store.RenameNode(context.WithoutCancel(ctx), id, previous)
 		}
@@ -334,7 +336,7 @@ func (l *Loops) SetCurrent(ctx context.Context, id int64, change CurrentChange) 
 			return LoopView{}, &Rejected{Message: "the revision does not load now"}
 		}
 		body.Current = change.RevisionID
-		if l.write(ctx, id, body) != nil {
+		if l.write(ctx, id, &body) != nil {
 			return LoopView{}, ErrGraphUnavailable
 		}
 	}

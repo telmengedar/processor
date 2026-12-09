@@ -40,6 +40,20 @@ func TestListProcessesPagesNewestFirstAndFiltersByNameOrPrefix(t *testing.T) {
 	}
 }
 
+func TestListProcessesRestrictsToTheGivenIDsKeepingTheTypeFilter(t *testing.T) {
+	t.Parallel()
+	var seen url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.URL.Query()
+		_, _ = w.Write([]byte(`{"result":[{"id":9,"name":"Chat one"}]}`))
+	}))
+	defer srv.Close()
+	page, err := NewClient(srv.URL, "", srv.Client(), nil).ListProcesses(context.Background(), workflow.ProcessQuery{IDs: []int64{9, 4}, Count: 2})
+	if err != nil || len(page.Rows) != 1 || seen["type"][0] != "process" || len(seen["id"]) != 2 || seen["id"][0] != "9" || seen["id"][1] != "4" {
+		t.Fatalf("%+v %v %v", page, err, seen)
+	}
+}
+
 func TestListProcessesReportsGraphRejection(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))

@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -107,24 +106,12 @@ func (l *Loops) adopt(ctx context.Context, id int64, note string) (revision, err
 }
 
 func (l *Loops) ensureUnowned(ctx context.Context, revisionID int64) error {
-	edges, err := l.Store.Links(ctx, revisionID)
+	index, err := l.index(ctx)
 	if err != nil {
-		return ErrGraphUnavailable
+		return err
 	}
-	for _, edge := range edges {
-		if edge.Target != revisionID || edge.Context != "revision" {
-			continue
-		}
-		body, _, err := l.read(ctx, edge.Source)
-		if errors.Is(err, ErrLoopNotFound) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if hasRevision(body, revisionID) {
-			return &RevisionInLoop{Loop: edge.Source}
-		}
+	if owner, listed := index.owner[revisionID]; listed {
+		return &RevisionInLoop{Loop: owner}
 	}
 	return nil
 }
@@ -158,7 +145,7 @@ func (l *Loops) Create(ctx context.Context, request NewLoop) (Published, error) 
 	if err := l.link(ctx, id, first.record.Revision, "revision"); err != nil {
 		return Published{}, l.abandon(ctx, id, first.allocated)
 	}
-	if l.write(ctx, id, body) != nil {
+	if l.write(ctx, id, &body) != nil {
 		return Published{}, l.abandon(ctx, id, first.allocated)
 	}
 	return l.published(ctx, id, request.Name, body, first)
@@ -198,7 +185,7 @@ func (l *Loops) Publish(ctx context.Context, id int64, request NewRevision) (Pub
 		return Published{}, &PublicationFailure{Allocated: next.allocated}
 	}
 	body.History, body.Current = append(body.History, next.record), added
-	if l.write(ctx, id, body) != nil {
+	if l.write(ctx, id, &body) != nil {
 		return Published{}, &PublicationFailure{Allocated: next.allocated}
 	}
 	return l.published(ctx, id, node.Name, body, next)

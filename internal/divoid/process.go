@@ -102,6 +102,9 @@ func (c *Client) ListProcesses(ctx context.Context, query workflow.ProcessQuery)
 	if query.Continue > 0 {
 		q.Set("continue", strconv.Itoa(query.Continue))
 	}
+	for _, id := range query.IDs {
+		q.Add("id", strconv.FormatInt(id, 10))
+	}
 	var page struct {
 		Result []struct {
 			ID      int64  `json:"id"`

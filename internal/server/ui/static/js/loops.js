@@ -1,23 +1,14 @@
 import { ApiError, describe } from "./api.js";
 import { h, mount } from "./dom.js";
 import { formatTime, shortHash } from "./format.js";
-import { conflictText, historyRows, newerThanCurrent, revisionLabel, STALE_TEXT } from "./loopmodel.js";
+import { CALLERS_TEXT, conflictText, historyRows, newerThanCurrent, revisionLabel, STALE_TEXT } from "./loopmodel.js";
 import { createLoopPager } from "./pager.js";
-import { badge, definition } from "./parts.js";
-import { loopHash, processHash } from "./router.js";
+import { badge, definition, loopsUnavailable, successNotice } from "./parts.js";
+import { draftNote } from "./draftnote.js";
+import { editState } from "./editmodel.js";
+import { editHash, loopHash, processHash } from "./router.js";
 
 const PAGE = 50;
-const CALLERS = "Changing the loop's current revision does not change what callers run; callers that pin a process id keep running it.";
-
-function unavailableNotice() {
-  return h(
-    "section",
-    { class: "notice", role: "status" },
-    h("h2", {}, "Loops are not configured"),
-    h("p", {}, "Loops need a configured workflow root, and this instance has none, so there are no loops to show."),
-    h("p", {}, h("a", { href: "#/processes" }, "Open the processes")),
-  );
-}
 
 function isKind(error, kind) {
   return error instanceof ApiError && error.kind === kind;
@@ -29,8 +20,9 @@ function isKind(error, kind) {
  * @param context The view dependencies.
  * @param context.client The API client.
  * @param context.fail Called with a failure that happens after the first page.
+ * @param context.store The draft store of the tab; absent means no draft notes.
  */
-export async function loopsView({ client, fail }) {
+export async function loopsView({ client, fail, store }) {
   const body = h("tbody");
   const table = h("table", {}, h("caption", { class: "sr-only" }, "Loops"), h("thead", {}, h("tr", {}, ...["Name", "Current revision", "Revisions", "Last change"].map((t) => h("th", { scope: "col" }, t)))), body);
   const status = h("p", { class: "muted", "aria-live": "polite" });
@@ -46,7 +38,7 @@ export async function loopsView({ client, fail }) {
         h(
           "tr",
           {},
-          h("td", {}, h("a", { href: loopHash(loop.id) }, loop.name || `loop ${loop.id}`), loop.description ? h("div", { class: "muted" }, loop.description) : null),
+          h("td", {}, h("a", { href: loopHash(loop.id) }, loop.name || `loop ${loop.id}`), loop.description ? h("div", { class: "muted" }, loop.description) : null, store ? draftNote({ store, loopId: loop.id }) : null),
           h("td", {}, h("a", { href: processHash(loop.current.id) }, loop.current.name || `process ${loop.current.id}`)),
           h("td", { class: "num" }, String(loop.revisions)),
           h("td", {}, formatTime(loop.changedAt)),
@@ -74,7 +66,7 @@ export async function loopsView({ client, fail }) {
   try {
     show(await pager.reset());
   } catch (error) {
-    if (isKind(error, "loops_unavailable")) return unavailableNotice();
+    if (isKind(error, "loops_unavailable")) return loopsUnavailable();
     throw error;
   }
   return h("section", {}, h("h1", {}, "Loops"), h("p", { class: "muted" }, "Each loop is a stable name for a process; its current revision is the one it points at."), status, empty, table, more);
@@ -92,18 +84,21 @@ function integrityBadge(integrity) {
  * @param context.client The API client.
  * @param context.fail Called with a failure that ends the view, such as a rejected token.
  * @param context.title Sets the document title while this view is the one on screen; absent means none.
+ * @param context.store The draft store of the tab; absent means no draft note.
+ * @param context.flash Holds the message the editor leaves after a publish; absent means none.
  * @param route The parsed route with the loop id.
  */
-export async function loopView({ client, fail, title }, route) {
+export async function loopView({ client, fail, title, store, flash }, route) {
   let first;
   try {
     first = await client.loop(route.id);
   } catch (error) {
-    if (isKind(error, "loops_unavailable")) return unavailableNotice();
+    if (isKind(error, "loops_unavailable")) return loopsUnavailable();
     throw error;
   }
   const root = h("section");
-  const state = { loop: first, pending: null, busy: false, error: "", notice: null, stale: false };
+  let published = flash ? flash.take(route.id) : "";
+  const state = { loop: first, edit: await editState(client, first), pending: null, busy: false, error: "", notice: null, stale: false };
   const setTitle = title || (() => {});
 
   function currentBlock(loop) {
@@ -122,6 +117,7 @@ export async function loopView({ client, fail, title }, route) {
       state.stale ? h("p", { class: "newer" }, "Out of date: the loop changed and this page could not be refreshed.") : null,
       newer.length > 0 && !state.stale ? h("p", { class: "newer" }, `${newer.join(", ")} ${newer.length === 1 ? "is" : "are"} newer than the current revision and ${newer.length === 1 ? "is" : "are"} not current.`) : null,
       h("p", {}, h("a", { href: processHash(loop.current.id) }, "View the current revision as a graph")),
+      state.edit.allowed ? h("p", {}, h("a", { href: editHash(loop.id), class: "button-link" }, "Edit this loop")) : h("p", { class: "muted", "data-edit": "refused" }, state.edit.reason),
     );
   }
 
@@ -142,7 +138,7 @@ export async function loopView({ client, fail, title }, route) {
             "div",
             { class: "confirm-box", role: "group", "aria-label": `Confirm making ${to} current` },
             h("div", { class: "confirm-line" }, h("p", { class: "confirm-question" }, `Make ${to} current instead of ${from}?`), confirm, cancelButton),
-            h("p", { class: "confirm-note muted" }, CALLERS),
+            h("p", { class: "confirm-note muted" }, CALLERS_TEXT),
             state.error ? h("p", { class: "field-error", role: "alert" }, state.error) : null,
           ),
         ),
@@ -191,8 +187,10 @@ export async function loopView({ client, fail, title }, route) {
       root,
       h("h1", {}, loop.name || `Loop ${loop.id}`),
       loop.description ? h("p", { class: "muted" }, loop.description) : null,
+      store ? draftNote({ store, loopId: loop.id, loop, onDiscarded: () => draw("") }) : null,
       currentBlock(loop),
-      h("p", { class: "muted" }, CALLERS),
+      h("p", { class: "muted" }, CALLERS_TEXT),
+      published ? successNotice(published) : null,
       notice,
       h("h2", {}, "History"),
       built.table,
@@ -207,6 +205,7 @@ export async function loopView({ client, fail, title }, route) {
 
   function open(revision) {
     if (state.busy) return;
+    published = "";
     state.pending = { to: revision, from: state.loop.current.id };
     state.error = "";
     draw("confirm");
@@ -226,7 +225,7 @@ export async function loopView({ client, fail, title }, route) {
     for (const button of root.querySelectorAll("button")) button.disabled = true;
     try {
       const answer = await client.setCurrent(route.id, { revisionId: pending.to, baseRevision: pending.from });
-      state.loop = await fresh(answer);
+      await adopt(await fresh(answer));
       state.notice = { tone: "success", text: `${revisionLabel(state.loop, pending.to)} is now current.` };
       state.pending = null;
       state.busy = false;
@@ -245,6 +244,11 @@ export async function loopView({ client, fail, title }, route) {
     }
   }
 
+  async function adopt(loop) {
+    state.edit = await editState(client, loop);
+    state.loop = loop;
+  }
+
   async function fresh(answer) {
     try {
       return await client.loop(route.id);
@@ -256,7 +260,7 @@ export async function loopView({ client, fail, title }, route) {
 
   async function reread() {
     try {
-      state.loop = await client.loop(route.id);
+      await adopt(await client.loop(route.id));
       state.stale = false;
       state.notice = { tone: "caution", text: conflictText(state.loop) };
     } catch (error) {
@@ -273,7 +277,7 @@ export async function loopView({ client, fail, title }, route) {
 
   async function refresh() {
     try {
-      state.loop = await client.loop(route.id);
+      await adopt(await client.loop(route.id));
       state.stale = false;
       state.notice = { tone: "success", text: "The page is up to date." };
     } catch (error) {

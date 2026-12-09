@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,7 +29,14 @@ type memGraph struct {
 	runIDs  []int64
 	next    int64
 	lossy   bool
+
+	failPublish string
 }
+
+const (
+	failIncomplete = "incomplete"
+	failUnverified = "unverified"
+)
 
 func newMemGraph() *memGraph {
 	return &memGraph{nodes: map[int64]loop.Anchor{}, created: map[int64]time.Time{}, next: 100}
@@ -153,6 +161,9 @@ func (g *memGraph) SetProcessContent(_ context.Context, id int64, body string) e
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	n := g.nodes[id]
+	if g.failPublish == failUnverified && n.Type != "process" && n.Type != workflow.LoopNodeType {
+		body += " "
+	}
 	n.Content = body
 	g.nodes[id] = n
 	return nil
@@ -165,6 +176,9 @@ func (g *memGraph) SetProcessTextContent(ctx context.Context, id int64, body str
 func (g *memGraph) LinkProcessNodes(_ context.Context, e process.Edge) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.failPublish == failIncomplete && e.Context == "supersedes" {
+		return errOutage
+	}
 	g.edges = append(g.edges, e)
 	return nil
 }
@@ -174,7 +188,7 @@ func (g *memGraph) ListProcesses(_ context.Context, q workflow.ProcessQuery) (wo
 	defer g.mu.Unlock()
 	ids := make([]int64, 0, len(g.nodes))
 	for id, n := range g.nodes {
-		if n.Type == "process" && (q.Name == "" || n.Name == q.Name) && strings.HasPrefix(n.Name, q.Prefix) && (q.Continue == 0 || id < int64(q.Continue)) {
+		if n.Type == "process" && (q.Name == "" || n.Name == q.Name) && strings.HasPrefix(n.Name, q.Prefix) && (len(q.IDs) == 0 || slices.Contains(q.IDs, id)) && (q.Continue == 0 || id < int64(q.Continue)) {
 			ids = append(ids, id)
 		}
 	}

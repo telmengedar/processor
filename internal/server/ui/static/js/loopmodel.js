@@ -100,3 +100,6 @@ export function newerThanCurrent(loop) {
   const at = rows.findIndex((row) => row.current);
   return at <= 0 ? [] : rows.slice(0, at).map((row) => row.name);
 }
+
+/** The sentence that says publishing or making a revision current moves no caller. */
+export const CALLERS_TEXT = "Changing the loop's current revision does not change what callers run; callers that pin a process id keep running it.";

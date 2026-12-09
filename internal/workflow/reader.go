@@ -21,10 +21,12 @@ const (
 	statusNotLoadable = "not_loadable"
 )
 
-// ProcessQuery selects one page of process nodes; Name matches exactly and Prefix by leading text.
+// ProcessQuery selects one page of process nodes; Name matches exactly, Prefix by leading text, Loop lists the revisions of one loop and IDs restricts the listing to those nodes.
 type ProcessQuery struct {
 	Name     string
 	Prefix   string
+	Loop     int64
+	IDs      []int64
 	Count    int
 	Continue int
 }
@@ -57,10 +59,12 @@ type ProcessLister interface {
 
 // ProcessSummary is one row of the process list.
 type ProcessSummary struct {
-	ID              int64  `json:"id"`
-	Name            string `json:"name"`
-	Created         string `json:"created,omitempty"`
-	OperatorManaged bool   `json:"operatorManaged"`
+	ID              int64   `json:"id"`
+	Name            string  `json:"name"`
+	Created         string  `json:"created,omitempty"`
+	OperatorManaged bool    `json:"operatorManaged"`
+	Loop            int64   `json:"loop,omitempty"`
+	Successors      []int64 `json:"successors"`
 }
 
 // ProcessList is one page of process summaries.
@@ -90,6 +94,9 @@ type MemberState struct {
 type Revision struct {
 	Process         process.Identity               `json:"process"`
 	OperatorManaged bool                           `json:"operatorManaged"`
+	Loop            int64                          `json:"loop,omitempty"`
+	Predecessor     int64                          `json:"predecessor,omitempty"`
+	Successors      []int64                        `json:"successors"`
 	Integrity       Integrity                      `json:"integrity"`
 	Version         int                            `json:"version,omitempty"`
 	MaxVisits       int                            `json:"maxVisits,omitempty"`
@@ -106,17 +113,36 @@ type Reader struct {
 	Lister        ProcessLister
 	OperatorRoots []int64
 	OperatorPins  []int64
+
+	loops *Loops
 }
 
 // List returns one page of process nodes without loading them.
 func (r *Reader) List(ctx context.Context, query ProcessQuery) (ProcessList, error) {
+	index, err := r.index(ctx)
+	if err != nil {
+		return ProcessList{}, err
+	}
+	next := (*int)(nil)
+	if query.Loop > 0 {
+		if query, next, err = index.page(query); err != nil {
+			return ProcessList{}, err
+		}
+		if len(query.IDs) == 0 {
+			return ProcessList{Processes: []ProcessSummary{}, Continue: next}, nil
+		}
+	}
 	page, err := r.Lister.ListProcesses(ctx, query)
 	if err != nil {
 		return ProcessList{}, ErrGraphUnavailable
 	}
-	list := ProcessList{Processes: make([]ProcessSummary, 0, len(page.Rows)), Continue: page.Continue}
+	if query.Loop == 0 {
+		next = page.Continue
+	}
+	list := ProcessList{Processes: make([]ProcessSummary, 0, len(page.Rows)), Continue: next}
 	for _, row := range page.Rows {
-		list.Processes = append(list.Processes, ProcessSummary{ID: row.ID, Name: row.Name, Created: row.Created, OperatorManaged: r.managed(row.ID, row.RootNodeID)})
+		loopID, _, successors := index.lineage(row.ID)
+		list.Processes = append(list.Processes, ProcessSummary{ID: row.ID, Name: row.Name, Created: row.Created, OperatorManaged: r.managed(row.ID, row.RootNodeID), Loop: loopID, Successors: successors})
 	}
 	return list, nil
 }
@@ -159,6 +185,11 @@ func (r *Reader) Revision(ctx context.Context, id int64) (Revision, error) {
 	if err != nil {
 		return Revision{}, err
 	}
+	index, err := r.index(ctx)
+	if err != nil {
+		return Revision{}, err
+	}
+	revision.Loop, revision.Predecessor, revision.Successors = index.lineage(id)
 	if snapshot == nil {
 		return revision, r.describe(ctx, &revision, root.Content)
 	}

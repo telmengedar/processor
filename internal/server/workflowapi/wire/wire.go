@@ -77,6 +77,7 @@ func OK[B Body](status int, body B) Reply { return Reply{status, encode(body)} }
 // Details are the structured facts an error may carry beside its message.
 type Details struct {
 	Current   int64   `json:"current,omitempty"`
+	Loop      int64   `json:"loop,omitempty"`
 	Allocated []int64 `json:"allocated,omitempty"`
 }
 
@@ -94,7 +95,7 @@ func FailWith(status int, code Code, message string, details Details) Reply {
 }
 
 func present(d Details) *Details {
-	if d.Current == 0 && len(d.Allocated) == 0 {
+	if d.Current == 0 && d.Loop == 0 && len(d.Allocated) == 0 {
 		return nil
 	}
 	return &d

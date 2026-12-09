@@ -1,0 +1,775 @@
+import { ApiError } from "./api.js";
+import { conflictPanel, proposalOf } from "./conflictpanel.js";
+import { changeSet, cloneBlueprint, editedSymbols, parseBody, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withField, withMode, withTransitions } from "./draftmodel.js";
+import { changeCount, hasWork } from "./draftstore.js";
+import { saveText } from "./download.js";
+import { h, mount } from "./dom.js";
+import { discardConfirm, findingsBlock, publishConfirm } from "./editparts.js";
+import { editPanel, processFields } from "./editpanel.js";
+import { editability, landedRevision, newDraft, publishFailure, revisionIds } from "./editmodel.js";
+import { countText, countsOf, mapFindings } from "./findings.js";
+import { renderGraph } from "./graph.js";
+import { layout } from "./layout.js";
+import { revisionLabel } from "./loopmodel.js";
+import { currentOf, reapply, settle } from "./merge.js";
+import { buildModel } from "./model.js";
+import { badge, loopsUnavailable } from "./parts.js";
+import { editHash, loopHash, processHash } from "./router.js";
+
+const DEBOUNCE_MS = 800;
+const STEP_TYPE = "process-step";
+const INVALID_REASON = "Fix the fields marked invalid first.";
+
+function defaultSchedule(run, ms) {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+}
+
+function refusal(loop, reason) {
+  return h("section", { class: "notice", role: "status" }, h("h1", {}, loop.name || `Loop ${loop.id}`), h("h2", {}, "This loop cannot be edited"), h("p", {}, reason), h("p", {}, h("a", { href: loopHash(loop.id) }, "Back to the loop")));
+}
+
+function isKind(error, kind) {
+  return error instanceof ApiError && error.kind === kind;
+}
+
+/**
+ * The editor of a loop: its current revision as a draft with the graph, an editable detail panel, validation findings, publish and the three-way reapply after a conflict.
+ * The view writes nothing to the location or history while it is built, also when its fetches resolve late; only the user's own actions do, and a publish answered after the user left clears the draft without navigating.
+ * @param context The view dependencies.
+ * @param context.client The API client.
+ * @param context.fail Called with a failure that ends the view, such as a rejected token.
+ * @param context.live Returns whether the view is still the one on screen; absent means always.
+ * @param context.store The draft store of the tab.
+ * @param context.title Sets the document title while this view is on screen.
+ * @param context.schedule Runs a function after a delay and returns a function that cancels it; absent means a timer.
+ * @param context.download Hands the user a file from a name and a text; absent means an object URL.
+ * @param context.flash Carries a message to the loop page the user lands on after a publish; absent means none.
+ * @param context.now Returns the current time as a Date; absent means the clock.
+ * @param route The parsed route with the loop id and the symbol to select.
+ */
+export async function editorView(context, route) {
+  const { client, fail, store } = context;
+  const alive = context.live || (() => true);
+  const schedule = context.schedule || defaultSchedule;
+  const download = context.download || saveText;
+  const setTitle = context.title || (() => {});
+  const now = context.now || (() => new Date());
+
+  let loop;
+  try {
+    loop = await client.loop(route.id);
+  } catch (error) {
+    if (isKind(error, "loops_unavailable")) return loopsUnavailable();
+    throw error;
+  }
+  const loopId = loop.id;
+  const { limits: engine } = await client.catalogue();
+  const limits = { low: engine.maxVisitsLow, high: engine.maxVisitsHigh };
+  let draft = store.load(loopId);
+  if (draft && !hasWork(draft)) draft = null;
+  if (!draft) {
+    const revision = await client.process(loop.current.id);
+    const ability = editability(revision);
+    if (!ability.allowed) return refusal(loop, ability.reason);
+    draft = newDraft(loop, revision);
+  }
+
+  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || "", busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: null, failure: null, landed: null, check: null, json: "" };
+  let cancelTimer = () => {};
+  let drawn = null;
+  let panel = null;
+  let shownNotice = "";
+  let heldShown = false;
+
+  const slots = { header: h("header", { class: "proc-head" }), banners: h("div", { class: "banners" }), findings: h("div"), conflicts: h("div"), summary: h("div"), changes: h("div"), graph: h("div", { class: "graph-slot" }), fields: h("div"), panel: h("div"), list: h("div") };
+  const noteInput = h("input", { type: "text", id: "draft-note", autocomplete: "off", oninput: () => { draft.note = noteInput.value; persist(); } });
+  noteInput.value = draft.note;
+  const root = h("section", { class: "editor" });
+
+  const working = () => draft.working;
+  const modelNow = () => buildModel({ blueprint: draft.working, provenance: {} });
+  const editedNow = () => editedSymbols(changesNow());
+  const graphEditedNow = () => {
+    const model = modelNow();
+    const symbols = editedNow();
+    for (const symbol of [...symbols]) for (const user of usersOf(model, symbol)) symbols.add(user);
+    return symbols;
+  };
+  const mappedNow = () => mapFindings(state.validation ? state.validation.result : null, draft.working);
+  const outdated = () => Boolean(state.validation) && state.validation.generation !== state.generation;
+  const unresolved = () => draft.conflicts.filter((c) => !c.choice).length;
+  const changesNow = () => changeSet(draft.base.blueprint, draft.working);
+  const baseName = () => revisionLabel(state.loop, draft.base.id);
+  const setHeld = () => state.busy !== "";
+  const pendingNow = () => Object.keys(draft.invalid).length > 0;
+  const byId = (id) => root.querySelectorAll(`[id="${id}"]`)[0];
+
+  function persist() {
+    const ok = store.save(draft);
+    if (state.storageFailed === !ok) return;
+    state.storageFailed = !ok;
+    drawBanners();
+  }
+
+  function countsMap() {
+    const mapped = mappedNow();
+    const result = new Map();
+    for (const step of modelNow().steps) {
+      const counts = countsOf(mapped, step.symbol);
+      result.set(step.symbol, { ...counts, text: countText(counts) });
+    }
+    return result;
+  }
+
+  function publishBlock() {
+    if (state.busy) return "A request is in flight.";
+    if (state.stale) return "The loop moved on. Reapply your changes onto its current revision first.";
+    if (state.landed) return "Your earlier publish probably landed. Discard this draft or check the loop first.";
+    if (pendingNow()) return INVALID_REASON;
+    if (unresolved() > 0) return "Settle every clash first.";
+    if (changesNow().length === 0) return "There is nothing to publish yet.";
+    if (!state.validation || outdated()) return "Validate the current draft first.";
+    if (!state.validation.result.valid) return "The draft is not valid.";
+    return "";
+  }
+
+  function statusText() {
+    if (state.busy === "publish") return "Publishing… waiting for the server. Your draft stays in this tab until it answers.";
+    if (state.busy === "reapply") return "Reading the loop's new revision to reapply your changes…";
+    if (state.busy === "reconcile") return "Checking whether your publish went through…";
+    if (state.inFlight > 0) return "Validating…";
+    if (Object.keys(draft.invalid).length > 0) return "Some fields hold text that is not valid yet, so the draft cannot be validated.";
+    if (state.validateError) return state.validateError;
+    if (!state.validation) return "Not validated yet.";
+    if (outdated()) return "Checking your latest change…";
+    const { valid, lint, warnings, error } = state.validation.result;
+    const extras = `${lint.length} ${lint.length === 1 ? "finding" : "findings"}, ${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}`;
+    if (valid) return `Valid. ${extras}.`;
+    if (lint.length === 0 && error) return `Not valid: the loader rejects this draft (${error.message}).`;
+    return `Not valid: the loader rejects this draft. ${extras}.`;
+  }
+
+  async function runValidate() {
+    cancelTimer();
+    if (!alive() || Object.keys(draft.invalid).length > 0) return;
+    const mine = state.generation;
+    state.inFlight += 1;
+    state.validateError = "";
+    drawSummary();
+    try {
+      const result = await client.validate(draft.working);
+      if (mine === state.generation) state.validation = { generation: mine, result };
+    } catch (error) {
+      if (isKind(error, "unauthorized")) {
+        fail(error);
+        return;
+      }
+      if (mine === state.generation) state.validateError = "The draft could not be validated. Check the connection and validate again.";
+    } finally {
+      state.inFlight -= 1;
+    }
+    drawFindings();
+    drawSummary();
+  }
+
+  function queueValidate() {
+    cancelTimer();
+    cancelTimer = schedule(runValidate, DEBOUNCE_MS);
+  }
+
+  function bump() {
+    state.generation += 1;
+    state.failure = null;
+    state.validateError = "";
+    persist();
+    if (state.stale || (state.notice && noticeSignature(state.notice) !== shownNotice)) drawBanners();
+  }
+
+  function change(next, redraw = {}) {
+    for (const conflict of draft.conflicts) if (!conflict.choice && !sameValue(currentOf(draft.working, conflict), currentOf(next, conflict))) conflict.touched = true;
+    draft.working = next;
+    bump();
+    queueValidate();
+    if (redraw.graph) drawGraph();
+    else if (drawn) drawn.setEdited(graphEditedNow());
+    if (redraw.panel) drawPanel(redraw.focus);
+    if (redraw.fields) drawFields();
+    if (draft.conflicts.length > 0) drawConflicts();
+    drawSummary();
+    drawFindings(true);
+  }
+
+  function pendingChange() {
+    bump();
+    cancelTimer();
+    if (draft.conflicts.length > 0 && pendingNow() !== heldShown) drawConflicts();
+    drawSummary();
+  }
+
+  function kindOf(body) {
+    return body && typeof body === "object" ? String(body.kind || "") : "";
+  }
+
+  const handlers = {
+    select: (symbol) => choose(symbol, true, "panel"),
+    onBody(symbol, text) {
+      const node = working().nodes.find((n) => n.symbol === symbol);
+      const parsed = parseBody(node.body, text, node.type);
+      const key = `body:${symbol}`;
+      if (!parsed.ok) {
+        draft.invalid[key] = text;
+        pendingChange();
+        return parsed.error;
+      }
+      delete draft.invalid[key];
+      change(withBody(working(), symbol, parsed.body), { graph: node.type === STEP_TYPE && kindOf(parsed.body) !== kindOf(node.body) });
+      return "";
+    },
+    onWhen(symbol, index, text) {
+      const parsed = parseWhen(text);
+      const key = `when:${symbol}:${index}`;
+      if (!parsed.ok) {
+        draft.invalid[key] = text;
+        pendingChange();
+        return parsed.error;
+      }
+      delete draft.invalid[key];
+      change(withTransitions(working(), symbol, patchRow(transitionRows(working(), symbol), index, { when: parsed.when })), { graph: true });
+      return "";
+    },
+    onName(symbol, index, text) {
+      const parsed = parseName(text);
+      const key = `name:${symbol}:${index}`;
+      if (!parsed.ok) {
+        draft.invalid[key] = text;
+        pendingChange();
+        return parsed.error;
+      }
+      delete draft.invalid[key];
+      change(withTransitions(working(), symbol, patchRow(transitionRows(working(), symbol), index, { name: parsed.name })), { graph: true });
+      return "";
+    },
+    onRow(symbol, index, patch) {
+      const rows = transitionRows(working(), symbol);
+      if (patch.mode === undefined) {
+        change(withTransitions(working(), symbol, patchRow(rows, index, patch)), { graph: true });
+        return;
+      }
+      delete draft.invalid[`when:${symbol}:${index}`];
+      delete draft.invalid[`name:${symbol}:${index}`];
+      const next = withMode(rows, index, patch.mode);
+      if (patch.mode === "when" && !next[index].when) draft.invalid[`when:${symbol}:${index}`] = "";
+      if (patch.mode === "name" && !next[index].name) draft.invalid[`name:${symbol}:${index}`] = "";
+      change(withTransitions(working(), symbol, next), { graph: true, panel: true, focus: `row-${index}-mode` });
+    },
+    toClash,
+    onAdd(symbol) {
+      const rows = transitionRows(working(), symbol);
+      const steps = stepSymbols(working());
+      const to = steps.find((s) => s !== symbol);
+      const index = rows.length;
+      const first = rows.some((row) => row.default) ? (hasCode(symbol) ? "name" : "when") : "default";
+      if (first !== "default") draft.invalid[`${first}:${symbol}:${index}`] = "";
+      change(withTransitions(working(), symbol, [...rows, { to, name: "", when: null, default: first === "default" }]), { graph: true, panel: true, focus: `row-${index}-to` });
+    },
+    onRemove(symbol, index) {
+      const rows = transitionRows(working(), symbol);
+      draft.invalid = shiftInvalid(draft.invalid, symbol, index);
+      change(withTransitions(working(), symbol, rows.filter((_, i) => i !== index)), { graph: true, panel: true, focus: "add-row" });
+    },
+  };
+
+  function onField(name, value) {
+    if (name === "maxVisits") {
+      const parsed = parseMaxVisits(value, limits);
+      if (!parsed.ok) {
+        draft.invalid["field:maxVisits"] = value;
+        pendingChange();
+        return parsed.error;
+      }
+      delete draft.invalid["field:maxVisits"];
+      change(withField(working(), "maxVisits", parsed.value));
+      return "";
+    }
+    change(withField(working(), name, name === "exception" && value === "" ? undefined : value), { graph: true, panel: true });
+    return "";
+  }
+
+  function hasCode(symbol) {
+    const entry = modelNow().bySymbol.get(symbol);
+    return Boolean(entry) && entry.codes.length > 0;
+  }
+
+  function usersOf(model, symbol) {
+    const entry = model.bySymbol.get(symbol);
+    if (!entry || entry.isStep) return [];
+    return model.steps.filter((step) => [...step.prompts, ...step.tools, ...step.codes].includes(entry)).map((step) => step.symbol);
+  }
+
+  function drawGraph() {
+    const model = modelNow();
+    if (model.steps.length === 0) {
+      drawn = null;
+      mount(slots.graph, h("p", { class: "empty" }, "This process has no steps."));
+      return;
+    }
+    drawn = renderGraph(model, layout(model), { onSelect: (symbol) => choose(symbol, true) });
+    mount(slots.graph, drawn.element);
+    drawn.setSelected(state.selected, usersOf(model, state.selected));
+    drawn.setFindings(countsMap());
+    drawn.setEdited(graphEditedNow());
+  }
+
+  function openClashesOf(symbol) {
+    return draft.conflicts.map((c, index) => ({ c, index })).filter(({ c }) => !c.choice && (c.kind === "node" ? c.key === symbol : c.kind === "edge" && c.key.split(">")[0] === symbol)).map(({ index }) => index);
+  }
+
+  function toClash(index) {
+    const target = slots.conflicts.querySelectorAll(`[data-conflict="${index}"]`)[0];
+    if (target) target.querySelectorAll("h3")[0].focus();
+  }
+
+  function drawPanel(focus) {
+    const model = modelNow();
+    const entry = model.bySymbol.get(state.selected);
+    if (!entry) {
+      panel = null;
+      mount(slots.panel, h("div", { class: "panel" }, h("h2", { tabindex: "-1" }, "Details"), h("p", { class: "muted" }, "Select a step or member to edit its body, prompt template or transitions.")));
+      return;
+    }
+    panel = editPanel({ entry, model, steps: stepSymbols(working()), rows: entry.isStep ? transitionRows(working(), entry.symbol) : [], mapped: mappedNow(), edited: editedNow, clashes: openClashesOf(entry.symbol), invalid: draft.invalid, disabled: setHeld(), handlers });
+    mount(slots.panel, panel.element);
+    panel.fit();
+    if (focus) {
+      const target = slots.panel.querySelectorAll(`[data-focus="${focus}"]`)[0];
+      if (target) target.focus({ preventScroll: true });
+    }
+  }
+
+  function drawFields() {
+    mount(slots.fields, processFields({ blueprint: working(), steps: stepSymbols(working()), limits, invalid: draft.invalid, disabled: setHeld(), onField }));
+  }
+
+  function drawList() {
+    const model = modelNow();
+    const mapped = mappedNow();
+    const item = (entry) => {
+      const marks = countText(countsOf(mapped, entry.symbol));
+      return h("li", {}, h("button", { type: "button", "aria-pressed": entry.symbol === state.selected ? "true" : "false", "data-symbol": entry.symbol, onclick: () => choose(entry.symbol, true) }, `${entry.symbol}${entry.isStep ? ` (${entry.kind || "step"})` : ` (${entry.type.replace(/^process-/, "")})`}`, editedNow().has(entry.symbol) ? " ✎ edited" : "", marks ? ` — ${marks}` : ""));
+    };
+    mount(slots.list, h("details", { class: "panel" }, h("summary", {}, `Step and member list (${model.steps.length} steps, ${model.members.length} members)`), h("h3", {}, "Steps"), h("ul", { class: "picker" }, ...model.steps.map(item)), h("h3", {}, "Members"), model.members.length === 0 ? h("p", { class: "muted" }, "None.") : h("ul", { class: "picker" }, ...model.members.map(item))));
+  }
+
+  function unreachableNow(mapped) {
+    if (!mapped.error || !/unreachable/i.test(`${mapped.error.code} ${mapped.error.message}`)) return [];
+    const model = modelNow();
+    if (model.steps.length === 0) return [];
+    return Object.entries(layout(model).nodes).filter(([, node]) => node.lane === "unreachable").map(([symbol]) => symbol);
+  }
+
+  function unreachableLinks() {
+    const names = state.validation && !outdated() && !state.validation.result.valid ? unreachableNow(mappedNow()) : [];
+    if (names.length === 0) return [];
+    return [" Not reachable from the entry: ", ...names.flatMap((symbol, index) => [index > 0 ? ", " : null, h("button", { type: "button", class: "link", onclick: () => choose(symbol, true, true) }, symbol)])];
+  }
+
+  function drawFindings(quiet) {
+    const mapped = mappedNow();
+    mount(slots.findings, findingsBlock({ mapped, outdated: outdated(), unreachable: unreachableNow(mapped), onSelect: (symbol) => choose(symbol, true, true) }));
+    if (panel) panel.refreshFindings(mapped);
+    if (drawn) drawn.setFindings(countsMap());
+    if (!quiet) drawList();
+  }
+
+  function choose(symbol, user, focus) {
+    const model = modelNow();
+    state.selected = model.bySymbol.has(symbol) ? symbol : "";
+    drawPanel();
+    for (const button of slots.list.querySelectorAll("button")) if (button.dataset && button.dataset.symbol !== undefined) button.setAttribute("aria-pressed", button.dataset.symbol === state.selected ? "true" : "false");
+    if (user) history.replaceState(null, "", editHash(loopId, state.selected));
+    if (!drawn) return;
+    drawn.setSelected(state.selected, usersOf(model, state.selected));
+    const entry = model.bySymbol.get(state.selected);
+    if (entry && entry.isStep) drawn.reveal(state.selected);
+    if (focus === "panel" && panel) panel.element.querySelector("h2").focus({ preventScroll: true });
+    else if (focus && entry && entry.isStep) drawn.focusStep(state.selected);
+    else if (focus && panel) panel.element.querySelector("h2").focus({ preventScroll: true });
+  }
+
+  function notice(text, tone, name) {
+    return h("p", { class: `notice ${tone}`, role: tone === "bad" ? "alert" : "status", tabindex: "-1", "data-banner": name }, h("strong", {}, tone === "success" ? "Done. " : tone === "bad" ? "Problem. " : "Caution. "), text);
+  }
+
+  function clock() {
+    return now().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+
+  function unknownText() {
+    const check = state.check;
+    const lost = "The answer to your publish was lost, so it is not known whether the publish went through. Your draft is kept.";
+    if (!check) return lost;
+    if (check.outcome === "unreachable") return `${lost} The server cannot be reached, so nothing could be checked (last try at ${check.at}). Publishing again is safe: if the first publish did land, the server refuses a second one built on the same base instead of creating a duplicate.`;
+    return `${lost} Checked at ${check.at}: no new revision has appeared. Publishing again is safe: if the first publish does turn up later, the server refuses a second one built on the same base instead of creating a duplicate.`;
+  }
+
+  function leftBehind(ids) {
+    if (ids.length === 0) return null;
+    const lead = " Node ids left behind for the owner to clean up";
+    if (ids.length <= 5) return `${lead}: ${ids.join(", ")}.`;
+    return h("details", { class: "left-behind" }, h("summary", {}, `${lead.trim()} (${ids.length})`), h("p", {}, `${ids.join(", ")}.`));
+  }
+
+  function noticeText(note) {
+    if (note.kind !== "reapplied") return note.text;
+    const open = unresolved();
+    const head = `Your changes were reapplied on ${note.name}.`;
+    const next = changesNow().length === 0 && Object.keys(draft.invalid).length === 0 ? "Your draft now equals that revision, so there is nothing to publish." : "Nothing was published; validate, then publish.";
+    if (note.clashes === 0) return `${head} ${next}`;
+    if (open === 0) return `${head} Every clash is settled. ${next}`;
+    return `${head} ${open} of ${note.clashes} ${note.clashes === 1 ? "change clashes" : "changes clash"} with it and ${open === 1 ? "needs" : "need"} your choice. Nothing was published.`;
+  }
+
+  function noticeSignature(note) {
+    return `${noticeTone(note)}|${noticeText(note)}`;
+  }
+
+  function noticeTone(note) {
+    if (note.kind !== "reapplied") return note.tone;
+    return unresolved() > 0 ? "caution" : "success";
+  }
+
+  function drawBanners(focus) {
+    const items = [];
+    if (state.storageFailed) items.push(h("div", { class: "notice bad", role: "alert", "data-banner": "storage", tabindex: "-1" }, h("strong", {}, "Not saved. "), "This draft is kept only in this page; do not reload. ", h("button", { type: "button", onclick: () => saveDraft() }, "Download draft")));
+    if (state.stale) {
+      const held = Object.keys(draft.invalid).length > 0;
+      const text = state.stale === "unread" ? "The loop changed, but its new revision could not be read, so your changes were not reapplied. Your draft is kept." : `The loop moved on: your draft is based on ${baseName()}, which is no longer its current revision. Your draft is kept.`;
+      items.push(h("div", { class: "notice caution", role: "status", "data-banner": "stale", tabindex: "-1" }, h("strong", {}, "Caution. "), text, " ", h("button", { type: "button", disabled: setHeld() || held, onclick: () => reapplyOnto() }, "Reapply my changes onto the current revision"), held ? h("span", { class: "muted" }, " Fix or clear the fields marked invalid first; a reapply needs every field to read as valid. ", ...pendingLinks()) : null));
+    }
+    if (state.landed) items.push(h("div", { class: "notice caution", role: "status", "data-banner": "landed", tabindex: "-1" }, h("strong", {}, "Caution. "), `Your publish probably landed as ${state.landed.name || `revision ${state.landed.revision}`}. `, h("a", { href: processHash(state.landed.revision) }, "View it as a graph"), ". Your draft is kept until you discard it."));
+    else if (draft.outcomeUnknown) items.push(h("div", { class: "notice bad", role: "alert", "data-banner": "unknown", tabindex: "-1" }, h("strong", {}, "Outcome unknown. "), unknownText(), " ", h("button", { type: "button", disabled: setHeld(), onclick: () => reconcile() }, state.busy === "reconcile" ? "Checking…" : "Check again")));
+    if (state.failure) items.push(h("div", { class: "notice bad", role: "alert", "data-banner": "failure", tabindex: "-1" }, h("strong", {}, "Problem. "), state.failure.text, leftBehind(state.failure.allocated)));
+    if (state.notice) items.push(notice(noticeText(state.notice), noticeTone(state.notice), "notice"));
+    shownNotice = state.notice ? noticeSignature(state.notice) : "";
+    mount(slots.banners, ...items);
+    if (focus) {
+      const target = slots.banners.querySelectorAll(`[data-banner="${focus}"]`)[0];
+      if (target) target.focus({ preventScroll: true });
+    }
+  }
+
+  function drawHeader() {
+    const count = changeCount(draft);
+    const title = `Editing ${state.loop.name || `Loop ${loopId}`}`;
+    const dirty = hasWork(draft);
+    mount(
+      slots.header,
+      h("div", { class: "title-row" }, h("h1", {}, title), badge(dirty ? `Unsaved draft · ${count} ${count === 1 ? "change" : "changes"} · based on ${baseName()}` : `Draft based on ${baseName()} · no changes yet`, dirty ? "warn" : "")),
+      h("p", { class: "muted" }, "The draft is kept in this tab. The server is the only judge: validate before you publish. ", h("a", { href: loopHash(loopId) }, "Back to the loop")),
+    );
+  }
+
+  function drawConflicts() {
+    heldShown = pendingNow();
+    mount(slots.conflicts, draft.conflicts.length > 0 ? conflictPanel({ conflicts: draft.conflicts, currentOf: (c) => currentOf(working(), c), disabled: setHeld(), pending: pendingNow(), onChoose, onCombine, onEdit, onReopen }) : null);
+  }
+
+  function pendingFields() {
+    return Object.keys(draft.invalid).map((key) => {
+      const [kind, symbol, row] = key.split(":");
+      if (kind === "field") return { key, label: "Max visits", symbol: "", target: "max-visits" };
+      if (kind === "body") return { key, label: `${symbol} definition`, symbol, target: "body-edit" };
+      const word = kind === "when" ? "condition" : "name";
+      return { key, label: `${symbol} ${word}, transition ${Number(row) + 1}`, symbol, target: `row-${row}-${kind}` };
+    });
+  }
+
+  function openPending(field) {
+    if (field.symbol) choose(field.symbol, true);
+    const target = byId(field.target);
+    if (target) target.focus();
+  }
+
+  function pendingLinks() {
+    return pendingFields().flatMap((field, index) => [index > 0 ? ", " : null, h("button", { type: "button", class: "link", onclick: () => openPending(field) }, field.label)]);
+  }
+
+  function drawSummary(focus) {
+    const changes = changesNow();
+    const block = publishBlock();
+    const pending = Object.keys(draft.invalid).length;
+    const confirm = state.confirming ? publishConfirm({ changes, note: draft.note, warnings: state.validation ? state.validation.result.warnings : [], baseName: baseName(), busy: setHeld(), onConfirm: () => doPublish(), onCancel: () => closeConfirm() }) : null;
+    const discard = state.discarding ? discardConfirm({ count: changeCount(draft), onConfirm: () => doDiscard(), onCancel: () => closeDiscard() }) : null;
+    drawHeader();
+    noteInput.disabled = setHeld();
+    const publish = h("button", { type: "button", class: "primary", id: "publish", disabled: block !== "", "aria-describedby": "publish-reason", onclick: () => openConfirm() }, "Publish…");
+    mount(slots.changes, h("details", { class: "change-details" }, h("summary", {}, `Your changes (${changes.length + pending})`), changes.length + pending === 0 ? h("p", { class: "muted" }, "No changes yet.") : h("ul", { class: "change-list" }, ...changes.map((c) => h("li", {}, `${c.label} ${c.change}`)), pending > 0 ? h("li", {}, `${pending} ${pending === 1 ? "field holds" : "fields hold"} text that is not valid yet: `, ...pendingLinks()) : null)));
+    mount(
+      slots.summary,
+      h("p", { class: "validation-status", role: "status", "aria-live": "polite", title: statusText() }, statusText(), " ", state.validation && !state.validation.result.valid && mappedNow().all.length > 0 ? h("button", { type: "button", class: "link", onclick: () => focusFindings() }, "Show the findings") : null, ...unreachableLinks()),
+      confirm ? confirm.element : discard ? discard.element : h("div", { class: "actions" }, h("button", { type: "button", id: "validate", disabled: setHeld() || pending > 0, onclick: () => runValidate() }, "Validate"), publish, h("button", { type: "button", id: "discard", disabled: setHeld(), onclick: () => { state.discarding = true; drawSummary("discard"); } }, "Discard draft"), h("button", { type: "button", onclick: () => saveDraft() }, "Download draft")),
+      h("p", { class: "muted", id: "publish-reason" }, block && !state.confirming ? `Publish is held: ${block}` : "", block === INVALID_REASON && !state.confirming ? [" ", ...pendingLinks()] : null),
+      state.json ? h("div", {}, h("p", { class: "muted" }, "Your browser did not offer the file. Copy this JSON instead."), h("textarea", { class: "body-edit", readonly: true, rows: "10", "aria-label": "Draft JSON", "data-json": "1" })) : null,
+    );
+    if (state.json) slots.summary.querySelectorAll('[data-json="1"]')[0].value = state.json;
+    if (focus === "confirm" && confirm) confirm.cancel.focus({ preventScroll: true });
+    if (focus === "discard" && discard) discard.keep.focus({ preventScroll: true });
+    if (focus === "publish") publish.focus({ preventScroll: true });
+    if (focus === "trigger") slots.summary.querySelectorAll('[id="discard"]')[0].focus({ preventScroll: true });
+  }
+
+  function focusFindings() {
+    const target = slots.findings.querySelectorAll("summary")[0] || slots.findings.querySelectorAll("h2")[0];
+    if (target) target.focus();
+  }
+
+  function openConfirm() {
+    if (publishBlock() !== "") return;
+    state.confirming = true;
+    drawSummary("confirm");
+  }
+
+  function closeConfirm() {
+    if (setHeld()) return;
+    state.confirming = false;
+    drawSummary("publish");
+  }
+
+  function closeDiscard() {
+    state.discarding = false;
+    drawSummary("trigger");
+  }
+
+  function saveDraft() {
+    try {
+      download(`loop-${loopId}-draft.json`, JSON.stringify(draft.working, null, 2));
+      state.json = "";
+    } catch {
+      state.json = JSON.stringify(draft.working, null, 2);
+    }
+    drawSummary();
+  }
+
+  function onChoose(conflict, which) {
+    if (setHeld() || (which === "theirs" && pendingNow())) return;
+    conflict.choice = which;
+    draft.working = settle(draft.working, conflict, which);
+    bump();
+    queueValidate();
+    drawGraph();
+    drawPanel();
+    drawFields();
+    drawConflicts();
+    drawBanners();
+    drawSummary();
+    drawFindings(true);
+    focusNextClash(conflict);
+  }
+
+  function onCombine(conflict) {
+    if (setHeld() || pendingNow() || conflict.combined) return;
+    conflict.combined = true;
+    const current = currentOf(working(), conflict);
+    change(withBody(working(), conflict.key, proposalOf(conflict, current)), { graph: false, panel: true });
+    const target = slots.conflicts.querySelectorAll(`[data-conflict="${draft.conflicts.indexOf(conflict)}"]`)[0];
+    if (target) target.querySelectorAll("h3")[0].focus({ preventScroll: true });
+  }
+
+  function onReopen(conflict) {
+    if (setHeld()) return;
+    conflict.choice = null;
+    persist();
+    drawBanners();
+    drawConflicts();
+    drawSummary();
+    toClash(draft.conflicts.indexOf(conflict));
+  }
+
+  function onEdit(conflict) {
+    const symbol = conflict.kind === "field" ? "" : conflict.key.split(">")[0];
+    if (symbol) choose(symbol, true);
+    const row = conflict.kind === "edge" ? rowKeys(working(), symbol).indexOf(conflict.key) : -1;
+    const ids = { field: { entry: "entry-step", exception: "exception-step", maxVisits: "max-visits" }[conflict.key], node: "body-edit", edge: row >= 0 ? `row-${row}-to` : "" };
+    const target = ids[conflict.kind] ? byId(ids[conflict.kind]) : null;
+    (target || (panel && panel.element.querySelector("h2")) || byId("conflicts-title")).focus();
+  }
+
+  function focusNextClash(from) {
+    const at = draft.conflicts.indexOf(from);
+    const order = [...draft.conflicts.slice(at + 1), ...draft.conflicts.slice(0, at + 1)];
+    const next = order.find((c) => !c.choice);
+    const target = next ? slots.conflicts.querySelectorAll(`[data-conflict="${draft.conflicts.indexOf(next)}"]`)[0] : slots.conflicts.querySelectorAll(`[id="conflicts-summary"]`)[0];
+    const focusable = next && target ? target.querySelectorAll("h3")[0] : target;
+    if (focusable) focusable.focus({ preventScroll: false });
+  }
+
+  function doDiscard() {
+    store.clear(loopId);
+    state.discarding = false;
+    if (alive()) window.location.hash = loopHash(loopId);
+  }
+
+  async function doPublish() {
+    if (setHeld() || publishBlock() !== "") return;
+    state.busy = "publish";
+    state.confirming = false;
+    state.failure = null;
+    const sent = { baseId: draft.base.id, working: cloneBlueprint(draft.working), note: draft.note };
+    const attemptedAt = now().toISOString();
+    draw();
+    try {
+      const answer = await client.publish(loopId, { baseRevision: sent.baseId, blueprint: sent.working, note: sent.note });
+      const stored = store.load(loopId);
+      if (stored && stored.base.id === sent.baseId && sameValue(stored.working, sent.working) && stored.note === sent.note) store.clear(loopId);
+      state.busy = "";
+      if (alive()) {
+        const made = answer && answer.revision ? answer.revision : null;
+        if (context.flash) context.flash.set(loopId, `Published as ${made && made.name ? made.name : `${state.loop.name || `loop ${loopId}`} · revision ${made ? made.id : ""}`.trim()}.`);
+        window.location.hash = loopHash(loopId);
+      }
+    } catch (error) {
+      state.busy = "";
+      await publishFailed(error, attemptedAt);
+    }
+  }
+
+  async function publishFailed(error, attemptedAt) {
+    if (isKind(error, "unauthorized")) {
+      fail(error);
+      return;
+    }
+    if (!alive()) return;
+    if (isKind(error, "conflict")) {
+      state.stale = "moved";
+      state.notice = null;
+      await reapplyOnto();
+      return;
+    }
+    if (isKind(error, "invalid_draft") && error.body) {
+      state.validation = { generation: state.generation, result: { valid: false, lint: error.body.lint || [], warnings: error.body.warnings || [], error: error.body.error } };
+      state.failure = { text: "The server refused the draft as not valid. The findings are shown below; your draft is kept.", allocated: [] };
+    } else if (isKind(error, "network") || (error instanceof ApiError && error.status === 0)) {
+      draft.outcomeUnknown = { at: attemptedAt };
+      state.check = null;
+      persist();
+      state.failure = null;
+      draw();
+      await reconcile();
+      return;
+    } else {
+      state.failure = error instanceof ApiError ? publishFailure(error) : { text: "Unexpected failure. Your draft is kept.", allocated: [] };
+    }
+    draw("failure");
+  }
+
+  async function reconcile() {
+    if (setHeld()) return;
+    state.busy = "reconcile";
+    draw();
+    try {
+      const fresh = await client.loop(loopId);
+      const landed = landedRevision(fresh, draft);
+      state.loop = fresh;
+      state.landed = landed;
+      state.check = { at: clock(), outcome: landed ? "landed" : "nothing" };
+      if (!landed && fresh.current.id !== draft.base.id) state.stale = "moved";
+    } catch (error) {
+      if (isKind(error, "unauthorized")) {
+        state.busy = "";
+        fail(error);
+        return;
+      }
+      state.check = { at: clock(), outcome: "unreachable" };
+    }
+    state.busy = "";
+    draw(state.landed ? "landed" : "unknown");
+  }
+
+  async function reapplyOnto() {
+    if (state.busy === "reapply") return;
+    if (Object.keys(draft.invalid).length > 0) {
+      draw("stale");
+      return;
+    }
+    state.busy = "reapply";
+    draw();
+    try {
+      const fresh = await client.loop(loopId);
+      const revision = await client.process(fresh.current.id);
+      if (!alive()) {
+        state.busy = "";
+        return;
+      }
+      const ability = editability(revision);
+      if (!ability.allowed) {
+        state.busy = "";
+        state.stale = "moved";
+        state.failure = { text: `The new current revision cannot be edited: ${ability.reason} Your draft is kept; download it if you want to keep the work.`, allocated: [] };
+        draw("failure");
+        return;
+      }
+      const { merged, conflicts } = reapply(draft.base.blueprint, draft.working, revision.blueprint, { carried: draft.conflicts.filter((c) => !c.choice), from: { id: draft.base.id, name: revisionLabel(state.loop, draft.base.id) }, to: { id: fresh.current.id, name: revisionLabel(fresh, fresh.current.id) } });
+      draft = { ...draft, loopName: fresh.name || draft.loopName, base: { id: fresh.current.id, name: revision.process.name || "", hash: revision.process.hash || "", blueprint: JSON.parse(JSON.stringify(revision.blueprint)) }, working: merged, conflicts, known: revisionIds(fresh), outcomeUnknown: null };
+      state.loop = fresh;
+      state.stale = null;
+      state.landed = null;
+      state.failure = null;
+      state.validation = null;
+      state.generation += 1;
+      persist();
+      const name = revisionLabel(fresh, fresh.current.id);
+      state.notice = { kind: "reapplied", name, clashes: conflicts.length };
+      state.busy = "";
+      draw(conflicts.length > 0 ? "conflicts" : "notice");
+      queueValidate();
+    } catch (error) {
+      state.busy = "";
+      if (isKind(error, "unauthorized")) {
+        fail(error);
+        return;
+      }
+      state.stale = "unread";
+      draw("stale");
+    }
+  }
+
+  function draw(focus) {
+    drawBanners(focus === "conflicts" ? "" : focus);
+    drawConflicts();
+    drawFields();
+    drawGraph();
+    drawFindings();
+    drawPanel();
+    drawSummary();
+    if (focus === "conflicts" || focus === "notice") slots.banners.scrollIntoView({ block: "center" });
+    if (focus === "conflicts") {
+      const title = slots.conflicts.querySelectorAll("h2")[0];
+      if (title) title.focus({ preventScroll: true });
+    }
+  }
+
+  setTitle(`Editing ${loop.name || `loop ${loop.id}`} · Processor`);
+  root.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.confirming) closeConfirm();
+    else if (event.key === "Escape" && state.discarding) closeDiscard();
+    else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      const publish = byId("publish");
+      (publish && !publish.disabled ? publish : byId("validate")).focus();
+    }
+  });
+  root.append(
+    slots.header,
+    slots.banners,
+    slots.conflicts,
+    h("div", { class: "draft-bar" }, slots.summary, h("div", { class: "note-row" }, h("label", { for: "draft-note", class: "note-label" }, "Note on the new revision (optional)"), noteInput, h("p", { class: "muted" }, "Ctrl+Enter jumps to Publish."), slots.changes)),
+    h("div", { class: "process-layout" }, slots.graph, h("div", {}, slots.fields, slots.panel, slots.list)),
+    slots.findings,
+  );
+  draw();
+  if (state.selected) choose(state.selected, false);
+  if (draft.outcomeUnknown) void reconcile();
+  void runValidate();
+  return root;
+}

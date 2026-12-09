@@ -80,6 +80,8 @@ function nodeElement(step, box, model, onSelect, marks) {
     tag ? s("text", { class: "tag", x: box.w - 10, y: 21, "text-anchor": "end" }, tag) : null,
     s("text", { class: "kind", x: 12, y: 45 }, ellipsize(detail, 27)),
     s("g", { class: "visits", transform: `translate(${box.w - 48} ${box.h - 27})` }, s("rect", { width: 42, height: 22, rx: "11" }), marks.counter),
+    s("g", { class: "finds", transform: `translate(8 ${box.h - 27})` }, s("rect", { width: 92, height: 22, rx: "11" }), marks.finds),
+    marks.edited,
     marks.end,
   );
   g.addEventListener("keydown", (event) => {
@@ -226,8 +228,12 @@ export function renderGraph(model, placed, { onSelect, compact = false, aside = 
   };
 
   const counters = new Map();
+  const spoken = new Map();
+  const found = new Map();
+  const touched = new Set();
+  const spokenOf = (symbol, node) => [node.dataset.label, ...(spoken.get(symbol) || []), touched.has(symbol) ? "edited" : "", found.get(symbol)].filter(Boolean).join(", ");
   for (const step of model.steps) {
-    const marks = { counter: s("text", { class: "visit-count", x: 21, y: 16, "text-anchor": "middle" }), end: s("text", { class: "end-tag", x: placed.nodes[step.symbol].w - 10, y: step.symbol === model.entry || step.symbol === model.exception ? 42 : 21, "text-anchor": "end" }) };
+    const marks = { edited: s("text", { class: "edited-tag", x: placed.nodes[step.symbol].w - 10, y: 45, "text-anchor": "end" }), finds: s("text", { class: "find-count", x: 46, y: 16, "text-anchor": "middle" }), counter: s("text", { class: "visit-count", x: 21, y: 16, "text-anchor": "middle" }), end: s("text", { class: "end-tag", x: placed.nodes[step.symbol].w - 10, y: step.symbol === model.entry || step.symbol === model.exception ? 42 : 21, "text-anchor": "end" }) };
     counters.set(step.symbol, marks);
     const element = nodeElement(step, placed.nodes[step.symbol], model, onSelect, marks);
     element.addEventListener("click", () => onSelect(step.symbol));
@@ -272,9 +278,9 @@ export function renderGraph(model, placed, { onSelect, compact = false, aside = 
         const marks = counters.get(symbol);
         marks.counter.textContent = ordinals.length > 0 ? `×${ordinals.length}` : "";
         marks.end.textContent = failed ? "FAILED" : ended ? (overlay.end.status === "completed" ? "ENDED" : "ENDED ?") : "";
-        const base = node.dataset.label;
         const extras = overlay ? [visitText(ordinals), ended ? endText(overlay.end) : "", failed ? "failing step" : ""].filter(Boolean) : [];
-        node.setAttribute("aria-label", [base, ...extras].join(", "));
+        spoken.set(symbol, extras);
+        node.setAttribute("aria-label", spokenOf(symbol, node));
         node.setAttribute("data-visits", String(ordinals.length));
       }
       for (const [index, drawn] of edges) {
@@ -284,6 +290,27 @@ export function renderGraph(model, placed, { onSelect, compact = false, aside = 
         drawn.path.setAttribute("marker-end", `url(#${times.length > 0 ? "arrow-run" : drawn.markerId})`);
         drawn.label.textContent = drawn.loop ? drawn.text : [drawn.text, times.length > 1 ? `×${times.length}` : ""].filter(Boolean).join(" ");
         if (drawn.loop) drawn.loop.textContent = times.length > 0 ? `↩ loop ×${times.length}` : "";
+      }
+    },
+    setFindings(counts) {
+      for (const [symbol, node] of nodes) {
+        const count = counts.get(symbol) || { lint: 0, warnings: 0, text: "" };
+        const marks = counters.get(symbol);
+        node.classList.toggle("flagged", count.lint + count.warnings > 0);
+        node.classList.toggle("flag-lint", count.lint > 0);
+        marks.finds.textContent = [count.lint > 0 ? `✕ ${count.lint}` : "", count.warnings > 0 ? `▲ ${count.warnings}` : ""].filter(Boolean).join("  ");
+        found.set(symbol, count.text);
+        node.setAttribute("aria-label", spokenOf(symbol, node));
+      }
+    },
+    setEdited(symbols) {
+      for (const [symbol, node] of nodes) {
+        const on = symbols.has(symbol);
+        if (on) touched.add(symbol);
+        else touched.delete(symbol);
+        node.classList.toggle("edited", on);
+        counters.get(symbol).edited.textContent = on ? "✎ edited" : "";
+        node.setAttribute("aria-label", spokenOf(symbol, node));
       }
     },
     setCurrentEdge(index) {
