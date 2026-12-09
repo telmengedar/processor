@@ -50,32 +50,38 @@ function orderedKeys(...maps) {
   return keys;
 }
 
+const GROUPS = { field: "fields", node: "nodes", edge: "edges" };
+
 /**
- * Reapplies a user's changes on top of a newer revision with a per-key three-way merge over fields, nodes by symbol and edges by endpoints.
- * Where only one side changed a key, that side wins; equal changes agree; where both changed a key differently the result takes the newer revision's value and lists a conflict for the user to settle.
- * Nothing is decided for the user and nothing is published.
+ * Reapplies a user's changes onto a newer revision with a per-key three-way merge over fields, nodes by symbol and edges by endpoints.
+ * Where both sides changed a key differently the result takes the newer value and lists a clash; a clash carried over from an earlier reapply stays one until the user chooses.
  * @param base The blueprint the draft started from.
  * @param mine The blueprint the user edited.
  * @param theirs The blueprint of the loop's new current revision.
+ * @param carried The clashes of the draft that the user has not settled yet.
  */
-export function reapply(base, mine, theirs) {
+export function reapply(base, mine, theirs, carried = []) {
   const a = keyed(base);
   const m = keyed(mine);
   const t = keyed(theirs);
   const parts = { fields: new Map(), nodes: new Map(), edges: new Map() };
   const conflicts = [];
   for (const kind of ["field", "node", "edge"]) {
-    const group = kind === "field" ? "fields" : kind === "node" ? "nodes" : "edges";
-    for (const key of orderedKeys(t[group], m[group], a[group])) {
-      const choice = pick(valueOf(a[group], key), valueOf(m[group], key), valueOf(t[group], key));
+    const group = GROUPS[kind];
+    const held = new Map(carried.filter((c) => c.kind === kind).map((c) => [c.key, c]));
+    for (const key of orderedKeys(t[group], m[group], a[group], held)) {
+      const theirValue = valueOf(t[group], key);
+      const old = held.get(key);
+      const mineValue = old ? (old.mineAbsent ? ABSENT : old.mine) : valueOf(m[group], key);
+      const baseValue = old ? (old.baseAbsent ? ABSENT : old.base) : valueOf(a[group], key);
+      const choice = old && !equal(mineValue, theirValue) ? null : pick(baseValue, mineValue, theirValue);
       if (choice) {
         if (choice.value !== ABSENT) parts[group].set(key, choice.value);
         continue;
       }
-      const theirValue = valueOf(t[group], key);
       if (theirValue !== ABSENT) parts[group].set(key, theirValue);
-      const sample = present(valueOf(m[group], key)) || present(theirValue) || present(valueOf(a[group], key));
-      conflicts.push({ kind, key, label: label(kind, key, sample), base: present(valueOf(a[group], key)), mine: present(valueOf(m[group], key)), theirs: present(theirValue), mineAbsent: valueOf(m[group], key) === ABSENT, theirsAbsent: theirValue === ABSENT, choice: null });
+      const sample = present(mineValue) || present(theirValue) || present(baseValue);
+      conflicts.push({ kind, key, label: label(kind, key, sample), base: present(baseValue), baseAbsent: baseValue === ABSENT, mine: present(mineValue), theirs: present(theirValue), mineAbsent: mineValue === ABSENT, theirsAbsent: theirValue === ABSENT, choice: null });
     }
   }
   return { merged: build(parts), conflicts };
@@ -91,7 +97,7 @@ export function settle(blueprint, conflict, choice) {
   const absent = choice === "mine" ? conflict.mineAbsent : conflict.theirsAbsent;
   const value = choice === "mine" ? conflict.mine : conflict.theirs;
   const parts = keyed(blueprint);
-  const group = conflict.kind === "field" ? "fields" : conflict.kind === "node" ? "nodes" : "edges";
+  const group = GROUPS[conflict.kind];
   if (absent) parts[group].delete(conflict.key);
   else parts[group].set(conflict.key, cloneBlueprint({ value }).value);
   return build(parts);

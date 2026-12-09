@@ -383,12 +383,11 @@ test("a failed publication names the node ids it left behind, keeps the draft an
 });
 
 test("a lost answer marks the outcome unknown, re-reads the loop and says when the publish probably landed", async () => {
-  const landed = loopRead(12, [{ revision: 13, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: false }]);
   const env = await open({
     publish: async () => {
       throw new ApiError("network", 0, "", "network failure");
     },
-    loopRead: (state) => (state.publishes.length > 0 ? landed : loopRead()),
+    loopRead: (state) => (state.publishes.length > 0 ? loopRead(12, [{ revision: 13, name: "r3", basedOn: 12, createdAt: new Date().toISOString(), current: false }]) : loopRead()),
   });
   typeBody(env.view, "Maybe.");
   await settleValidation(env);
@@ -523,4 +522,147 @@ test("the loop page offers Edit only when the current revision is a loadable ver
   assert.match(text(old), /version 1/);
   const view = await editorView({ ...env.context, store: createDraftStore(memoryStorage()), client: { ...env.client, process: async () => v1 } }, { name: "edit", id: "3", select: "" });
   assert.match(text(view), /This loop cannot be edited/);
+});
+
+test("a revision another tab published before the attempt is not claimed as the outcome of a lost publish", async () => {
+  const env = await open({
+    publish: async () => {
+      throw new ApiError("network", 0, "", "network failure");
+    },
+    loopRead: () => loopRead(12, [{ revision: 13, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: false }]),
+  });
+  typeBody(env.view, "Maybe.");
+  await settleValidation(env);
+  await publishNow(env);
+  await later();
+  assert.equal(env.state.publishes.length, 1, "the attempt happened");
+  assert.match(text(banner(env.view, "unknown")), /Outcome unknown/);
+  assert.equal(banner(env.view, "landed"), undefined);
+  assert.equal(env.store.load(3).outcomeUnknown !== null, true);
+});
+
+test("the editor of a loop on an instance without loops shows the inline notice, not an error", async () => {
+  reset();
+  const env = setup({ loopRead: () => { throw new ApiError("loops_unavailable", 503, "loops_unavailable", "m"); } });
+  const view = await editorView(env.context, { name: "edit", id: "3", select: "" });
+  assert.match(text(view), /Loops are not configured/);
+  assert.equal(findAll(view, (n) => n.tag === "a" && n.getAttribute("href") === "#/processes").length, 1);
+  assert.equal(env.failures.length, 0);
+});
+
+const conflictOver = () => {
+  const theirs = gangolfRevision();
+  theirs.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = "Their prompt.";
+  theirs.process = { id: 14, name: "r3", hash: "sha256:new" };
+  const moved = loopRead(14, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }]);
+  return { theirs, moved };
+};
+
+async function clashed() {
+  const { theirs, moved } = conflictOver();
+  const env = await open({
+    publish: async () => {
+      throw new ApiError("conflict", 409, "revision_conflict", "moved", { current: 14 });
+    },
+    loopRead: (state) => (state.publishes.length > 0 ? moved : loopRead()),
+    process: (id) => (id === 14 ? theirs : gangolfRevision()),
+  });
+  typeBody(env.view, "My prompt, edited.");
+  await settleValidation(env);
+  await publishNow(env);
+  await later();
+  return { env, theirs, moved };
+}
+
+test("a clash left unsettled survives a second reapply after the loop moved again and is offered again", async () => {
+  const { env, theirs } = await clashed();
+  assert.equal(env.store.load(3).conflicts.length, 1);
+  const newest = gangolfRevision();
+  newest.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = "Their prompt.";
+  newest.blueprint.maxVisits = 77;
+  newest.process = { id: 15, name: "r4", hash: "sha256:newest" };
+  const again = loopRead(15, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: false }, { revision: 15, name: "r4", basedOn: 14, createdAt: "2026-12-05T10:00:00Z", current: true }]);
+  const client = { ...env.client, loop: async () => again, process: async (id) => (id === 15 ? newest : id === 14 ? theirs : gangolfRevision()) };
+  const view = await editorView({ ...env.context, client }, { name: "edit", id: "3", select: "assessment_template" });
+  await later();
+  assert.match(text(banner(view, "stale")), /no longer its current revision/);
+  button(view, "Reapply my changes onto the current revision").click();
+  await later();
+  const stored = env.store.load(3);
+  assert.equal(stored.base.id, 15);
+  assert.equal(stored.working.maxVisits, 77, "their unrelated change came along");
+  assert.equal(stored.conflicts.length, 1, "the clash did not vanish");
+  assert.equal(stored.conflicts[0].mine.body, "My prompt, edited.");
+  assert.match(text(view), /Changes that clash \(1\)/);
+  assert.match(text(byId(view, "publish-reason")), /Settle every clash/);
+  button(view, "Keep mine").click();
+  assert.equal(env.store.load(3).working.nodes.find((n) => n.symbol === "assessment_template").body, "My prompt, edited.");
+});
+
+test("a draft whose only change clashes with an empty note stays a draft, is resumed with its clash and names it on discard", async () => {
+  const { env } = await clashed();
+  const stored = env.store.load(3);
+  assert.equal(stored.note, "");
+  assert.equal(stored.conflicts.length, 1);
+  assert.equal(stored.working.nodes.find((n) => n.symbol === "assessment_template").body, "Their prompt.", "nothing differs from the base any more");
+  const page = await loopView({ client: env.client, fail: () => {}, store: env.store }, { name: "loop", id: "3" });
+  assert.match(text(page), /Unsaved draft based on r3/);
+  assert.match(text(page), /1 change\./);
+  const view = await editorView({ ...env.context, client: { ...env.client, loop: async () => conflictOver().moved } }, { name: "edit", id: "3", select: "" });
+  await later();
+  assert.match(text(view), /Changes that clash \(1\)/);
+  button(view, "Discard draft").click();
+  assert.match(text(view), /You will lose 1 change\./);
+});
+
+async function leftAndBack(whenLeft) {
+  const { theirs, moved } = conflictOver();
+  let alive = true;
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const reads = [];
+  const env = await open({
+    live: () => alive,
+    publish: async () => {
+      if (whenLeft === "publish") await gate;
+      throw new ApiError("conflict", 409, "revision_conflict", "moved", { current: 14 });
+    },
+    loopRead: (state) => (state.publishes.length > 0 ? moved : loopRead()),
+    process: async (id) => {
+      reads.push(id);
+      if (id === 14 && whenLeft === "reapply") await gate;
+      return id === 14 ? theirs : gangolfRevision();
+    },
+  });
+  typeBody(env.view, "First view.");
+  await settleValidation(env);
+  await publishNow(env);
+  alive = false;
+  const second = await editorView({ ...env.context, live: () => true }, { name: "edit", id: "3", select: "assessment_template" });
+  await later();
+  typeBody(second, "Second view.");
+  release();
+  await later();
+  return { env, reads };
+}
+
+const bodyOf = (draft) => draft.working.nodes.find((n) => n.symbol === "assessment_template").body;
+
+test("a 409 answered after the user left and came back does not reapply or overwrite the newer view's draft", async () => {
+  const { env, reads } = await leftAndBack("publish");
+  assert.equal(env.state.publishes.length, 1, "the request was out");
+  const stored = env.store.load(3);
+  assert.equal(stored.base.id, 12, "no reapply was stored by the view that was left");
+  assert.equal(stored.conflicts.length, 0);
+  assert.equal(bodyOf(stored), "Second view.");
+  assert.equal(reads.includes(14), false, "the left view did not even read the new revision");
+});
+
+test("a reapply still reading when the user left and came back does not overwrite the newer view's draft", async () => {
+  const { env, reads } = await leftAndBack("reapply");
+  assert.equal(reads.includes(14), true, "the reapply was under way");
+  const stored = env.store.load(3);
+  assert.equal(stored.base.id, 12);
+  assert.equal(stored.conflicts.length, 0);
+  assert.equal(bodyOf(stored), "Second view.");
 });

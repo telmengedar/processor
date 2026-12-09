@@ -140,6 +140,48 @@ test("a reapply takes the side that changed, agrees on equal changes and lists a
   assert.deepEqual(same.conflicts, []);
 });
 
+test("a clash the user has not settled survives the next reapply and is still offered, however the loop moved", () => {
+  const base = small();
+  const mine = withBody(base, "t", "mine");
+  const first = reapply(base, mine, withBody(base, "t", "theirs"));
+  assert.equal(first.conflicts.length, 1);
+  const moved = withField(withBody(base, "t", "theirs"), "maxVisits", 9);
+  const second = reapply(withBody(base, "t", "theirs"), first.merged, moved, first.conflicts);
+  assert.equal(second.conflicts.length, 1);
+  assert.equal(second.conflicts[0].mine, first.conflicts[0].mine, "the user's side is kept");
+  assert.equal(second.conflicts[0].theirs.body, "theirs");
+  assert.equal(second.conflicts[0].choice, null);
+  assert.equal(second.merged.maxVisits, 9);
+  assert.equal(settle(second.merged, second.conflicts[0], "mine").nodes.find((n) => n.symbol === "t").body, "mine");
+  const changedAgain = reapply(withBody(base, "t", "theirs"), first.merged, withBody(base, "t", "theirs again"), first.conflicts);
+  assert.equal(changedAgain.conflicts[0].theirs.body, "theirs again");
+  assert.equal(changedAgain.merged.nodes.find((n) => n.symbol === "t").body, "theirs again");
+  const dropped = reapply(withBody(base, "t", "theirs"), first.merged, withBody(base, "t", "mine"), first.conflicts);
+  assert.deepEqual(dropped.conflicts, [], "when the new revision agrees with the user there is nothing to choose");
+  assert.equal(dropped.merged.nodes.find((n) => n.symbol === "t").body, "mine");
+  const reverted = reapply(withBody(base, "t", "theirs"), first.merged, base, first.conflicts);
+  assert.equal(reverted.conflicts.length, 1, "a new revision that went back to the original is still not the user's choice");
+  const forgotten = reapply(withBody(base, "t", "theirs"), first.merged, moved);
+  assert.deepEqual(forgotten.conflicts, [], "without the carried clash the user's side would be gone");
+});
+
+test("a carried clash over a node the user added or a field they removed keeps both shapes", () => {
+  const base = small();
+  const added = cloneBlueprint(base);
+  added.nodes.push({ symbol: "u", type: "process-prompt-template", name: "u", body: "added by me" });
+  const theirs = cloneBlueprint(base);
+  theirs.nodes.push({ symbol: "u", type: "process-prompt-template", name: "u", body: "added by them" });
+  const first = reapply(base, added, theirs);
+  const second = reapply(theirs, first.merged, withField(theirs, "maxVisits", 9), first.conflicts);
+  assert.deepEqual(second.conflicts.map((c) => [c.kind, c.key, c.baseAbsent, c.mineAbsent, c.theirsAbsent]), [["node", "u", true, false, false]]);
+  const removed = withField(base, "maxVisits", undefined);
+  const firstField = reapply(base, removed, withField(base, "maxVisits", 6));
+  assert.equal(firstField.conflicts[0].mineAbsent, true);
+  const secondField = reapply(withField(base, "maxVisits", 6), firstField.merged, withField(base, "maxVisits", 8), firstField.conflicts);
+  assert.deepEqual(secondField.conflicts.map((c) => [c.key, c.mineAbsent, c.theirs]), [["maxVisits", true, 8]]);
+  assert.equal(settle(secondField.merged, secondField.conflicts[0], "mine").maxVisits, undefined);
+});
+
 test("a node removed on one side and edited on the other clashes instead of vanishing", () => {
   const base = small();
   const mine = withBody(base, "t", "mine");
@@ -219,11 +261,17 @@ test("only a loadable version 2 revision may be edited", () => {
   assert.match(editability({ integrity: { status: "loadable" } }).reason, /does not load/);
 });
 
-test("a lost publish is recognised by a new revision built on the draft's base", () => {
-  const draft = { base: { id: 12 }, known: [11, 12] };
-  const loop = { history: [{ revision: 11 }, { revision: 12 }, { revision: 13, basedOn: 12 }, { revision: 14, basedOn: 99 }] };
-  assert.equal(landedRevision(loop, draft).revision, 13);
-  assert.equal(landedRevision({ history: [{ revision: 12 }] }, draft), null);
+test("a lost publish is the revision built on the draft's base, new to the draft and created no earlier than the attempt", () => {
+  const draft = { base: { id: 12 }, known: [11, 12], outcomeUnknown: { at: "2026-12-09T10:00:05.400Z" } };
+  const entry = (revision, basedOn, createdAt) => ({ revision, basedOn, createdAt });
+  const landed = (...entries) => landedRevision({ history: [entry(11), entry(12, 11), ...entries] }, draft);
+  assert.equal(landed(entry(13, 12, "2026-12-09T10:00:07Z")).revision, 13);
+  assert.equal(landed(entry(13, 12, "2026-12-09T10:00:05Z")).revision, 13, "a stamp is whole seconds, so the attempt second counts");
+  assert.equal(landed(entry(13, 12, "2026-12-09T10:00:04Z")), null, "published before the attempt, by someone else");
+  assert.equal(landed(entry(13, 99, "2026-12-09T10:00:07Z")), null, "built on another base");
+  assert.equal(landed(entry(13, 12, "2026-12-09T10:00:07Z"), entry(14, 12, "2026-12-09T10:00:09Z")).revision, 13, "the first one after the attempt");
+  assert.equal(landedRevision({ history: [entry(11), entry(12, 11), entry(13, 12, "2026-12-09T10:00:07Z")] }, { ...draft, known: [11, 12, 13] }), null, "already in the history the draft knew");
+  assert.equal(landedRevision({ history: [entry(13, 12, "2026-12-09T10:00:07Z")] }, { ...draft, outcomeUnknown: null }), null, "no attempt, no outcome to find");
 });
 
 test("each publish failure says the draft is kept and names the node ids it leaves behind", () => {
@@ -249,6 +297,48 @@ test("a draft survives a reload through session storage and is gone after clear"
   store.clear(3);
   assert.equal(createDraftStore(storage).load(3), null);
   assert.equal(storage.data.size, 0);
+});
+
+test("a load never returns a copy older than the newest one saved in this page, even when a later write was refused", () => {
+  const data = new Map();
+  let writes = 0;
+  const storage = { length: 0, key: () => null, getItem: (k) => (data.has(k) ? data.get(k) : null), removeItem: (k) => data.delete(k), setItem: (k, v) => { writes += 1; if (writes > 1) throw new Error("quota"); data.set(k, v); } };
+  const store = createDraftStore(storage);
+  const draft = newDraft({ id: 3, name: "L", current: { id: 12 }, history: [] }, gangolfRevision());
+  draft.note = "first";
+  assert.equal(store.save(draft), true);
+  draft.note = "second, and longer";
+  assert.equal(store.save(draft), false);
+  assert.equal(data.size, 1, "the stored copy is the older one");
+  assert.equal(store.load(3).note, "second, and longer");
+  assert.equal(store.all()[0].note, "second, and longer");
+  assert.equal(createDraftStore(storage).load(3).note, "first", "only a reload falls back to what was stored");
+});
+
+test("a draft cleared while the storage refuses the removal is not served again from the stored copy", () => {
+  const data = new Map();
+  const storage = { length: 0, key: () => null, getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, v), removeItem: () => { throw new Error("blocked"); } };
+  const store = createDraftStore(storage);
+  const draft = newDraft({ id: 3, name: "L", current: { id: 12 }, history: [] }, gangolfRevision());
+  draft.note = "gone";
+  store.save(draft);
+  store.clear(3);
+  assert.equal(store.load(3), null);
+  draft.note = "again";
+  store.save(draft);
+  assert.equal(store.load(3).note, "again");
+});
+
+test("a draft whose every change clashes holds work, and a discard counts the clashes it would lose", () => {
+  const draft = newDraft({ id: 3, name: "L", current: { id: 12 }, history: [] }, gangolfRevision());
+  assert.equal(hasWork(draft), false);
+  const clash = { kind: "node", key: "t", label: "node t", base: null, mine: null, theirs: null, mineAbsent: false, theirsAbsent: false, choice: null };
+  draft.conflicts = [clash, { ...clash, key: "u", choice: "mine" }];
+  assert.equal(hasWork(draft), true);
+  assert.equal(changeCount(draft), 1, "only the open clash is counted here; a settled one shows up as a change against the base");
+  const store = createDraftStore(memoryStorage());
+  store.save(draft);
+  assert.equal(store.anyWork(), true);
 });
 
 test("a refused write reports it and the draft is still served from memory", () => {

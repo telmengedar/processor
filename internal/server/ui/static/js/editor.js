@@ -422,6 +422,7 @@ export async function editorView(context, route) {
     state.confirming = false;
     state.failure = null;
     const sent = draft;
+    const attemptedAt = new Date().toISOString();
     draw();
     try {
       await client.publish(loopId, { baseRevision: sent.base.id, blueprint: sent.working, note: sent.note });
@@ -430,15 +431,16 @@ export async function editorView(context, route) {
       if (alive()) window.location.hash = loopHash(loopId);
     } catch (error) {
       state.busy = "";
-      await publishFailed(error);
+      await publishFailed(error, attemptedAt);
     }
   }
 
-  async function publishFailed(error) {
+  async function publishFailed(error, attemptedAt) {
     if (isKind(error, "unauthorized")) {
       fail(error);
       return;
     }
+    if (!alive()) return;
     if (isKind(error, "conflict")) {
       state.stale = "moved";
       state.notice = null;
@@ -449,7 +451,7 @@ export async function editorView(context, route) {
       state.validation = { generation: state.generation, result: { valid: false, lint: error.body.lint || [], warnings: error.body.warnings || [], error: error.body.error } };
       state.failure = { text: "The server refused the draft as not valid. The findings are shown below; your draft is kept.", allocated: [] };
     } else if (isKind(error, "network") || (error instanceof ApiError && error.status === 0)) {
-      draft.outcomeUnknown = { at: new Date().toISOString() };
+      draft.outcomeUnknown = { at: attemptedAt };
       persist();
       state.failure = null;
       draw();
@@ -489,6 +491,10 @@ export async function editorView(context, route) {
     try {
       const fresh = await client.loop(loopId);
       const revision = await client.process(fresh.current.id);
+      if (!alive()) {
+        state.busy = "";
+        return;
+      }
       const ability = editability(revision);
       if (!ability.allowed) {
         state.busy = "";
@@ -497,7 +503,7 @@ export async function editorView(context, route) {
         draw("failure");
         return;
       }
-      const { merged, conflicts } = reapply(draft.base.blueprint, draft.working, revision.blueprint);
+      const { merged, conflicts } = reapply(draft.base.blueprint, draft.working, revision.blueprint, draft.conflicts.filter((c) => !c.choice));
       draft = { ...draft, loopName: fresh.name || draft.loopName, base: { id: fresh.current.id, name: revision.process.name || "", hash: revision.process.hash || "", blueprint: JSON.parse(JSON.stringify(revision.blueprint)) }, working: merged, conflicts, known: revisionIds(fresh), outcomeUnknown: null };
       state.loop = fresh;
       state.stale = null;

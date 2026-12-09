@@ -29,8 +29,7 @@ function chip(member, role, mapped, select) {
 
 /**
  * The editable detail panel of one node: its findings, the steps and members it uses, its transitions with controls, and its body in a text area.
- * The symbol, the node type and the name are shown but fixed.
- * Typing updates the draft through the handlers and never rebuilds the panel, so focus stays where it is.
+ * The symbol, the node type and the name are shown but fixed; typing updates the draft through the handlers without rebuilding the panel.
  * @param options The panel inputs.
  * @param options.entry The model entry of the node.
  * @param options.model The model derived from the working blueprint.

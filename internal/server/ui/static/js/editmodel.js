@@ -54,12 +54,15 @@ export function newDraft(loop, revision) {
 }
 
 /**
- * Finds the revision a lost publish probably created: one built on the draft's base that the history did not list before the attempt.
+ * Finds the revision a lost publish probably created: one built on the draft's base, new since the draft was read and created no earlier than the attempt.
  * @param loop The loop read again after the attempt.
- * @param draft The draft that was published.
+ * @param draft The draft that was published, with the time of the attempt in outcomeUnknown.
  */
 export function landedRevision(loop, draft) {
-  return (loop.history || []).find((entry) => entry.basedOn === draft.base.id && !draft.known.includes(entry.revision)) || null;
+  const attempt = Date.parse(draft.outcomeUnknown && draft.outcomeUnknown.at);
+  if (Number.isNaN(attempt)) return null;
+  const since = Math.floor(attempt / 1000) * 1000;
+  return (loop.history || []).find((entry) => entry.basedOn === draft.base.id && !draft.known.includes(entry.revision) && Date.parse(entry.createdAt) >= since) || null;
 }
 
 /**

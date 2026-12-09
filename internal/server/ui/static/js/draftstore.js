@@ -1,4 +1,4 @@
-import { changeSet, sameValue } from "./draftmodel.js";
+import { changeSet, cloneBlueprint, sameValue } from "./draftmodel.js";
 
 const PREFIX = "processor.draft.";
 
@@ -12,11 +12,11 @@ export function hasWork(draft) {
 }
 
 /**
- * Counts the changes of a draft against its base.
+ * Counts what a discard would lose: changes against the base, texts not yet valid and clashes still waiting for a choice.
  * @param draft The draft record.
  */
 export function changeCount(draft) {
-  return changeSet(draft.base.blueprint, draft.working).length + Object.keys(draft.invalid).length;
+  return changeSet(draft.base.blueprint, draft.working).length + Object.keys(draft.invalid).length + draft.conflicts.filter((c) => !c.choice).length;
 }
 
 function shaped(value) {
@@ -30,8 +30,24 @@ function shaped(value) {
  */
 export function createDraftStore(storage) {
   const memory = new Map();
+  const removalFailed = new Set();
+
+  function storedIds() {
+    const ids = [];
+    try {
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (key && key.startsWith(PREFIX) && /^\d+$/.test(key.slice(PREFIX.length))) ids.push(Number(key.slice(PREFIX.length)));
+      }
+    } catch {
+      return ids;
+    }
+    return ids;
+  }
 
   function read(loopId) {
+    if (memory.has(loopId)) return cloneBlueprint(memory.get(loopId));
+    if (removalFailed.has(loopId)) return null;
     try {
       const raw = storage.getItem(`${PREFIX}${loopId}`);
       if (raw) {
@@ -39,9 +55,9 @@ export function createDraftStore(storage) {
         if (shaped(found)) return found;
       }
     } catch {
-      return memory.get(loopId) || null;
+      return null;
     }
-    return memory.get(loopId) || null;
+    return null;
   }
 
   return {
@@ -49,7 +65,8 @@ export function createDraftStore(storage) {
       return read(Number(loopId));
     },
     save(draft) {
-      memory.set(draft.loopId, draft);
+      memory.set(draft.loopId, cloneBlueprint(draft));
+      removalFailed.delete(draft.loopId);
       try {
         storage.setItem(`${PREFIX}${draft.loopId}`, JSON.stringify({ v: 1, ...draft }));
       } catch {
@@ -62,20 +79,11 @@ export function createDraftStore(storage) {
       try {
         storage.removeItem(`${PREFIX}${Number(loopId)}`);
       } catch {
-        return;
+        removalFailed.add(Number(loopId));
       }
     },
     all() {
-      const ids = new Set(memory.keys());
-      try {
-        for (let i = 0; i < storage.length; i += 1) {
-          const key = storage.key(i);
-          if (key && key.startsWith(PREFIX) && /^\d+$/.test(key.slice(PREFIX.length))) ids.add(Number(key.slice(PREFIX.length)));
-        }
-      } catch {
-        return [...ids].map((id) => memory.get(id)).filter(Boolean);
-      }
-      return [...ids].map(read).filter(Boolean);
+      return [...new Set([...memory.keys(), ...storedIds()])].map(read).filter(Boolean);
     },
     anyWork() {
       return this.all().some(hasWork);
