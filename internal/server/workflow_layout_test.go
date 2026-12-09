@@ -7,6 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/telmengedar/processor/internal/process"
+	"github.com/telmengedar/processor/internal/workflow"
 )
 
 func layoutRevision(t *testing.T, h http.Handler) (string, string) {
@@ -146,5 +149,60 @@ func TestPuttingALayoutOnARevisionThatDoesNotLoadAnswers422InvalidRequest(t *tes
 	response := putLayout(h, strconv.FormatInt(created.Revision.ID, 10), `{"positions":{"attempt":{"x":1,"y":1}}}`)
 	if response.Code != http.StatusUnprocessableEntity || errorCode(t, response) != "invalid_request" {
 		t.Fatalf("%d %s", response.Code, response.Body.String())
+	}
+}
+
+func blueprintWithPosition(t *testing.T, position string) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(process.WorkflowRetryExample())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var blueprint map[string]any
+	if err := json.Unmarshal(raw, &blueprint); err != nil {
+		t.Fatal(err)
+	}
+	blueprint["nodes"].([]any)[0].(map[string]any)["position"] = json.RawMessage(position)
+	return blueprint
+}
+
+func TestABlueprintWithAnIncompletePositionIsRefusedByEveryRouteThatTakesOneAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	g := &loopsGraph{workflowGraph: newWorkflowGraph()}
+	h := loopsHandler(g)
+	created := createdLoop(t, h, "Chat")
+	nodes := len(g.nodes)
+	for name, position := range map[string]string{"empty": `{}`, "only an x": `{"x":5}`, "only a y": `{"y":5}`, "null coordinate": `{"x":null,"y":1}`} {
+		blueprint := blueprintWithPosition(t, position)
+		routes := map[string]*httptest.ResponseRecorder{
+			"validate": loopCall(h, "POST", "/workflow/validate", blueprint),
+			"create":   loopCall(h, "POST", "/workflow/loops", map[string]any{"name": "Other " + name, "blueprint": blueprint}),
+			"publish":  loopCall(h, "POST", loopPath(created.Loop.ID, "/revisions"), map[string]any{"baseRevision": created.Revision.ID, "blueprint": blueprint}),
+		}
+		for route, response := range routes {
+			if response.Code != http.StatusBadRequest || errorCode(t, response) != "invalid_request" {
+				t.Errorf("%s %s: %d %s", route, name, response.Code, response.Body.String())
+			}
+		}
+	}
+	if len(g.nodes) != nodes {
+		t.Fatalf("%d nodes became %d", nodes, len(g.nodes))
+	}
+}
+
+func TestABlueprintWhoseNodePositionIsNullIsPublishedUnplacedAndOneAtZeroZeroPlaced(t *testing.T) {
+	t.Parallel()
+	g := &loopsGraph{workflowGraph: newWorkflowGraph()}
+	h := loopsHandler(g)
+	for name, position := range map[string]string{"null": `null`, "zero": `{"x":0,"y":0}`} {
+		response := loopCall(h, "POST", "/workflow/loops", map[string]any{"name": "Loop " + name, "blueprint": blueprintWithPosition(t, position)})
+		var created workflow.Published
+		if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &created) != nil || created.Revision == nil {
+			t.Fatalf("%s: %d %s", name, response.Code, response.Body.String())
+		}
+		placed := nodePositions(t, h, strconv.FormatInt(created.Revision.ID, 10))
+		if want := map[string]int{"null": 0, "zero": 1}[name]; len(placed) != want {
+			t.Errorf("%s: %v", name, placed)
+		}
 	}
 }

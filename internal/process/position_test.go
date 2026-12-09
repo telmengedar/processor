@@ -56,3 +56,32 @@ func TestABlueprintNodeReadsAPositionFromItsXAndYKeys(t *testing.T) {
 		t.Fatalf("an unplaced node encodes %s %v", plain, err)
 	}
 }
+
+func TestAPositionThatLacksAnXOrAYOrNamesAnythingElseIsNotDecoded(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{
+		"empty object":    `{}`,
+		"only an x":       `{"x":5}`,
+		"only a y":        `{"y":5}`,
+		"null x":          `{"x":null,"y":1}`,
+		"unknown key":     `{"x":1,"y":1,"z":1}`,
+		"not an object":   `[1,2]`,
+		"text coordinate": `{"x":"1","y":1}`,
+	} {
+		var node process.DraftNode
+		if err := json.Unmarshal([]byte(`{"symbol":"s","position":`+text+`}`), &node); err == nil {
+			t.Errorf("%s decoded as %+v", name, node.Position)
+		}
+	}
+}
+
+func TestAPositionOfNullIsUnplacedAndAPositionAtZeroZeroIsPlaced(t *testing.T) {
+	t.Parallel()
+	var unplaced, placed process.DraftNode
+	if err := json.Unmarshal([]byte(`{"symbol":"s","position":null}`), &unplaced); err != nil || unplaced.Position != nil {
+		t.Fatalf("null decoded as %+v %v", unplaced.Position, err)
+	}
+	if err := json.Unmarshal([]byte(`{"symbol":"s","position":{"x":0,"y":0}}`), &placed); err != nil || placed.Position == nil || *placed.Position != (process.Position{}) {
+		t.Fatalf("0,0 decoded as %+v %v", placed.Position, err)
+	}
+}
