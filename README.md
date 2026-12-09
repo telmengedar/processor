@@ -31,7 +31,7 @@ identity and deployment evidence determine which revision is installed.
 editable Blueprint with a symbol-to-member map and an integrity verdict from the executor's own loader. The
 routes require `Authorization: Bearer` with the credential in `PROCESSOR_WORKFLOW_TOKEN` and answer `503` while
 it is unset; they never change a revision's content, and `/process-runs` and `/runs` are unaffected.
-The catalogue also states what a client may author: member types and their body kinds, reference rules with their counts, transition rules per step kind, field shapes with descriptions, step-kind descriptions, and for each binding source the fields, scripted steps and exception handler it is legal in, and for each builtin tool the tool-body fields it requires and forbids (`memory` is required on `memorize` and forbidden on every other builtin); `POST /workflow/validate` lints references and those tool fields from the same tables.
+The catalogue also states what a client may author: member types and their body kinds, reference rules with their counts, transition rules per step kind, field shapes with descriptions, step-kind descriptions, and for each binding source a one-sentence meaning and the fields, scripted steps and exception handler it is legal in, and for each builtin tool the tool-body fields it requires and forbids (`memory` is required on `memorize` and forbidden on every other builtin); `POST /workflow/validate` lints references and those tool fields from the same tables.
 A revision that belongs to a loop is read together with that loop's id, its predecessor revision and the revisions
 built on it (`loop`, `predecessor`, `successors`); the process list carries `loop` and `successors` per row and
 `GET /workflow/processes?loop=<id>` lists exactly one loop's revisions, newest first, as the same rows the unfiltered
@@ -43,7 +43,13 @@ not from the graph's `supersedes` or `revision` links; a revision outside every 
 `POST /workflow/validate` dry-runs a version 2 Blueprint through the same staged import and loader a publication
 would use, writing nothing: it answers whether the Blueprint is valid, the loader's error when it is not, lint
 findings that name the offending symbol, and warnings for tools that need a caller, run only in the operator scope
-or write to the graph.
+or write to the graph. Lint also flags a return step whose object output names an output the Blueprint does not declare
+(`undeclared_output`) or leaves one out (`missing_output`): the loader admits such a draft, and every run reaching the
+step fails with `invalid_output`. The answer carries `uses` whatever the verdict: `uses.inputs` maps each input name to
+the steps (by symbol, in node order) that select it through an `argument` binding in their input, output, exports or
+context values, and `uses.outputs` maps each output name to the return steps whose object output names it. Names the
+Blueprint no longer declares are listed too, so a renamed or removed declaration keeps its steps; a return output that is
+a binding rather than an object lists nothing.
 
 **Layout.** A revision's layout is where its members sit on the workflow canvas, kept in one `process-layout` node linked to the
 revision's root, never in the members themselves, so it changes no content, hash or edge, and the graph's own node placement has no effect on it.

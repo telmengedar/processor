@@ -773,3 +773,58 @@ func TestCatalogueAddsFactsWithoutChangingTheExistingOnes(t *testing.T) {
 		t.Errorf("the reference roles changed: %v", edges[1].Roles)
 	}
 }
+
+func TestEveryBindingSourceInEveryVersionHasAMeaning(t *testing.T) {
+	t.Parallel()
+	catalogue := workflow.NewCatalogue()
+	if len(catalogue.BindingSources) != len(catalogue.Versions) {
+		t.Fatalf("binding sources cover %d versions, want %d", len(catalogue.BindingSources), len(catalogue.Versions))
+	}
+	for version, sources := range catalogue.BindingSources {
+		if len(sources) == 0 {
+			t.Errorf("version %s has no binding sources", version)
+		}
+		for _, source := range sources {
+			if strings.TrimSpace(source.Meaning) == "" {
+				t.Errorf("version %s source %s has no meaning", version, source.Source)
+			}
+		}
+	}
+}
+
+func TestTheTransportMeaningNamesTheStepThatRanJustBefore(t *testing.T) {
+	t.Parallel()
+	for _, source := range workflow.NewCatalogue().BindingSources["2"] {
+		if source.Source == "transport" {
+			if !strings.Contains(source.Meaning, "the step that ran just before this one") {
+				t.Errorf("transport meaning is %q", source.Meaning)
+			}
+			return
+		}
+	}
+	t.Fatal("version 2 has no transport source")
+}
+
+func TestTheEncodedCatalogueCarriesAMeaningForEveryBindingSource(t *testing.T) {
+	t.Parallel()
+	raw, err := json.Marshal(workflow.NewCatalogue())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		BindingSources map[string][]map[string]any `json:"bindingSources"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if len(wire.BindingSources["2"]) == 0 {
+		t.Fatal("the wire carries no version 2 binding sources")
+	}
+	for version, sources := range wire.BindingSources {
+		for _, source := range sources {
+			if meaning, _ := source["meaning"].(string); strings.TrimSpace(meaning) == "" {
+				t.Errorf("version %s source %v has no meaning on the wire", version, source["source"])
+			}
+		}
+	}
+}

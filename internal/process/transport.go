@@ -35,58 +35,65 @@ func checkV2Binding(value any, inputs map[string]Declaration, exports bool) erro
 }
 
 func checkStepBinding(value any, inputs map[string]Declaration, exports, local, exception bool) error {
+	return walkBindings(value, func(binding map[string]any) error {
+		path, ok := binding["path"].(string)
+		if !ok || len(binding) != 2 {
+			return fmt.Errorf("invalid v2 binding")
+		}
+		if path != "" {
+			for _, key := range strings.Split(path, ".") {
+				if !pathKey.MatchString(key) {
+					return fmt.Errorf("invalid binding path")
+				}
+			}
+		}
+		switch binding["source"] {
+		case "argument":
+			if _, ok := inputs[argumentInput(path)]; !ok {
+				return fmt.Errorf("argument must select a declared parameter")
+			}
+		case "transport", "receipt":
+		case "exception":
+			if !exception {
+				return fmt.Errorf("exception source outside handler")
+			}
+		case "local":
+			if !exports || !local {
+				return fmt.Errorf("local source outside scripted exports")
+			}
+		case "result":
+			if !exports {
+				return fmt.Errorf("current result is available only in exports")
+			}
+		default:
+			return fmt.Errorf("unsupported v2 binding source")
+		}
+		return nil
+	})
+}
+
+func walkBindings(value any, visit func(binding map[string]any) error) error {
 	switch x := value.(type) {
 	case map[string]any:
-		if source, ok := x["source"]; ok {
-			path, ok := x["path"].(string)
-			if !ok || len(x) != 2 {
-				return fmt.Errorf("invalid v2 binding")
-			}
-			if path != "" {
-				for _, key := range strings.Split(path, ".") {
-					if !pathKey.MatchString(key) {
-						return fmt.Errorf("invalid binding path")
-					}
-				}
-			}
-			switch source {
-			case "argument":
-				first := strings.Split(path, ".")[0]
-				if _, ok := inputs[first]; !ok {
-					return fmt.Errorf("argument must select a declared parameter")
-				}
-			case "transport", "receipt":
-			case "exception":
-				if !exception {
-					return fmt.Errorf("exception source outside handler")
-				}
-			case "local":
-				if !exports || !local {
-					return fmt.Errorf("local source outside scripted exports")
-				}
-			case "result":
-				if !exports {
-					return fmt.Errorf("current result is available only in exports")
-				}
-			default:
-				return fmt.Errorf("unsupported v2 binding source")
-			}
-			return nil
+		if _, ok := x["source"]; ok {
+			return visit(x)
 		}
 		for _, v := range x {
-			if err := checkStepBinding(v, inputs, exports, local, exception); err != nil {
+			if err := walkBindings(v, visit); err != nil {
 				return err
 			}
 		}
 	case []any:
 		for _, v := range x {
-			if err := checkStepBinding(v, inputs, exports, local, exception); err != nil {
+			if err := walkBindings(v, visit); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
 }
+
+func argumentInput(path string) string { return strings.Split(path, ".")[0] }
 
 func (r *transportRuntime) resolve(value any, args map[string]any) (any, error) {
 	switch x := value.(type) {
