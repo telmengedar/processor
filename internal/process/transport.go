@@ -50,7 +50,7 @@ func checkStepBinding(value any, inputs map[string]Declaration, exports, local, 
 		switch binding["source"] {
 		case "argument":
 			if _, ok := inputs[argumentInput(path)]; !ok {
-				return fmt.Errorf("argument must select a declared parameter")
+				return declaredError{fmt.Errorf("argument must select a declared parameter"), argumentInput(path)}
 			}
 		case "transport", "receipt":
 		case "exception":
