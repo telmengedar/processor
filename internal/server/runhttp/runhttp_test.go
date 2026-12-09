@@ -3,6 +3,7 @@ package runhttp
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/telmengedar/processor/internal/process"
 )
@@ -30,5 +31,21 @@ func TestEveryRunErrorCodeMapsToItsStatus(t *testing.T) {
 	}
 	if got := Status(process.Response{Status: "completed"}); got != http.StatusOK {
 		t.Errorf("a run without an error answers %d", got)
+	}
+}
+
+func TestAnEngineWithoutARunBoundIsGivenTenMinutes(t *testing.T) {
+	t.Parallel()
+
+	if got := boundOf(&process.Engine{}); got != 10*time.Minute {
+		t.Fatalf("the run bound of an engine with no override = %v, want 10m", got)
+	}
+}
+
+func TestAnEngineRunBoundReplacesTheDefault(t *testing.T) {
+	t.Parallel()
+
+	if got := boundOf(&process.Engine{RunBound: time.Hour}); got != time.Hour {
+		t.Fatalf("the run bound of an engine configured for 1h = %v", got)
 	}
 }

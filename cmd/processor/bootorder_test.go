@@ -15,6 +15,9 @@ func TestConfigurationErrorsFailBeforeTheServiceTakesItsPort(t *testing.T) {
 		{"padded workflow token", map[string]string{"PROCESSOR_WORKFLOW_TOKEN": " secret "}, "PROCESSOR_WORKFLOW_TOKEN"},
 		{"non-numeric workflow root", map[string]string{"PROCESSOR_WORKFLOW_ROOT": "abc"}, "PROCESSOR_WORKFLOW_ROOT"},
 		{"non-positive workflow root", map[string]string{"PROCESSOR_WORKFLOW_ROOT": "0"}, "PROCESSOR_WORKFLOW_ROOT"},
+		{"unparsable run bound", map[string]string{"PROCESSOR_RUN_BOUND": "soon"}, "PROCESSOR_RUN_BOUND"},
+		{"non-positive model timeout", map[string]string{"PROCESSOR_MODEL_TIMEOUT": "0s"}, "PROCESSOR_MODEL_TIMEOUT"},
+		{"empty context bytes", map[string]string{"PROCESSOR_CONTEXT_BYTES": ""}, "PROCESSOR_CONTEXT_BYTES"},
 		{"operator profile without credential", map[string]string{"PROCESSOR_OPERATOR_PROFILE": "{}"}, "operator configuration unavailable"},
 	}
 	for _, tc := range cases {

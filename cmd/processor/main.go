@@ -82,7 +82,13 @@ func run(human io.Writer) int {
 		return 1
 	}
 
-	floors, sites, err := ports.Affordability(modelCfg.Protocol, declaredFloors, server.RunBound)
+	limits, err := boot.LoadLimits()
+	if err != nil {
+		logger.Error("boot configuration", "error", err)
+		return 1
+	}
+
+	floors, sites, err := ports.Affordability(modelCfg.Protocol, declaredFloors, server.RunBound, limits.ModelTimeout)
 	if err != nil {
 		logger.Error("boot configuration", "error", err)
 		return 1
@@ -134,7 +140,7 @@ func run(human io.Writer) int {
 	defer ln.Close()
 	sampling := loop.Sampling{Temperature: modelCfg.Temperature, TopP: modelCfg.TopP}
 
-	model, err := ports.Model(modelCfg, sampling)
+	model, err := ports.Model(modelCfg, sampling, limits.ModelTimeout)
 	if err != nil {
 		logger.Error("boot configuration", "error", err)
 		return 1
@@ -163,7 +169,7 @@ func run(human io.Writer) int {
 
 	fillPort.Start(ctx)
 
-	engine := &process.Engine{Graph: graph, Model: model.(completion.Model)}
+	engine := &process.Engine{Graph: graph, Model: model.(completion.Model), ContextBytes: limits.ContextBytes, RunBound: limits.RunBound}
 	if operatorEnabled {
 		engine.Operator, operatorErr = process.NewOperator(ctx, engine, graph, operatorProfile, operatorToken)
 		if operatorErr != nil {

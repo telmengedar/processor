@@ -462,3 +462,22 @@ func TestV2LoopsStopAtTheirFirstBindingExecutionCap(t *testing.T) {
 		})
 	}
 }
+
+func TestV2EngineContextBytesLetsTheTransportPassTheDefaultBound(t *testing.T) {
+	t.Parallel()
+	b := v2Blueprint(t)
+	draftBody(&b, "assess_situation")["exports"] = map[string]any{"large": strings.Repeat("x", 40000)}
+	g, _ := authored(t, b)
+	calls := 0
+	m := modelFunc(func(context.Context, completion.Request) (completion.Result, error) {
+		calls++
+		return completion.Result{Text: "brief"}, nil
+	})
+	r := (&process.Engine{Graph: g, Model: m, ContextBytes: 96 << 10}).Run(context.Background(), process.Request{Process: "Gangolf Chat v2", Arguments: map[string]any{"message": "hi", "persona": 90}})
+	if calls != 1 || len(r.Trace) <= 2 {
+		t.Fatalf("the run did not get past the step whose export the default bound refuses: calls=%d trace=%d error=%v", calls, len(r.Trace), r.Error)
+	}
+	if r.Error != nil && r.Error.Code == "transport_bound" {
+		t.Fatalf("a raised ContextBytes still refused the transport: %+v", r.Error)
+	}
+}

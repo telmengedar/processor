@@ -30,6 +30,14 @@ type transportRuntime struct {
 	fresh     []*receiptHandle
 	step      int64
 	visit     int
+	bound     int
+}
+
+func (r *transportRuntime) limit() int {
+	if r.bound > 0 {
+		return r.bound
+	}
+	return MaxContextBytes
 }
 
 func checkV2Binding(value any, inputs map[string]Declaration, exports bool) error {
@@ -249,7 +257,7 @@ func (r *transportRuntime) advance(exports any, args map[string]any, value any) 
 		}
 		data["receipts"] = items
 	}
-	if transportBytes(data) > MaxContextBytes {
+	if transportBytes(data) > r.limit() {
 		return failure("transport_bound", "outgoing transport exceeds byte bound")
 	}
 	r.data = data
