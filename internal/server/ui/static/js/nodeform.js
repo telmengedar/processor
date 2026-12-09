@@ -1,0 +1,161 @@
+import { EMPTY_HINT, fieldId, fieldKey, parseFieldText, pendingFieldsOf, sameValue } from "./draftmodel.js";
+import { h, mount } from "./dom.js";
+import { fieldError, setError, toolBadges } from "./parts.js";
+import { memoryNotAllowed, stepFieldPlan, toolFacts } from "./rules.js";
+
+const IDENTITY = new Set(["version", "key", "kind"]);
+const TOOL_OWN = new Set(["version", "name", "description", "builtin"]);
+
+function shown(body, invalid, symbol, skip) {
+  const names = Object.keys(body).filter((field) => !skip.has(field));
+  return [...names, ...pendingFieldsOf(invalid, symbol).filter((field) => !names.includes(field) && !skip.has(field))];
+}
+
+function fieldArea({ symbol, field, body, invalid, disabled, handlers, note, onType }) {
+  const pending = invalid[fieldKey(symbol, field)];
+  const text = pending !== undefined ? pending : JSON.stringify(body[field], null, 2);
+  const id = fieldId(field);
+  const typed = pending !== undefined && pending.trim() !== "";
+  const error = fieldError(`${id}-error`, typed ? parseFieldText(pending).error : "");
+  const hint = h("p", { class: "muted field-hint", id: `${id}-hint`, hidden: pending === undefined || typed }, EMPTY_HINT);
+  const area = h("textarea", {
+    id,
+    "data-focus": id,
+    class: "field-edit",
+    spellcheck: "false",
+    rows: String(Math.min(12, Math.max(3, text.split("\n").length))),
+    disabled,
+    "aria-describedby": `${id}-error ${id}-hint`,
+    oninput: () => {
+      setError(error, handlers.onNodeField(symbol, field, area.value));
+      hint.hidden = area.value.trim() !== "";
+      if (onType) onType(area.value);
+    },
+  });
+  area.value = text;
+  return h("div", { class: "field-area" }, h("label", { for: id }, field, note ? h("span", { class: "muted" }, ` ${note}`) : null), area, hint, error, h("button", { type: "button", disabled, "aria-label": `Remove field ${field}`, onclick: () => handlers.onFieldRemove(symbol, field) }, "Remove"));
+}
+
+function removedCard({ symbol, field, disabled, handlers }) {
+  const id = fieldId(field);
+  return h("div", { class: "field-area removed" }, h("span", { class: "label" }, field), h("p", { class: "muted" }, `The field ${field} was removed.`), h("button", { type: "button", id: `restore-${id}`, "data-focus": `restore-${id}`, disabled, onclick: () => handlers.onFieldRestore(symbol, field) }, `Restore ${field}`));
+}
+
+function addButtons(symbol, fields, disabled, handlers) {
+  if (fields.length === 0) return null;
+  return h("div", { class: "field-add" }, h("h4", {}, "Add field"), h("div", { class: "actions" }, ...fields.map((field) => h("button", { type: "button", disabled, "data-focus": `add-${fieldId(field)}`, onclick: () => handlers.onFieldAdd(symbol, field) }, `Add ${field}`))));
+}
+
+function section(title, hint, areas) {
+  if (areas.length === 0) return null;
+  return h("div", { class: "field-section" }, h("h4", {}, title), hint ? h("p", { class: "muted" }, hint) : null, ...areas);
+}
+
+/**
+ * The form of a step body built from the catalogue: the kind, every field the kind may carry with the required ones marked, and every other field the body holds.
+ * Nothing is added or dropped on its own: a field the kind does not allow stays under its own heading until the user removes it, and a removed field can be restored.
+ * @param options The inputs.
+ * @param options.entry The model entry of the step.
+ * @param options.catalogue The catalogue the server published.
+ * @param options.version The blueprint version.
+ * @param options.kinds The kind names to offer.
+ * @param options.invalid The pending texts that are not valid yet, by key.
+ * @param options.removed The fields removed from this step in this visit, by field name, that can still be restored.
+ * @param options.disabled Whether the controls are held.
+ * @param options.handlers The callbacks that change the draft.
+ */
+export function stepForm({ entry, catalogue, version, kinds, invalid, removed, disabled, handlers }) {
+  const { symbol, body } = entry;
+  const kind = typeof body.kind === "string" ? body.kind : "";
+  const plan = stepFieldPlan(catalogue, version, kind);
+  const area = (field, note) => fieldArea({ symbol, field, body, invalid, disabled, handlers, note });
+  const card = (field) => removedCard({ symbol, field, disabled, handlers });
+  const have = shown(body, invalid, symbol, IDENTITY);
+  const gone = [...removed.keys()].filter((field) => !have.includes(field));
+  const select = h("select", { id: "node-kind", "data-focus": "node-kind", disabled, onchange: () => handlers.onKind(symbol, select.value) }, ...[...(kinds.includes(kind) ? [] : [kind]), ...kinds].map((name) => h("option", { value: name, selected: name === kind }, name === "" ? "Choose a kind" : name)));
+  select.value = kind;
+  const inForm = plan.known ? have.filter((field) => plan.allowed.includes(field)) : [];
+  const blocked = plan.known ? have.filter((field) => plan.forbidden.includes(field)) : [];
+  const others = have.filter((field) => !inForm.includes(field) && !blocked.includes(field));
+  const rows = plan.allowed.flatMap((field) => {
+    if (inForm.includes(field)) return [area(field, plan.required.includes(field) ? "(required)" : "")];
+    if (gone.includes(field)) return [card(field)];
+    if (!plan.required.includes(field)) return [];
+    return [h("div", { class: "field-area missing" }, h("span", { class: "label" }, field, h("span", { class: "muted" }, " (required)")), h("p", { class: "muted" }, "Required, not set."), h("button", { type: "button", disabled, "data-focus": `add-${fieldId(field)}`, onclick: () => handlers.onFieldAdd(symbol, field) }, `Add ${field}`))];
+  });
+  const optional = plan.allowed.filter((field) => !plan.required.includes(field) && !inForm.includes(field) && !gone.includes(field));
+  return h(
+    "div",
+    { class: "node-form", role: "group", "aria-label": `Fields of step ${symbol}` },
+    h("p", { class: "muted" }, "Step key ", h("code", {}, symbol), ": fixed, it is the symbol above."),
+    h("div", { class: "form-row" }, h("label", { for: "node-kind" }, "Kind"), select),
+    section("Fields", plan.known ? "" : "This kind is not in the catalogue, so no field can be offered for it.", rows),
+    addButtons(symbol, optional, disabled, handlers),
+    section(`Not allowed for ${kind}`, "The loader rejects these fields for this kind. They stay until you remove them.", [...blocked.map((field) => area(field)), ...gone.filter((field) => plan.known && plan.forbidden.includes(field)).map(card)]),
+    section("Other fields", "The catalogue does not name these fields for any kind.", [...others.map((field) => area(field)), ...gone.filter((field) => !plan.known || !plan.named.includes(field)).map(card)]),
+  );
+}
+
+function builtinLabel(tool) {
+  const flags = [tool.effectful ? "effectful" : "", tool.needsCaller ? "needs caller" : "", tool.operatorOnly ? "operator only" : ""].filter(Boolean);
+  return flags.length > 0 ? `${tool.name} (${flags.join(", ")})` : tool.name;
+}
+
+function textRow(symbol, body, field, label, explanation, disabled, handlers) {
+  const id = fieldId(field);
+  const input = h("input", { type: "text", id, "data-focus": id, autocomplete: "off", spellcheck: "false", disabled, "aria-describedby": `${id}-explain`, oninput: () => handlers.onNodeText(symbol, field, input.value) });
+  input.value = typeof body[field] === "string" ? body[field] : "";
+  return h("div", { class: "form-row" }, h("label", { for: id }, label), input, h("p", { class: "muted field-hint", id: `${id}-explain` }, explanation));
+}
+
+/**
+ * The form of a tool body: the name the model sees and its description, the builtin it runs with its warning badges, and every other field the body holds.
+ * A field the chosen builtin cannot carry is shown under its own heading and stays until removed; a removed field can be restored.
+ * @param options The inputs.
+ * @param options.entry The model entry of the tool.
+ * @param options.catalogue The catalogue the server published.
+ * @param options.builtins The builtin tools the catalogue offers for the version.
+ * @param options.invalid The pending texts that are not valid yet, by key.
+ * @param options.removed The fields removed from this tool in this visit, by field name, that can still be restored.
+ * @param options.disabled Whether the controls are held.
+ * @param options.handlers The callbacks that change the draft.
+ */
+export function toolForm({ entry, catalogue, builtins, invalid, removed, disabled, handlers }) {
+  const { symbol, body } = entry;
+  const chosen = typeof body.builtin === "string" ? body.builtin : "";
+  const facts = toolFacts(catalogue, body);
+  const card = (field) => removedCard({ symbol, field, disabled, handlers });
+  const fillSlot = h("div", { class: "fill-slot" });
+  const fillFor = (matches) => (!facts || !facts.builtin.schema ? null : matches ? h("p", { class: "muted" }, `The schema is the one ${chosen} comes with.`) : h("div", { class: "tool-actions" }, h("button", { type: "button", disabled, onclick: () => handlers.onPublishedSchema(symbol) }, `Fill the schema from ${chosen}`)));
+  const sameAsBuiltin = (text) => {
+    const parsed = parseFieldText(text);
+    return parsed.ok && sameValue(parsed.value, facts.builtin.schema);
+  };
+  const area = (field) => fieldArea({ symbol, field, body, invalid, disabled, handlers, onType: field === "schema" && facts && facts.builtin.schema ? (text) => mount(fillSlot, fillFor(sameAsBuiltin(text))) : undefined });
+  const options = [...(chosen === "" ? [["", "Choose a builtin"]] : []), ...builtins.map((tool) => [tool.name, builtinLabel(tool)]), ...(chosen !== "" && !builtins.some((tool) => tool.name === chosen) ? [[chosen, `${chosen} (not offered here)`]] : [])];
+  const select = h("select", { id: "nf-builtin", "data-focus": "nf-builtin", disabled, onchange: () => handlers.onBuiltin(symbol, select.value) }, ...options.map(([value, text]) => h("option", { value, selected: value === chosen }, text)));
+  select.value = chosen;
+  const have = shown(body, invalid, symbol, TOOL_OWN);
+  const open = (field) => have.includes(field);
+  const gone = [...removed.keys()].filter((field) => !have.includes(field));
+  const slot = (field) => (open(field) ? area(field) : gone.includes(field) ? card(field) : null);
+  const memoryBlocked = open("memory") && memoryNotAllowed(catalogue, body);
+  const schemaPending = invalid[fieldKey(symbol, "schema")];
+  mount(fillSlot, fillFor(Boolean(facts && facts.builtin.schema && schemaPending === undefined && Object.hasOwn(body, "schema") && sameValue(body.schema, facts.builtin.schema))));
+  const extra = have.filter((field) => field !== "schema" && field !== "memory");
+  const absent = ["schema", "memory"].filter((field) => !open(field) && !gone.includes(field));
+  return h(
+    "div",
+    { class: "node-form", role: "group", "aria-label": `Fields of tool ${symbol}` },
+    textRow(symbol, body, "name", "Tool name", "The name the model uses to call this tool. It is not the member name shown above.", disabled, handlers),
+    textRow(symbol, body, "description", "Description", "What the model is told this tool does.", disabled, handlers),
+    h("div", { class: "form-row" }, h("label", { for: "nf-builtin" }, "Builtin"), select),
+    h("p", { class: "muted builtin-note" }, facts ? facts.description : chosen === "" ? "A version 2 tool needs a builtin." : "The catalogue does not list this builtin.", " ", ...toolBadges(facts)),
+    slot("schema"),
+    fillSlot,
+    memoryBlocked ? null : slot("memory"),
+    addButtons(symbol, absent, disabled, handlers),
+    section(`Not allowed for ${chosen}`, "This builtin cannot carry this field, and the loader rejects the draft while it stays. It stays until you remove it.", memoryBlocked ? [area("memory")] : []),
+    section("Other fields", "The catalogue does not describe these fields for a tool.", [...extra.map((field) => area(field)), ...gone.filter((field) => !TOOL_OWN.has(field) && field !== "schema" && field !== "memory").map(card)]),
+  );
+}

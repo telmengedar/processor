@@ -106,11 +106,14 @@ async function failure(response) {
 
 /**
  * Creates the API client. The token only ever travels in the Authorization header of same-origin /workflow/ requests.
+ * The catalogue is read once per page for the token in use: the token check, the editor and the read-only views share that answer, and a failed read is not kept.
  * @param options The client dependencies.
  * @param options.fetch The fetch function to send requests with.
  * @param options.tokenStore The store that holds the workflow token.
  */
 export function createClient({ fetch, tokenStore }) {
+  let held = null;
+
   async function request(path, query, token, write) {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query || {})) {
@@ -141,10 +144,18 @@ export function createClient({ fetch, tokenStore }) {
     async verify(token) {
       const catalogue = await request("catalogue", {}, token);
       if (!tokenStore.set(token)) throw new ApiError("storage", 0, "", "session storage is unavailable");
+      held = { token, answer: Promise.resolve(catalogue) };
       return catalogue;
     },
     catalogue() {
-      return request("catalogue", {}, tokenStore.get());
+      const token = tokenStore.get();
+      if (held && held.token === token) return held.answer;
+      const mine = { token, answer: request("catalogue", {}, token) };
+      held = mine;
+      mine.answer.catch(() => {
+        if (held === mine) held = null;
+      });
+      return mine.answer;
     },
     processes({ count = 50, cursor, prefix } = {}) {
       return request("processes", { count, continue: cursor, prefix }, tokenStore.get());

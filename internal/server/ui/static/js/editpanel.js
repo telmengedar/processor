@@ -1,7 +1,9 @@
-import { bodyToText, parseBody, parseMaxVisits, parseName, parseWhen, rowMode } from "./draftmodel.js";
+import { bodyMode, bodyToText, nodeHoldsPending, parseBody, parseMaxVisits, parseName, parseWhen, rowMode } from "./draftmodel.js";
 import { countText, countsOf, rowFindings } from "./findings.js";
 import { h, mount } from "./dom.js";
-import { definition } from "./parts.js";
+import { stepForm, toolForm } from "./nodeform.js";
+import { definition, fieldError, setError, toolBadges } from "./parts.js";
+import { builtinsOf, formOffered, stepKindNames, toolFacts } from "./rules.js";
 
 function findingItems(found) {
   return found.map((finding) => h("li", { class: finding.group === "lint" ? "finding lint" : "finding warning" }, h("strong", {}, finding.group === "lint" ? "Error " : "Warning "), h("code", {}, finding.code), `: ${finding.message}`));
@@ -12,21 +14,13 @@ function symbolFindings(mapped, symbol) {
   return found ? [...found.lint, ...found.warnings] : [];
 }
 
-function fieldError(id, text) {
-  return h("p", { class: "field-error", id, role: "alert", hidden: text === "" }, text);
-}
-
-function setError(element, text) {
-  element.textContent = text;
-  element.hidden = text === "";
-}
-
-function chip(member, role, mapped, edited, select) {
+function chip(member, role, mapped, edited, select, catalogue) {
   const counts = countsOf(mapped, member.symbol);
   const marks = countText(counts);
   const glyphs = [counts.lint > 0 ? `✕${counts.lint}` : "", counts.warnings > 0 ? `▲${counts.warnings}` : ""].filter(Boolean).join(" ");
-  const label = [`${role}: ${member.symbol}`, edited.has(member.symbol) ? "edited" : "", marks].filter(Boolean).join(", ");
-  return h("li", {}, h("button", { type: "button", "aria-pressed": "false", "aria-label": label, "data-symbol": member.symbol, onclick: () => select(member.symbol) }, `${role}: ${member.symbol}`, edited.has(member.symbol) ? h("span", { class: "chip-edited" }, " ✎ edited") : null, h("span", { class: "chip-mark", "aria-hidden": "true" }, glyphs)));
+  const facts = role === "tool" ? toolFacts(catalogue, member.body) : null;
+  const label = [`${role}: ${member.symbol}`, ...(facts ? facts.badges.map((badge) => badge.text) : []), edited.has(member.symbol) ? "edited" : "", marks].filter(Boolean).join(", ");
+  return h("li", {}, h("button", { type: "button", "aria-pressed": "false", "aria-label": label, "data-symbol": member.symbol, onclick: () => select(member.symbol) }, `${role}: ${member.symbol}`, ...toolBadges(facts), edited.has(member.symbol) ? h("span", { class: "chip-edited" }, " ✎ edited") : null, h("span", { class: "chip-mark", "aria-hidden": "true" }, glyphs)), facts ? h("span", { class: "chip-note muted" }, facts.description) : null);
 }
 
 const MODES = [
@@ -48,6 +42,10 @@ const MODES = [
  * @param options.edited Returns the symbols of the nodes whose definition or transitions differ from the base.
  * @param options.invalid The pending texts that are not valid yet, by key.
  * @param options.disabled Whether the controls are held, as while a publish is in flight.
+ * @param options.removed The fields removed from this node in this visit, by field name, that can still be restored.
+ * @param options.catalogue The catalogue the server published; steps and tools open as a form only when it describes them.
+ * @param options.version The blueprint version.
+ * @param options.mode The tab's choice of how steps and tools are edited, form or json.
  * @param options.handlers The callbacks that change the draft.
  * @param options.handlers.select Called with a symbol to select.
  * @param options.handlers.onBody Called with the symbol and the edited body text; returns the error text, empty when the text is valid.
@@ -57,8 +55,17 @@ const MODES = [
  * @param options.handlers.toClash Called with the index of a clash to move focus to it.
  * @param options.handlers.onAdd Called with the symbol to add a transition row.
  * @param options.handlers.onRemove Called with the symbol and the row index to remove.
+ * @param options.handlers.onMode Called with the mode the user switched to.
+ * @param options.handlers.onKind Called with the step symbol and the kind chosen.
+ * @param options.handlers.onNodeField Called with the symbol, a body field and its edited text; returns the error text, empty when valid.
+ * @param options.handlers.onNodeText Called with the symbol, a body field and the text of a plain text field.
+ * @param options.handlers.onFieldAdd Called with the symbol and a body field to open for input.
+ * @param options.handlers.onFieldRemove Called with the symbol and a body field to remove.
+ * @param options.handlers.onBuiltin Called with the tool symbol and the builtin chosen.
+ * @param options.handlers.onPublishedSchema Called with the tool symbol to fill its schema from the builtin.
+ * @param options.handlers.onFieldRestore Called with the symbol and a removed body field to bring back with its value.
  */
-export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, handlers }) {
+export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, removed, catalogue, version, mode, handlers }) {
   const symbol = entry.symbol;
   const own = h("ul", { class: "finding-list" });
   const rowSlots = [];
@@ -66,20 +73,30 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
   const editedTag = h("span");
   const refList = entry.isStep ? [["prompt", entry.prompts], ["tool", entry.tools], ["code", entry.codes]].flatMap(([role, list]) => list.map((member) => [member, role])) : [];
 
+  let modeButton = null;
+  let modeHint = null;
+
+  function refreshHold(pending) {
+    if (!modeButton) return;
+    const held = nodeHoldsPending(pending, symbol);
+    modeButton.disabled = disabled || held;
+    modeHint.textContent = held ? "Fix or clear the fields marked invalid first; the view cannot change while they hold text that is not valid." : "";
+  }
+
   function refreshFindings(next) {
     const found = symbolFindings(next, symbol);
     mount(editedTag, edited().has(symbol) ? h("span", { class: "badge warn lead" }, "✎ edited") : null);
-    mount(own, found.length === 0 ? h("li", { class: "muted" }, "No findings for this node.") : findingItems(found));
+    mount(own, found.length > 0 ? findingItems(found) : next.error ? h("li", { class: "muted" }, "The validator rejected the draft; the reason is in the banner \"The loader rejects this draft\".") : h("li", { class: "muted" }, "No findings for this node."));
     if (!entry.isStep) return;
-    mount(chipSlot, refList.map(([member, role]) => chip(member, role, next, edited(), handlers.select)));
+    mount(chipSlot, refList.map(([member, role]) => chip(member, role, next, edited(), handlers.select, catalogue)));
     const perRow = rowFindings(next, symbol, rows);
     rowSlots.forEach((slot, index) => mount(slot, perRow[index].map((finding) => h("span", {}, h("strong", {}, "Error "), `${finding.message}`))));
   }
 
   const parts = [
     h("h2", { tabindex: "-1" }, symbol, editedTag),
-    definition(["Type", entry.type], ["Name", entry.name], ["Kind", entry.isStep ? entry.kind : ""], symbol === model.entry ? ["Role", "entry"] : null, symbol === model.exception ? ["Role", "exception handler"] : null),
-    h("p", { class: "muted" }, "The symbol, the node type and the name are fixed in this editor."),
+    definition(["Type", entry.type], ["Member name", entry.name], ["Kind", entry.isStep ? entry.kind : ""], symbol === model.entry ? ["Role", "entry"] : null, symbol === model.exception ? ["Role", "exception handler"] : null),
+    h("p", { class: "muted" }, "The symbol, the node type and the member name are fixed in this editor."),
     clashes.length > 0 ? h("p", { class: "notice caution", role: "status" }, h("strong", {}, "Clash. "), "What you edit here clashes with the newer revision and stays open until you choose. ", h("button", { type: "button", class: "link", onclick: () => handlers.toClash(clashes[0]) }, "Go to the clash")) : null,
   ];
 
@@ -145,15 +162,31 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
     parts.push(h("h3", {}, "Used by"), users.length === 0 ? h("p", { class: "muted" }, "No step references this member.") : h("ul", { class: "chips-list" }, ...users.map((step) => h("li", {}, h("button", { type: "button", onclick: () => handlers.select(step.symbol) }, step.symbol)))));
   }
 
-  const pendingBody = invalid[`body:${symbol}`];
-  const bodyError = fieldError("body-error", pendingBody !== undefined ? parseBody(entry.body, pendingBody, entry.type).error || "" : "");
-  const body = h("textarea", { id: "body-edit", class: "body-edit", spellcheck: "false", rows: "12", disabled, "aria-describedby": "body-error", oninput: () => { setError(bodyError, handlers.onBody(symbol, body.value)); grow(body); } });
-  body.value = pendingBody !== undefined ? pendingBody : bodyToText(entry.body);
-  parts.push(h("h3", {}, entry.isStep ? "Step definition" : "Body"), h("label", { for: "body-edit", class: "sr-only" }, `Body of ${symbol}`), body, bodyError, h("h3", {}, "Findings"), own);
+  const offered = entry.body !== null && typeof entry.body === "object" && !Array.isArray(entry.body) && formOffered(catalogue, version, entry.type);
+  const shownMode = offered ? bodyMode(invalid, symbol, mode) : "json";
+  parts.push(h("h3", {}, entry.isStep ? "Step definition" : "Body"));
+  let body = null;
+  if (offered) {
+    const next = shownMode === "form" ? "json" : "form";
+    modeButton = h("button", { type: "button", id: "mode-switch", "data-focus": "mode-switch", "aria-describedby": "mode-hold", onclick: () => handlers.onMode(next) }, shownMode === "form" ? "Edit as JSON" : "Edit as form");
+    modeHint = h("p", { class: "muted", id: "mode-hold" });
+    refreshHold(invalid);
+    parts.push(h("div", { class: "mode-switch" }, modeButton, modeHint));
+  }
+  if (shownMode === "form") {
+    parts.push(entry.type === "process-step" ? stepForm({ entry, catalogue, version, kinds: stepKindNames(catalogue, version), invalid, removed, disabled, handlers }) : toolForm({ entry, catalogue, builtins: builtinsOf(catalogue, version), invalid, removed, disabled, handlers }));
+  } else {
+    const pendingBody = invalid[`body:${symbol}`];
+    const bodyError = fieldError("body-error", pendingBody !== undefined ? parseBody(entry.body, pendingBody, entry.type).error || "" : "");
+    body = h("textarea", { id: "body-edit", class: "body-edit", spellcheck: "false", rows: "12", disabled, "aria-describedby": "body-error", oninput: () => { setError(bodyError, handlers.onBody(symbol, body.value)); grow(body); } });
+    body.value = pendingBody !== undefined ? pendingBody : bodyToText(entry.body);
+    parts.push(h("label", { for: "body-edit", class: "sr-only" }, `Body of ${symbol}`), body, bodyError);
+  }
+  parts.push(h("h3", {}, "Findings"), own);
 
   const element = h("div", { class: "panel edit-panel", "aria-live": "polite" }, ...parts);
   refreshFindings(mapped);
-  return { element, refreshFindings, fit: () => grow(body) };
+  return { element, refreshFindings, refreshHold, fit: () => { if (body) grow(body); } };
 }
 
 function grow(area) {

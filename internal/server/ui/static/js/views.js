@@ -4,14 +4,15 @@ import { h } from "./dom.js";
 import { bodyText, formatTime, shortHash, transitionDetail } from "./format.js";
 import { renderGraph } from "./graph.js";
 import { layout } from "./layout.js";
-import { loopContext } from "./lineage.js";
-import { badge, definition } from "./parts.js";
+import { loopContext, loopIndex } from "./lineage.js";
+import { badge, definition, toolBadges } from "./parts.js";
 import { createPager } from "./pager.js";
 import { buildModel } from "./model.js";
 import { takenText, visitText } from "./overlay.js";
 import { runPicker } from "./runpicker.js";
 import { loopHash, processHash, runHash } from "./router.js";
 import { ordinalWord } from "./runmodel.js";
+import { toolFacts } from "./rules.js";
 
 const PAGE = 50;
 
@@ -79,6 +80,7 @@ export function errorView(error, subject, retry) {
  * @param context.fail Called with a failure that happens after the first page.
  */
 export async function processListView({ client, fail }) {
+  const loops = await loopIndex(client);
   const body = h("tbody");
   const table = h("table", {}, h("caption", { class: "sr-only" }, "Processes"), h("thead", {}, h("tr", {}, ...["Name", "Id", "Created", "Loop", ""].map((t) => h("th", { scope: "col" }, t)))), body);
   const status = h("p", { class: "muted", "aria-live": "polite" });
@@ -103,8 +105,8 @@ export async function processListView({ client, fail }) {
           h("td", {}, h("a", { href: processHash(p.id) }, p.name || `process ${p.id}`)),
           h("td", { class: "num" }, String(p.id)),
           h("td", {}, formatTime(p.created)),
-          h("td", {}, p.loop ? h("a", { href: loopHash(p.loop) }, `loop ${p.loop}`) : null),
-          h("td", {}, p.operatorManaged ? badge("operator-managed", "warn") : null, (p.successors || []).length ? badge("superseded", "") : null),
+          h("td", {}, ...loopCell(p, loops)),
+          h("td", {}, p.operatorManaged ? badge("operator-managed", "warn") : null),
         ),
       );
     }
@@ -143,6 +145,13 @@ export async function processListView({ client, fail }) {
 
   show(await pager.reset(""), true);
   return h("section", {}, h("h1", {}, "Processes"), h("p", { class: "muted" }, "Every published process revision, newest first."), form, status, table, more);
+}
+
+function loopCell(process, loops) {
+  if (!process.loop) return [];
+  const loop = loops.get(process.loop);
+  const link = h("a", { href: loopHash(process.loop) }, (loop && loop.name) || `loop ${process.loop}`);
+  return loop && loop.current.id === process.id ? [link, " ", badge("current", "ok")] : [link];
 }
 
 function declarations(map) {
@@ -217,8 +226,19 @@ function bodyBlock(entry) {
   return h("pre", { tabindex: "0", "aria-label": `Body of ${entry.symbol}` }, bodyText(entry.body));
 }
 
-function memberButton(member, role, select) {
-  return h("li", {}, h("button", { type: "button", "aria-pressed": "false", "data-symbol": member.symbol, onclick: () => select(member.symbol) }, `${role}: ${member.symbol}`));
+function memberButton(member, role, select, catalogue) {
+  const facts = role === "tool" ? toolFacts(catalogue, member.body) : null;
+  const label = [`${role}: ${member.symbol}`, ...(facts ? facts.badges.map((badge) => badge.text) : [])].join(", ");
+  return h("li", {}, h("button", { type: "button", "aria-pressed": "false", "aria-label": label, "data-symbol": member.symbol, onclick: () => select(member.symbol) }, `${role}: ${member.symbol}`, ...toolBadges(facts)), facts ? h("span", { class: "chip-note muted" }, facts.description) : null);
+}
+
+async function readCatalogue(client) {
+  try {
+    return await client.catalogue();
+  } catch (error) {
+    if (error instanceof ApiError && error.kind === "unauthorized") throw error;
+    return null;
+  }
 }
 
 function runVisits(run, entry) {
@@ -227,7 +247,7 @@ function runVisits(run, entry) {
   return [h("h3", {}, "In the shown run"), h("p", {}, `${entry.symbol} was ${visitText(ordinals)}.`), links.length > 0 ? h("ul", { class: "chips-list" }, ...links) : null];
 }
 
-function detail(model, symbol, select, run) {
+function detail(model, symbol, select, run, catalogue) {
   const entry = model.bySymbol.get(symbol);
   if (!entry) {
     return h("div", { class: "panel" }, h("h2", { tabindex: "-1" }, "Details"), h("p", { class: "muted" }, "Select a step or member to read its body, prompt template or tools."));
@@ -246,7 +266,7 @@ function detail(model, symbol, select, run) {
     ),
   ];
   if (entry.isStep) {
-    const refs = [...entry.prompts.map((m) => memberButton(m, "prompt", select)), ...entry.tools.map((m) => memberButton(m, "tool", select)), ...entry.codes.map((m) => memberButton(m, "code", select))];
+    const refs = [...entry.prompts.map((m) => memberButton(m, "prompt", select, catalogue)), ...entry.tools.map((m) => memberButton(m, "tool", select, catalogue)), ...entry.codes.map((m) => memberButton(m, "code", select, catalogue))];
     if (refs.length > 0) parts.push(h("h3", {}, "Uses"), h("ul", { class: "chips-list" }, ...refs));
     if (run) parts.push(...runVisits(run, entry));
     const out = model.outgoing.get(entry.symbol) || [];
@@ -299,6 +319,7 @@ export async function processView({ client, live, fail }, route) {
     return h("section", {}, head, adoption.panel, notLoadable(revision));
   }
 
+  const catalogue = await readCatalogue(client);
   const model = buildModel(revision);
   const placed = layout(model);
   const panel = h("div");
@@ -320,7 +341,7 @@ export async function processView({ client, live, fail }, route) {
     current = model.bySymbol.has(symbol) ? symbol : "";
     const entry = model.bySymbol.get(current);
     const users = usersOf(entry);
-    panel.replaceChildren(detail(model, current, (next) => choose(next, true), run));
+    panel.replaceChildren(detail(model, current, (next) => choose(next, true), run, catalogue));
     for (const button of listing.querySelectorAll("button[data-symbol]")) button.setAttribute("aria-pressed", button.dataset.symbol === current ? "true" : "false");
     if (remember) history.replaceState(null, "", processHash(route.id, current, { run: shown }));
     if (!drawn) return;

@@ -1,0 +1,251 @@
+{
+  "builtinTools": [
+    {
+      "description": "Read one memory node by id.",
+      "effectful": false,
+      "name": "read_node",
+      "needsCaller": false,
+      "operatorOnly": false,
+      "versions": [
+        1,
+        2
+      ]
+    },
+    {
+      "description": "Recall relevant memory for a query.",
+      "effectful": false,
+      "name": "recall",
+      "needsCaller": false,
+      "operatorOnly": false,
+      "versions": [
+        1,
+        2
+      ]
+    },
+    {
+      "description": "Select explicitly supplied data.",
+      "effectful": false,
+      "name": "select",
+      "needsCaller": false,
+      "operatorOnly": false,
+      "versions": [
+        1,
+        2
+      ]
+    },
+    {
+      "description": "Execute the preceding judgement's validated tool selection.",
+      "effectful": false,
+      "name": "execute_selected_tool",
+      "needsCaller": false,
+      "operatorOnly": false,
+      "versions": [
+        1,
+        2
+      ]
+    },
+    {
+      "description": "Recall relevant memory within a retained byte bound.",
+      "effectful": false,
+      "name": "recall_bounded",
+      "needsCaller": false,
+      "operatorOnly": false,
+      "versions": [
+        2
+      ]
+    },
+    {
+      "description": "Write a memory node under the authored root and anchor.",
+      "effectful": true,
+      "name": "memorize",
+      "needsCaller": false,
+      "operatorOnly": false,
+      "versions": [
+        2
+      ]
+    },
+    {
+      "description": "Ask the authenticated caller to clarify a task.",
+      "effectful": false,
+      "name": "ask",
+      "needsCaller": true,
+      "operatorOnly": false,
+      "schema": {
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "additionalProperties": false,
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "type": "object"
+      },
+      "versions": [
+        2
+      ]
+    },
+    {
+      "description": "Discover reusable processes inside the operator scope.",
+      "effectful": false,
+      "name": "find_process",
+      "needsCaller": false,
+      "operatorOnly": true,
+      "versions": [
+        2
+      ]
+    },
+    {
+      "description": "Publish a proposed process inside the operator scope.",
+      "effectful": false,
+      "name": "publish_process",
+      "needsCaller": false,
+      "operatorOnly": true,
+      "versions": [
+        2
+      ]
+    },
+    {
+      "description": "Run a pinned process inside the operator scope.",
+      "effectful": false,
+      "name": "call_process",
+      "needsCaller": false,
+      "operatorOnly": true,
+      "versions": [
+        2
+      ]
+    }
+  ],
+  "declarationTypes": [
+    "string",
+    "number",
+    "integer",
+    "boolean",
+    "object",
+    "array",
+    "nodeRef"
+  ],
+  "limits": {
+    "contextBytes": 32768,
+    "definitionBytes": 1048576,
+    "dispatches": 16,
+    "edges": 256,
+    "judgements": 8,
+    "maxVisitsHigh": 32,
+    "maxVisitsLow": 1,
+    "members": 128
+  },
+  "stepKinds": {
+    "1": [
+      {
+        "description": "Runs one tool and passes its result on.",
+        "forbidden": [
+          "prompt",
+          "output",
+          "tools",
+          "context",
+          "model",
+          "thinking",
+          "exports"
+        ],
+        "kind": "action",
+        "required": [
+          "tool"
+        ]
+      },
+      {
+        "description": "Asks the model to decide, optionally offering tools, and answers with the decision.",
+        "forbidden": [
+          "tool",
+          "output",
+          "model",
+          "thinking",
+          "exports"
+        ],
+        "kind": "judgement",
+        "required": [
+          "prompt"
+        ]
+      },
+      {
+        "description": "Ends the run and answers with the declared outputs.",
+        "forbidden": [
+          "tool",
+          "prompt",
+          "tools",
+          "input",
+          "context",
+          "model",
+          "thinking",
+          "exports"
+        ],
+        "kind": "return",
+        "required": [
+          "output"
+        ]
+      }
+    ],
+    "2": [
+      {
+        "description": "Runs the step's code member on its input and exports what the code returns.",
+        "forbidden": [
+          "tool",
+          "prompt",
+          "tools",
+          "context",
+          "output",
+          "model",
+          "thinking"
+        ],
+        "kind": "code",
+        "required": [
+          "input"
+        ]
+      },
+      {
+        "description": "Runs one tool and passes its result on.",
+        "forbidden": [
+          "tool",
+          "prompt",
+          "tools",
+          "context",
+          "output",
+          "model",
+          "thinking"
+        ],
+        "kind": "action",
+        "required": []
+      },
+      {
+        "description": "Asks the model to decide, optionally offering tools, and answers with the decision.",
+        "forbidden": [
+          "tool",
+          "prompt",
+          "tools",
+          "output"
+        ],
+        "kind": "judgement",
+        "required": []
+      },
+      {
+        "description": "Ends the run and answers with the declared outputs.",
+        "forbidden": [
+          "tool",
+          "prompt",
+          "tools",
+          "input",
+          "context",
+          "exports",
+          "model",
+          "thinking"
+        ],
+        "kind": "return",
+        "required": [
+          "output"
+        ]
+      }
+    ]
+  }
+}

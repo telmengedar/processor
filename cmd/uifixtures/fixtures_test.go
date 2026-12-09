@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -451,11 +452,11 @@ func TestFixtureServerSeedsLoopsNewestFirstWithACurrentRevisionBehindTheNewest(t
 
 	server := fixtureServer(t, options{token: "fixture"})
 	var list struct{ Loops []loopSummary }
-	if status := call(t, server, "fixture", "/workflow/loops", &list); status != http.StatusOK || len(list.Loops) != 3 {
-		t.Fatalf("loop list: status %d, %d loops, want 3", status, len(list.Loops))
+	if status := call(t, server, "fixture", "/workflow/loops", &list); status != http.StatusOK || len(list.Loops) != 4 {
+		t.Fatalf("loop list: status %d, %d loops, want 4", status, len(list.Loops))
 	}
-	names := []string{list.Loops[0].Name, list.Loops[1].Name, list.Loops[2].Name}
-	if strings.Join(names, "|") != "Gangolf chat|Retry counter|Python transformation" || list.Loops[0].Revisions != 3 || list.Loops[1].Revisions != 1 {
+	names := []string{list.Loops[0].Name, list.Loops[1].Name, list.Loops[2].Name, list.Loops[3].Name}
+	if strings.Join(names, "|") != "Gangolf chat|Retry counter|Python transformation|Forms showcase" || list.Loops[0].Revisions != 3 || list.Loops[1].Revisions != 1 {
 		t.Fatalf("loops %v with %d and %d revisions, want the seeded order and 3 and 1", names, list.Loops[0].Revisions, list.Loops[1].Revisions)
 	}
 	chat := loopNamed(t, server, "Gangolf chat")
@@ -668,8 +669,8 @@ func TestFixtureServerHoldsWorkflowAnswersBackButNotTheUIAndStillAppliesAnAbando
 	server := fixtureServer(t, options{token: "fixture", delay: delay})
 	start := time.Now()
 	var list struct{ Loops []loopSummary }
-	if status := call(t, server, "fixture", "/workflow/loops", &list); status != http.StatusOK || len(list.Loops) != 3 || time.Since(start) < delay {
-		t.Fatalf("the loop list answered %d with %d loops after %v, want 200 and 3 loops after at least %v", status, len(list.Loops), time.Since(start), delay)
+	if status := call(t, server, "fixture", "/workflow/loops", &list); status != http.StatusOK || len(list.Loops) != 4 || time.Since(start) < delay {
+		t.Fatalf("the loop list answered %d with %d loops after %v, want 200 and 4 loops after at least %v", status, len(list.Loops), time.Since(start), delay)
 	}
 	start = time.Now()
 	if status := call(t, server, "", "/ui/", nil); status != http.StatusOK || time.Since(start) >= delay {
@@ -751,5 +752,95 @@ func TestFixtureServerCarriesTheLoopLineageOnProcessReadsAndListRows(t *testing.
 	}
 	if rows != 3 || followed != 2 {
 		t.Fatalf("%d of 3 revisions listed and %d successor links, want 3 and 2", rows, followed)
+	}
+}
+
+func TestFixtureServerSeedsAFormsLoopWhoseToolsCarryEveryBadgeAndWhoseRevisionLoads(t *testing.T) {
+	t.Parallel()
+
+	server := fixtureServer(t, options{token: "fixture"})
+	forms := loopNamed(t, server, "Forms showcase")
+	var revision struct {
+		Integrity struct{ Status string }
+		Blueprint struct {
+			Nodes []struct {
+				Symbol string
+				Type   string
+				Body   json.RawMessage
+			}
+		}
+	}
+	if status := call(t, server, "fixture", "/workflow/processes/"+strconv.FormatInt(forms.Current.ID, 10), &revision); status != http.StatusOK || revision.Integrity.Status != "loadable" {
+		t.Fatalf("status %d, %q; want a loadable revision", status, revision.Integrity.Status)
+	}
+	builtins := map[string]bool{}
+	codeSteps, textMembers := 0, 0
+	for _, node := range revision.Blueprint.Nodes {
+		var body struct {
+			Builtin string
+			Kind    string
+		}
+		if node.Type == "process-tool" || node.Type == "process-step" {
+			if err := json.Unmarshal(node.Body, &body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if node.Type == "process-tool" {
+			builtins[body.Builtin] = true
+		}
+		if node.Type == "process-step" && body.Kind == "code" {
+			codeSteps++
+		}
+		if node.Type == "memory-root" || node.Type == "memory-anchor" || node.Type == "process-step-code" {
+			textMembers++
+		}
+	}
+	if !builtins["memorize"] || !builtins["ask"] || codeSteps != 1 || textMembers != 3 {
+		t.Fatalf("builtins %v, %d code steps, %d text members; want memorize and ask tools, one code step, and the root, anchor and step code", builtins, codeSteps, textMembers)
+	}
+}
+
+func TestTheUICatalogueFixtureEqualsWhatTheEngineServesForTheFieldsTheFormsRead(t *testing.T) {
+	t.Parallel()
+
+	served, err := json.Marshal(workflow.NewCatalogue())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var live map[string]any
+	if err := json.Unmarshal(served, &live); err != nil {
+		t.Fatal(err)
+	}
+	const path = "../../internal/server/ui/jstest/catalogue.json"
+	read := map[string]any{}
+	for _, name := range []string{"stepKinds", "builtinTools", "declarationTypes", "limits"} {
+		read[name] = live[name]
+	}
+	if os.Getenv("UIFIXTURES_UPDATE") != "" {
+		out, err := json.MarshalIndent(read, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(out, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture map[string]any
+	if err := json.Unmarshal(stored, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixture) != len(read) {
+		t.Fatalf("the fixture holds %d fields, want %d", len(fixture), len(read))
+	}
+	for name, want := range read {
+		wantJSON, _ := json.Marshal(want)
+		gotJSON, _ := json.Marshal(fixture[name])
+		if string(wantJSON) != string(gotJSON) {
+			t.Errorf("catalogue field %s differs from the engine: rerun with UIFIXTURES_UPDATE=1 to regenerate %s", name, path)
+		}
 	}
 }
