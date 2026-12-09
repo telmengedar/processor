@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
+	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
 )
 
@@ -93,9 +95,10 @@ type Revision struct {
 
 // Reader reads process revisions from the graph.
 type Reader struct {
-	Graph        process.Graph
-	Lister       ProcessLister
-	OperatorRoot int64
+	Graph         process.Graph
+	Lister        ProcessLister
+	OperatorRoots []int64
+	OperatorPins  []int64
 }
 
 // List returns one page of process nodes without loading them.
@@ -106,38 +109,57 @@ func (r *Reader) List(ctx context.Context, query ProcessQuery) (ProcessList, err
 	}
 	list := ProcessList{Processes: make([]ProcessSummary, 0, len(page.Rows)), Continue: page.Continue}
 	for _, row := range page.Rows {
-		list.Processes = append(list.Processes, ProcessSummary{ID: row.ID, Name: row.Name, Created: row.Created, OperatorManaged: r.managed(row.RootNodeID)})
+		list.Processes = append(list.Processes, ProcessSummary{ID: row.ID, Name: row.Name, Created: row.Created, OperatorManaged: r.managed(row.ID, row.RootNodeID)})
 	}
 	return list, nil
 }
 
-func (r *Reader) managed(root int64) bool { return r.OperatorRoot > 0 && root == r.OperatorRoot }
+func (r *Reader) managed(id, root int64) bool {
+	return root > 0 && slices.Contains(r.OperatorRoots, root) || slices.Contains(r.OperatorPins, id)
+}
 
-// Revision loads one process revision, exporting it when the loader accepts it and describing its members when it does not.
-func (r *Reader) Revision(ctx context.Context, id int64) (Revision, error) {
+// Check reads the identity, operator flag and integrity of one revision without exporting it.
+func (r *Reader) Check(ctx context.Context, id int64) (Revision, error) {
+	revision, _, _, err := r.load(ctx, id)
+	return revision, err
+}
+
+func (r *Reader) load(ctx context.Context, id int64) (Revision, loop.Anchor, *process.Snapshot, error) {
 	root, found, err := r.Graph.Node(ctx, id, nil)
 	if err != nil {
-		return Revision{}, ErrGraphUnavailable
+		return Revision{}, root, nil, ErrGraphUnavailable
 	}
 	if !found || root.Type != "process" {
-		return Revision{}, ErrNotFound
+		return Revision{}, root, nil, ErrNotFound
 	}
-	revision := Revision{Process: process.Identity{ID: id, Name: root.Name, Hash: process.Hash(root.Content)}, OperatorManaged: r.managed(root.RootNodeID)}
+	revision := Revision{Process: process.Identity{ID: id, Name: root.Name, Hash: process.Hash(root.Content)}, OperatorManaged: r.managed(id, root.RootNodeID)}
 	snapshot, err := process.Load(ctx, r.Graph, process.Request{ProcessID: id})
 	var failure *process.Error
 	if errors.As(err, &failure) && failure.Code != "graph_unavailable" {
 		revision.Integrity = Integrity{Status: statusNotLoadable, Code: failure.Code, Message: failure.Message}
-		return revision, r.describe(ctx, &revision, root.Content)
+		return revision, root, nil, nil
 	}
 	if err != nil {
-		return Revision{}, ErrGraphUnavailable
+		return Revision{}, root, nil, ErrGraphUnavailable
+	}
+	revision.Integrity = Integrity{Status: statusLoadable}
+	return revision, root, snapshot, nil
+}
+
+// Revision loads one process revision, exporting it when the loader accepts it and describing its members when it does not.
+func (r *Reader) Revision(ctx context.Context, id int64) (Revision, error) {
+	revision, root, snapshot, err := r.load(ctx, id)
+	if err != nil {
+		return Revision{}, err
+	}
+	if snapshot == nil {
+		return revision, r.describe(ctx, &revision, root.Content)
 	}
 	blueprint, provenance, err := process.Export(snapshot)
 	if err != nil {
 		return Revision{}, err
 	}
 	d := snapshot.Definition
-	revision.Integrity = Integrity{Status: statusLoadable}
 	revision.Version, revision.MaxVisits, revision.Inputs, revision.Outputs = d.Version, d.MaxVisits, d.Inputs, d.Outputs
 	revision.Blueprint, revision.Provenance = &blueprint, provenance
 	return revision, nil

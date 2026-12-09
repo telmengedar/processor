@@ -37,8 +37,14 @@ func (g *memGraph) Node(_ context.Context, id int64, _ loop.Filter) (loop.Anchor
 func (g *memGraph) Recall(context.Context, loop.RecallRequest) ([]loop.Candidate, error) {
 	return nil, nil
 }
-func (g *memGraph) FindNodes(context.Context, string, string) ([]loop.Anchor, error) {
-	return nil, nil
+func (g *memGraph) FindNodes(_ context.Context, name, nodeType string) ([]loop.Anchor, error) {
+	var found []loop.Anchor
+	for _, n := range g.nodes {
+		if n.Name == name && n.Type == nodeType {
+			found = append(found, n)
+		}
+	}
+	return found, nil
 }
 func (g *memGraph) Links(_ context.Context, id int64) ([]process.Edge, error) {
 	if g.failLinks {
@@ -91,7 +97,7 @@ func TestRevisionOfALoadableProcessCarriesBlueprintAndProvenance(t *testing.T) {
 	root := g.nodes[p.ProcessID]
 	root.RootNodeID = 77
 	g.nodes[p.ProcessID] = root
-	revision, err := (&workflow.Reader{Graph: g, Lister: g, OperatorRoot: 77}).Revision(context.Background(), p.ProcessID)
+	revision, err := (&workflow.Reader{Graph: g, Lister: g, OperatorRoots: []int64{77}}).Revision(context.Background(), p.ProcessID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +118,7 @@ func TestRevisionOfALoadableProcessCarriesBlueprintAndProvenance(t *testing.T) {
 		t.Fatalf("rootless revision with the operator disabled flagged managed: %+v %v", disabled, err)
 	}
 	g.nodes[p.ProcessID] = root
-	plain, err := (&workflow.Reader{Graph: g, Lister: g, OperatorRoot: 78}).Revision(context.Background(), p.ProcessID)
+	plain, err := (&workflow.Reader{Graph: g, Lister: g, OperatorRoots: []int64{78}}).Revision(context.Background(), p.ProcessID)
 	if err != nil || plain.OperatorManaged {
 		t.Fatalf("revision outside the operator root flagged managed: %+v %v", plain, err)
 	}
@@ -170,7 +176,7 @@ func TestListFlagsOperatorRootAndMapsGraphFailure(t *testing.T) {
 	next := 40
 	g := newMemGraph()
 	g.rows = workflow.ProcessPage{Rows: []workflow.ProcessRow{{ID: 5, Name: "Mine", Created: "2026-12-01T10:00:00", RootNodeID: 77}, {ID: 4, Name: "Other", RootNodeID: 12}, {ID: 3, Name: "Rootless"}}, Continue: &next}
-	list, err := (&workflow.Reader{Graph: g, Lister: g, OperatorRoot: 77}).List(context.Background(), workflow.ProcessQuery{Prefix: "M", Count: 3, Continue: 10})
+	list, err := (&workflow.Reader{Graph: g, Lister: g, OperatorRoots: []int64{77}}).List(context.Background(), workflow.ProcessQuery{Prefix: "M", Count: 3, Continue: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
