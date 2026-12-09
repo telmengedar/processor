@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/telmengedar/processor/internal/process"
+	"github.com/telmengedar/processor/internal/workflow"
 )
 
 func fixtureServer(t *testing.T, o options) *httptest.Server {
@@ -356,5 +359,220 @@ func TestFixtureServerNarrowsRunsByCreationWindowFromInclusiveToExclusive(t *tes
 	const first = "2026-12-01T10:10:00Z"
 	if before, at, after := count("&to="+first), count("&from="+first), count("&to=2026-12-01T10:10:01Z"); before != 0 || at != total || after != 1 {
 		t.Fatalf("to the creation time of the first run gave %d runs (want 0), from it %d (want %d), to a second after it %d (want 1)", before, at, total, after)
+	}
+}
+
+type loopSummary struct {
+	ID        int64
+	Name      string
+	Revisions int
+	Current   struct {
+		ID   int64
+		Name string
+	}
+}
+
+type loopView struct {
+	ID      int64
+	Name    string
+	Current struct {
+		ID   int64
+		Name string
+	}
+	Integrity struct{ Status string }
+	History   []struct {
+		Revision int64
+		Name     string
+		BasedOn  int64
+		Current  bool
+	}
+}
+
+type failure struct {
+	Error struct {
+		Code    string
+		Details struct{ Current int64 }
+	}
+}
+
+func send(t *testing.T, server *httptest.Server, method, path, body string, into any) int {
+	t.Helper()
+	request, err := http.NewRequest(method, server.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer fixture")
+	request.Header.Set("Content-Type", "application/json")
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if err := json.NewDecoder(response.Body).Decode(into); err != nil {
+		t.Fatal(err)
+	}
+	return response.StatusCode
+}
+
+func loopNamed(t *testing.T, server *httptest.Server, name string) loopView {
+	t.Helper()
+	var list struct{ Loops []loopSummary }
+	if status := call(t, server, "fixture", "/workflow/loops", &list); status != http.StatusOK {
+		t.Fatalf("loop list answered %d", status)
+	}
+	for _, l := range list.Loops {
+		if l.Name == name {
+			var view loopView
+			if status := call(t, server, "fixture", "/workflow/loops/"+strconv.FormatInt(l.ID, 10), &view); status != http.StatusOK {
+				t.Fatalf("loop %q answered %d", name, status)
+			}
+			return view
+		}
+	}
+	t.Fatalf("no loop named %q", name)
+	return loopView{}
+}
+
+func adopt(t *testing.T, server *httptest.Server, name string, revision int64) (int, failure) {
+	t.Helper()
+	var refused failure
+	status := send(t, server, http.MethodPost, "/workflow/loops", `{"name":"`+name+`","adopt":`+strconv.FormatInt(revision, 10)+`}`, &refused)
+	return status, refused
+}
+
+func TestFixtureServerSeedsLoopsNewestFirstWithACurrentRevisionBehindTheNewest(t *testing.T) {
+	t.Parallel()
+
+	server := fixtureServer(t, options{token: "fixture"})
+	var list struct{ Loops []loopSummary }
+	if status := call(t, server, "fixture", "/workflow/loops", &list); status != http.StatusOK || len(list.Loops) != 3 {
+		t.Fatalf("loop list: status %d, %d loops, want 3", status, len(list.Loops))
+	}
+	names := []string{list.Loops[0].Name, list.Loops[1].Name, list.Loops[2].Name}
+	if strings.Join(names, "|") != "Gangolf chat|Retry counter|Python transformation" || list.Loops[0].Revisions != 3 || list.Loops[1].Revisions != 1 {
+		t.Fatalf("loops %v with %d and %d revisions, want the seeded order and 3 and 1", names, list.Loops[0].Revisions, list.Loops[1].Revisions)
+	}
+	chat := loopNamed(t, server, "Gangolf chat")
+	var newest, current int64
+	for _, h := range chat.History {
+		newest = max(newest, h.Revision)
+		if h.Current {
+			current = h.Revision
+		}
+	}
+	if len(chat.History) != 3 || current == 0 || current == newest || chat.Current.ID != current || chat.Current.Name != "Gangolf chat \u00b7 r2" || chat.Integrity.Status != "loadable" {
+		t.Fatalf("history %+v current %+v: want 3 revisions, current r2 loadable and not the newest", chat.History, chat.Current)
+	}
+	first := chat.History[0]
+	for _, h := range chat.History {
+		if h.BasedOn == 0 {
+			first = h
+		}
+	}
+	if first.Revision != processNamed(t, server, "Gangolf Chat v2") {
+		t.Fatalf("the first revision %d is not the seeded Gangolf process", first.Revision)
+	}
+}
+
+func TestFixtureServerSeedsAVersionOneRevisionInALoop(t *testing.T) {
+	t.Parallel()
+
+	server := fixtureServer(t, options{token: "fixture"})
+	python := loopNamed(t, server, "Python transformation")
+	var revision struct {
+		Version   int
+		Integrity struct{ Status string }
+	}
+	if status := call(t, server, "fixture", "/workflow/processes/"+strconv.FormatInt(python.Current.ID, 10), &revision); status != http.StatusOK || revision.Version != 1 || revision.Integrity.Status != "loadable" {
+		t.Fatalf("status %d, version %d, %q; want a loadable version 1 revision", status, revision.Version, revision.Integrity.Status)
+	}
+}
+
+func TestFixtureServerMakesAnOlderRevisionCurrentAndRefusesAStaleBase(t *testing.T) {
+	t.Parallel()
+
+	server := fixtureServer(t, options{token: "fixture"})
+	chat := loopNamed(t, server, "Gangolf chat")
+	var newest int64
+	for _, h := range chat.History {
+		newest = max(newest, h.Revision)
+	}
+	path := "/workflow/loops/" + strconv.FormatInt(chat.ID, 10) + "/current"
+	var stale failure
+	body := func(target, base int64) string {
+		return `{"revisionId":` + strconv.FormatInt(target, 10) + `,"baseRevision":` + strconv.FormatInt(base, 10) + `}`
+	}
+	if status := send(t, server, http.MethodPut, path, body(newest, newest), &stale); status != http.StatusConflict || stale.Error.Code != "revision_conflict" || stale.Error.Details.Current != chat.Current.ID {
+		t.Fatalf("a stale base answered %d %+v, want 409 revision_conflict naming current %d", status, stale.Error, chat.Current.ID)
+	}
+	var moved loopView
+	if status := send(t, server, http.MethodPut, path, body(newest, chat.Current.ID), &moved); status != http.StatusOK || moved.Current.ID != newest {
+		t.Fatalf("make current answered %d with current %d, want 200 and %d", status, moved.Current.ID, newest)
+	}
+}
+
+func TestFixtureServerAdoptsAFreeRevisionAndRefusesTheOthers(t *testing.T) {
+	t.Parallel()
+
+	server := fixtureServer(t, options{token: "fixture"})
+	free := processNamed(t, server, "Counted workflow visit limit")
+	if status, refused := adopt(t, server, "Gangolf chat", free); status != http.StatusConflict || refused.Error.Code != "loop_name_taken" {
+		t.Fatalf("a taken name answered %d %q, want 409 loop_name_taken", status, refused.Error.Code)
+	}
+	var created struct{ Loop loopView }
+	if status := send(t, server, http.MethodPost, "/workflow/loops", `{"name":"Gangolf","adopt":`+strconv.FormatInt(free, 10)+`}`, &created); status != http.StatusCreated || created.Loop.Current.ID != free {
+		t.Fatalf("adopting a free revision under a name another loop only starts with answered %d, want 201", status)
+	}
+	cases := []struct {
+		revision int64
+		status   int
+		code     string
+	}{
+		{processNamed(t, server, "Counted workflow retry"), http.StatusConflict, "revision_in_loop"},
+		{processNamed(t, server, "Fixture batch process 01"), http.StatusConflict, "operator_managed"},
+		{processNamed(t, server, "Counted workflow retry with a drifted member"), http.StatusUnprocessableEntity, "invalid_request"},
+	}
+	for _, c := range cases {
+		if status, refused := adopt(t, server, "Another loop", c.revision); status != c.status || refused.Error.Code != c.code {
+			t.Errorf("adopting %d answered %d %q, want %d %q", c.revision, status, refused.Error.Code, c.status, c.code)
+		}
+	}
+}
+
+func TestFixtureServerAnswersLoopsUnavailableWithoutLoopsAndAnEmptyListWithoutSeeds(t *testing.T) {
+	t.Parallel()
+
+	var refused failure
+	if status := call(t, fixtureServer(t, options{token: "fixture", noLoops: true}), "fixture", "/workflow/loops", &refused); status != http.StatusServiceUnavailable || refused.Error.Code != "loops_unavailable" {
+		t.Fatalf("no loops answered %d %q, want 503 loops_unavailable", status, refused.Error.Code)
+	}
+	var list struct{ Loops []loopSummary }
+	if status := call(t, fixtureServer(t, options{token: "fixture", noLoopSeeds: true}), "fixture", "/workflow/loops", &list); status != http.StatusOK || list.Loops == nil || len(list.Loops) != 0 {
+		t.Fatalf("no seeds answered %d with %v, want 200 and an empty list", status, list.Loops)
+	}
+}
+
+func TestMemGraphFindsNodesByExactNameAndType(t *testing.T) {
+	t.Parallel()
+
+	g := newMemGraph()
+	want := g.allocate("process", "Probe \u00b7 r1")
+	g.allocate("process", "Probe \u00b7 r10")
+	g.allocate("process-step", "Probe \u00b7 r1")
+	found, err := g.FindNodes(context.Background(), "Probe \u00b7 r1", "process")
+	if err != nil || len(found) != 1 || found[0].ID != want {
+		t.Fatalf("found %+v, %v; want only node %d", found, err, want)
+	}
+}
+
+func TestPublishingAFirstRevisionSkipsAnExistingRevisionName(t *testing.T) {
+	t.Parallel()
+
+	g := newMemGraph()
+	g.allocate("process", "Mint \u00b7 r1")
+	blueprint := process.WorkflowRetryExample()
+	created, err := workflow.NewLoops(g, &workflow.Reader{Graph: g, Lister: g}, loopRoot).Create(context.Background(), workflow.NewLoop{Name: "Mint", Blueprint: &blueprint})
+	if err != nil || created.Loop.Current.Name != "Mint \u00b7 r2" {
+		t.Fatalf("created %q, %v; want the first free name Mint \u00b7 r2", created.Loop.Current.Name, err)
 	}
 }

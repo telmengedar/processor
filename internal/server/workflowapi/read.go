@@ -68,9 +68,14 @@ func intParam(values url.Values, key string, fallback int) (int, bool) {
 	return n, err == nil
 }
 
-func (a *api) process(r *http.Request) wire.Reply {
+func processID(r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
+	return id, err == nil && id > 0
+}
+
+func (a *api) process(r *http.Request) wire.Reply {
+	id, ok := processID(r)
+	if !ok {
 		return wire.Fail(http.StatusBadRequest, wire.InvalidRequest, "process id must be a positive integer")
 	}
 	revision, err := a.reader.Revision(r.Context(), id)

@@ -124,7 +124,7 @@ func publishedWorkflow(t *testing.T, g *workflowGraph) process.Publication {
 }
 
 var workflowPaths = []struct{ method, path string }{
-	{"GET", "/workflow/catalogue"}, {"GET", "/workflow/processes"}, {"GET", "/workflow/processes/101"},
+	{"GET", "/workflow/catalogue"}, {"GET", "/workflow/processes"}, {"GET", "/workflow/processes/101"}, {"PUT", "/workflow/processes/101/layout"},
 	{"POST", "/workflow/processes"}, {"GET", "/workflow/loops"}, {"POST", "/workflow/loops"}, {"GET", "/workflow/loops/1"}, {"PATCH", "/workflow/loops/1"},
 	{"POST", "/workflow/loops/1/revisions"}, {"PUT", "/workflow/loops/1/current"}, {"POST", "/workflow/validate"}, {"GET", "/workflow/validate"}, {"GET", "/workflow/other"}, {"DELETE", "/workflow/catalogue"},
 }

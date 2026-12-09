@@ -6,13 +6,17 @@ const PREFIX = "/workflow/";
  * @param status The HTTP status, 0 when no response arrived.
  * @param code The error code from the response envelope, empty when absent.
  * @param message The message to show.
+ * @param details The structured facts the error envelope carries, such as the current revision of a conflict; empty when absent.
+ * @param body The parsed validation body of a 422 answer that is not an error envelope; null otherwise.
  */
 export class ApiError extends Error {
-  constructor(kind, status, code, message) {
+  constructor(kind, status, code, message, details = {}, body = null) {
     super(message);
     this.kind = kind;
     this.status = status;
     this.code = code;
+    this.details = details;
+    this.body = body;
   }
 }
 
@@ -24,9 +28,16 @@ export class ApiError extends Error {
 export function classify(status, code) {
   if (status === 401) return "unauthorized";
   if (status === 503 && code === "runs_unavailable") return "runs_unavailable";
+  if (status === 503 && code === "loops_unavailable") return "loops_unavailable";
   if (status === 503) return "unavailable";
   if (status === 404) return "not_found";
   if (status === 502 && code === "graph_unavailable") return "graph_unavailable";
+  if (status === 502 && (code === "publication_incomplete" || code === "publication_unverified")) return "publication_failed";
+  if (status === 409 && code === "revision_conflict") return "conflict";
+  if (status === 409 && code === "loop_name_taken") return "name_taken";
+  if (status === 409 && code === "revision_in_loop") return "revision_in_loop";
+  if (status === 409 && code === "operator_managed") return "operator_managed";
+  if (status === 422) return code === "invalid_request" ? "rejected" : "invalid_draft";
   if (status === 400) return "invalid_request";
   if (status === 500) return "internal";
   return "other";
@@ -45,6 +56,22 @@ export function describe(error, subject = "item") {
       return { title: "API not configured", message: "The workflow API is not configured on this instance.", retry: false };
     case "runs_unavailable":
       return { title: "Runs not recorded", message: "Run recording is not configured on this instance.", retry: false };
+    case "loops_unavailable":
+      return { title: "Loops not available", message: "Loops need a configured workflow root, and this instance has none.", retry: false };
+    case "conflict":
+      return { title: "The loop changed", message: "The loop changed meanwhile. Nothing was changed.", retry: false };
+    case "name_taken":
+      return { title: "Name taken", message: "Another loop already carries this name.", retry: false };
+    case "revision_in_loop":
+      return { title: "Already in a loop", message: error.message || "This revision already belongs to a loop.", retry: false };
+    case "operator_managed":
+      return { title: "Operator-managed", message: "This revision belongs to the task operator and cannot join a loop.", retry: false };
+    case "rejected":
+      return { title: "Not accepted", message: error.message, retry: false };
+    case "invalid_draft":
+      return { title: "Draft not valid", message: "The server refused the draft as not valid.", retry: false };
+    case "publication_failed":
+      return { title: "Publication did not complete", message: error.message, retry: false };
     case "not_found":
       return { title: "Not found", message: `No such ${subject}.`, retry: false };
     case "graph_unavailable":
@@ -63,16 +90,18 @@ export function describe(error, subject = "item") {
 }
 
 async function failure(response) {
-  let code = "";
-  let message = response.statusText;
+  let body = null;
   try {
-    const body = await response.json();
-    code = body.error.code;
-    message = body.error.message;
+    body = await response.json();
   } catch {
-    code = "";
+    body = null;
   }
-  return new ApiError(classify(response.status, code), response.status, code, message);
+  const envelope = body && typeof body === "object" && body.error && typeof body.error === "object" ? body.error : null;
+  const code = envelope && typeof envelope.code === "string" ? envelope.code : "";
+  const message = envelope && typeof envelope.message === "string" ? envelope.message : response.statusText;
+  const details = envelope && envelope.details && typeof envelope.details === "object" ? envelope.details : {};
+  const validation = response.status === 422 && !envelope && body && typeof body === "object" ? body : null;
+  return new ApiError(classify(response.status, code), response.status, code, message, details, validation);
 }
 
 /**
@@ -82,7 +111,7 @@ async function failure(response) {
  * @param options.tokenStore The store that holds the workflow token.
  */
 export function createClient({ fetch, tokenStore }) {
-  async function request(path, query, token) {
+  async function request(path, query, token, write) {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query || {})) {
       if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
@@ -90,12 +119,13 @@ export function createClient({ fetch, tokenStore }) {
     const suffix = params.size > 0 ? `?${params}` : "";
     let response;
     try {
-      response = await fetch(`${PREFIX}${path}${suffix}`, {
-        method: "GET",
-        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-        credentials: "omit",
-        referrerPolicy: "no-referrer",
-      });
+      const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+      const init = { method: write ? write.method : "GET", headers, credentials: "omit", referrerPolicy: "no-referrer" };
+      if (write) {
+        headers["Content-Type"] = "application/json";
+        init.body = JSON.stringify(write.body);
+      }
+      response = await fetch(`${PREFIX}${path}${suffix}`, init);
     } catch {
       throw new ApiError("network", 0, "", "network failure");
     }
@@ -124,6 +154,18 @@ export function createClient({ fetch, tokenStore }) {
     },
     run(runId) {
       return request(`runs/${encodeURIComponent(runId)}`, {}, tokenStore.get());
+    },
+    loops({ count = 50, cursor } = {}) {
+      return request("loops", { count, continue: cursor }, tokenStore.get());
+    },
+    loop(id) {
+      return request(`loops/${encodeURIComponent(id)}`, {}, tokenStore.get());
+    },
+    createLoop({ name, description, adopt, note }) {
+      return request("loops", {}, tokenStore.get(), { method: "POST", body: { name, description, adopt, note } });
+    },
+    setCurrent(id, { revisionId, baseRevision }) {
+      return request(`loops/${encodeURIComponent(id)}/current`, {}, tokenStore.get(), { method: "PUT", body: { revisionId, baseRevision } });
     },
   };
 }

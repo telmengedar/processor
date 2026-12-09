@@ -30,7 +30,7 @@ identity and deployment evidence determine which revision is installed.
 `GET /workflow/processes/{id}` expose the engine's facts and let a client read any process revision as an
 editable Blueprint with a symbol-to-member map and an integrity verdict from the executor's own loader. The
 routes require `Authorization: Bearer` with the credential in `PROCESSOR_WORKFLOW_TOKEN` and answer `503` while
-it is unset; they never change a process, and `/process-runs` and `/runs` are unaffected.
+it is unset; they never change a revision's content, and `/process-runs` and `/runs` are unaffected.
 A revision that belongs to a loop is read together with that loop's id, its predecessor revision and the revisions
 built on it (`loop`, `predecessor`, `successors`); the process list carries `loop` and `successors` per row and
 `GET /workflow/processes?loop=<id>` lists exactly one loop's revisions, newest first. These come from the loop's own
@@ -40,6 +40,15 @@ history, not from the graph's `supersedes` or `revision` links, and a revision o
 would use, writing nothing: it answers whether the Blueprint is valid, the loader's error when it is not, lint
 findings that name the offending symbol, and warnings for tools that need a caller, run only in the operator scope
 or write to the graph.
+
+**Layout.** A revision's layout is where its members sit on the workflow canvas, kept in one `process-layout` node linked to the
+revision's root, never in the members themselves, so it changes no content, hash or edge, and the graph's own node placement has no effect on it.
+A Blueprint node may carry an optional `position` (`{"x": …, "y": …}`): publishing a revision from a loop route stores the positions it carries,
+`GET /workflow/processes/{id}` returns `position` on exactly the nodes the layout holds an entry for (`0, 0` is a place like any other), and
+positions only reach a new revision when the client sends them back in the published Blueprint. `PUT /workflow/processes/{id}/layout` takes
+`{"positions": {"<symbol>": {"x": …, "y": …}}}`, replaces the whole layout in a single write (a symbol left out becomes unplaced and an empty map clears it)
+and answers the stored layout; it needs `PROCESSOR_WORKFLOW_ROOT` and answers `503` without it. A symbol the revision does not have answers `400 invalid_request`
+and nothing is stored, a revision of the task operator answers `409 operator_managed`, and the last write wins.
 
 **Loops.** With `PROCESSOR_WORKFLOW_ROOT` set, a loop is a stable handle over immutable process revisions: `POST /workflow/loops`
 creates one from a version 2 Blueprint or by adopting an existing process, `GET /workflow/loops` and `GET /workflow/loops/{id}` list loops and

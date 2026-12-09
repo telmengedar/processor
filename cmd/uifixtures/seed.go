@@ -13,6 +13,7 @@ import (
 
 const (
 	operatorRoot  = 9000
+	loopRoot      = 9100
 	fillerCount   = 52
 	extraRunCount = 22
 	personaType   = "persona"
@@ -24,7 +25,7 @@ type seeder struct {
 	clock time.Time
 }
 
-func seed(ctx context.Context, g *memGraph, runs *workflow.Runs) error {
+func seed(ctx context.Context, g *memGraph, runs *workflow.Runs, loops *workflow.Loops, seedLoops bool) error {
 	s := &seeder{graph: g, runs: runs, clock: epoch.Add(24 * time.Hour)}
 	for i := 1; i <= fillerCount; i++ {
 		filler := process.WorkflowRetryExample()
@@ -67,6 +68,11 @@ func seed(ctx context.Context, g *memGraph, runs *workflow.Runs) error {
 	gangolf, err := process.Import(ctx, g, blueprint)
 	if err != nil {
 		return err
+	}
+	if loops != nil && seedLoops {
+		if err := seedLoopNodes(ctx, loops, gangolf.ProcessID, retry.ProcessID, python.ProcessID); err != nil {
+			return err
+		}
 	}
 	if runs != nil {
 		s.record(gangolf, "completed", nil, "recall_context", "action", "assess_situation", "judgement", "execute_tool", "action", "refresh_context", "action", "assess_again", "judgement", "execute_tool", "action", "refresh_context", "action", "assess_again", "judgement", "load_persona", "action", "compose_response", "judgement", "check_draft", "judgement", "return_draft", "return")
@@ -165,4 +171,39 @@ func (s *seeder) recordTruncated(p process.Publication) {
 func (s *seeder) finish(arguments map[string]any, response process.Response) {
 	s.clock = s.clock.Add(7 * time.Minute)
 	s.runs.Record(workflow.Finished{RunID: workflow.NewRunID(), Via: workflow.ViaWorkflow, Started: s.clock, Elapsed: time.Duration(len(response.Trace)) * 450 * time.Millisecond, Request: process.Request{Arguments: arguments}, Response: response})
+}
+
+func seedLoopNodes(ctx context.Context, loops *workflow.Loops, gangolf, retry, python int64) error {
+	if _, err := loops.Create(ctx, workflow.NewLoop{Name: "Python transformation", Description: "A version 1 revision: it can be viewed and made current, but not edited.", Adopt: &python, Note: "adopted"}); err != nil {
+		return err
+	}
+	if _, err := loops.Create(ctx, workflow.NewLoop{Name: "Retry counter", Description: "A loop with a single revision.", Adopt: &retry, Note: "adopted"}); err != nil {
+		return err
+	}
+	chat, err := loops.Create(ctx, workflow.NewLoop{Name: "Gangolf chat", Description: "The chat loop with three revisions, the newest not current.", Adopt: &gangolf, Note: "adopted from the running revision"})
+	if err != nil {
+		return err
+	}
+	current, added := chat.Loop.Current.ID, ""
+	var view workflow.LoopView
+	for _, wording := range []string{"Keep answers short.", "Answer in the language of the user."} {
+		added += "\n\n" + wording
+		blueprint, err := process.GangolfV2(personaType)
+		if err != nil {
+			return err
+		}
+		for i := range blueprint.Nodes {
+			if text, ok := blueprint.Nodes[i].Body.(string); ok && blueprint.Nodes[i].Type == "process-prompt-template" {
+				blueprint.Nodes[i].Body = text + added
+				break
+			}
+		}
+		published, err := loops.Publish(ctx, chat.Loop.ID, workflow.NewRevision{BaseRevision: current, Blueprint: blueprint, Note: wording})
+		if err != nil {
+			return err
+		}
+		view, current = published.Loop, published.Loop.Current.ID
+	}
+	_, err = loops.SetCurrent(ctx, chat.Loop.ID, workflow.CurrentChange{RevisionID: view.History[1].Revision, BaseRevision: current})
+	return err
 }
