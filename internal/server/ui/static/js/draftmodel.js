@@ -107,6 +107,75 @@ export function withBody(blueprint, symbol, body) {
 }
 
 /**
+ * Sets one field of a node's JSON body on a copy of the blueprint; an undefined value removes the field.
+ * @param blueprint The blueprint to start from.
+ * @param symbol The node symbol.
+ * @param field The body field name.
+ * @param value The new value, or undefined to remove the field.
+ */
+export function withBodyField(blueprint, symbol, field, value) {
+  const next = cloneBlueprint(blueprint);
+  const node = next.nodes.find((n) => n.symbol === symbol);
+  if (!node) return next;
+  if (value === undefined) delete node.body[field];
+  else node.body[field] = value;
+  return next;
+}
+
+/**
+ * Names the pending-text key of one field of a node body.
+ * @param symbol The node symbol.
+ * @param field The body field name.
+ */
+export function fieldKey(symbol, field) {
+  return `nodefield:${symbol}:${field}`;
+}
+
+/**
+ * Reads the text of one body field: any JSON value.
+ * @param text The edited text.
+ */
+export function parseFieldText(text) {
+  if (text.trim() === "") return { ok: false, error: "Enter a value as JSON, or remove the field." };
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch (error) {
+    return { ok: false, error: `Not valid JSON: ${error.message}` };
+  }
+}
+
+/**
+ * Lists the fields of a node body that hold pending text, in key order.
+ * @param invalid The pending invalid texts by key.
+ * @param symbol The node symbol.
+ */
+export function pendingFieldsOf(invalid, symbol) {
+  const prefix = fieldKey(symbol, "");
+  return Object.keys(invalid).filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+}
+
+/**
+ * Tells whether a node holds pending text, either in its whole-body area or in one of its field areas.
+ * @param invalid The pending invalid texts by key.
+ * @param symbol The node symbol.
+ */
+export function nodeHoldsPending(invalid, symbol) {
+  return invalid[`body:${symbol}`] !== undefined || pendingFieldsOf(invalid, symbol).length > 0;
+}
+
+/**
+ * Decides how a node's body is edited: pending text pins the mode it was typed in, otherwise the tab's choice applies.
+ * @param invalid The pending invalid texts by key.
+ * @param symbol The node symbol.
+ * @param preferred The tab's choice, form or json.
+ */
+export function bodyMode(invalid, symbol, preferred) {
+  if (invalid[`body:${symbol}`] !== undefined) return "json";
+  if (pendingFieldsOf(invalid, symbol).length > 0) return "form";
+  return preferred;
+}
+
+/**
  * Sets a top-level field on a copy of the blueprint; an undefined value removes the field.
  * @param blueprint The blueprint to start from.
  * @param name The field name.

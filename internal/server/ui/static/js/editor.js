@@ -1,10 +1,11 @@
 import { ApiError } from "./api.js";
 import { conflictPanel, proposalOf } from "./conflictpanel.js";
-import { changeSet, cloneBlueprint, editedSymbols, parseBody, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withField, withMode, withTransitions } from "./draftmodel.js";
+import { changeSet, cloneBlueprint, editedSymbols, fieldKey, parseBody, parseFieldText, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withBodyField, withField, withMode, withTransitions } from "./draftmodel.js";
 import { changeCount, hasWork } from "./draftstore.js";
 import { saveText } from "./download.js";
 import { h, mount } from "./dom.js";
 import { discardConfirm, findingsBlock, publishConfirm } from "./editparts.js";
+import { createModeStore } from "./editmode.js";
 import { editPanel, processFields } from "./editpanel.js";
 import { editability, landedRevision, newDraft, publishFailure, revisionIds } from "./editmodel.js";
 import { countText, countsOf, mapFindings } from "./findings.js";
@@ -15,6 +16,7 @@ import { currentOf, reapply, settle } from "./merge.js";
 import { buildModel } from "./model.js";
 import { badge, loopsUnavailable } from "./parts.js";
 import { editHash, loopHash, processHash } from "./router.js";
+import { toolFacts } from "./rules.js";
 
 const DEBOUNCE_MS = 800;
 const STEP_TYPE = "process-step";
@@ -46,6 +48,7 @@ function isKind(error, kind) {
  * @param context.download Hands the user a file from a name and a text; absent means an object URL.
  * @param context.flash Carries a message to the loop page the user lands on after a publish; absent means none.
  * @param context.now Returns the current time as a Date; absent means the clock.
+ * @param context.mode The store of how steps and tools are edited, form or JSON, kept per tab; absent means one that forgets on reload.
  * @param route The parsed route with the loop id and the symbol to select.
  */
 export async function editorView(context, route) {
@@ -55,6 +58,7 @@ export async function editorView(context, route) {
   const download = context.download || saveText;
   const setTitle = context.title || (() => {});
   const now = context.now || (() => new Date());
+  const modeStore = context.mode || createModeStore(null);
 
   let loop;
   try {
@@ -64,8 +68,8 @@ export async function editorView(context, route) {
     throw error;
   }
   const loopId = loop.id;
-  const { limits: engine } = await client.catalogue();
-  const limits = { low: engine.maxVisitsLow, high: engine.maxVisitsHigh };
+  const catalogue = await client.catalogue();
+  const limits = { low: catalogue.limits.maxVisitsLow, high: catalogue.limits.maxVisitsHigh };
   let draft = store.load(loopId);
   if (draft && !hasWork(draft)) draft = null;
   if (!draft) {
@@ -183,6 +187,7 @@ export async function editorView(context, route) {
     state.failure = null;
     state.validateError = "";
     persist();
+    if (panel) panel.refreshHold(draft.invalid);
     if (state.stale || (state.notice && noticeSignature(state.notice) !== shownNotice)) drawBanners();
   }
 
@@ -278,6 +283,56 @@ export async function editorView(context, route) {
       draft.invalid = shiftInvalid(draft.invalid, symbol, index);
       change(withTransitions(working(), symbol, rows.filter((_, i) => i !== index)), { graph: true, panel: true, focus: "add-row" });
     },
+    onMode(next) {
+      modeStore.set(next);
+      drawPanel("mode-switch");
+    },
+    onKind(symbol, kind) {
+      change(withBodyField(working(), symbol, "kind", kind), { graph: true, panel: true, focus: "node-kind" });
+    },
+    onNodeField(symbol, field, text) {
+      const parsed = parseFieldText(text);
+      const key = fieldKey(symbol, field);
+      if (!parsed.ok) {
+        draft.invalid[key] = text;
+        pendingChange();
+        return parsed.error;
+      }
+      delete draft.invalid[key];
+      change(withBodyField(working(), symbol, field, parsed.value));
+      return "";
+    },
+    onNodeText(symbol, field, value) {
+      change(withBodyField(working(), symbol, field, value));
+    },
+    onFieldAdd(symbol, field) {
+      draft.invalid[fieldKey(symbol, field)] = "";
+      pendingChange();
+      drawPanel(`nf-${field}`);
+    },
+    onFieldRemove(symbol, field) {
+      const node = working().nodes.find((n) => n.symbol === symbol);
+      const stay = node.type === STEP_TYPE ? "node-kind" : "nf-name";
+      delete draft.invalid[fieldKey(symbol, field)];
+      if (Object.hasOwn(node.body, field)) {
+        change(withBodyField(working(), symbol, field, undefined), { panel: true, focus: stay });
+        return;
+      }
+      pendingChange();
+      if (!pendingNow()) queueValidate();
+      drawPanel(stay);
+    },
+    onBuiltin(symbol, name) {
+      if (name === "") return;
+      change(withBodyField(working(), symbol, "builtin", name), { panel: true, focus: "nf-builtin" });
+    },
+    onPublishedSchema(symbol) {
+      const node = working().nodes.find((n) => n.symbol === symbol);
+      const facts = toolFacts(catalogue, node.body);
+      if (!facts || !facts.builtin.schema) return;
+      delete draft.invalid[fieldKey(symbol, "schema")];
+      change(withBodyField(working(), symbol, "schema", cloneBlueprint(facts.builtin.schema)), { panel: true, focus: "nf-schema" });
+    },
   };
 
   function onField(name, value) {
@@ -338,7 +393,7 @@ export async function editorView(context, route) {
       mount(slots.panel, h("div", { class: "panel" }, h("h2", { tabindex: "-1" }, "Details"), h("p", { class: "muted" }, "Select a step or member to edit its body, prompt template or transitions.")));
       return;
     }
-    panel = editPanel({ entry, model, steps: stepSymbols(working()), rows: entry.isStep ? transitionRows(working(), entry.symbol) : [], mapped: mappedNow(), edited: editedNow, clashes: openClashesOf(entry.symbol), invalid: draft.invalid, disabled: setHeld(), handlers });
+    panel = editPanel({ entry, model, steps: stepSymbols(working()), rows: entry.isStep ? transitionRows(working(), entry.symbol) : [], mapped: mappedNow(), edited: editedNow, clashes: openClashesOf(entry.symbol), invalid: draft.invalid, disabled: setHeld(), catalogue, version: working().version, mode: modeStore.get(), handlers });
     mount(slots.panel, panel.element);
     panel.fit();
     if (focus) {
@@ -480,6 +535,7 @@ export async function editorView(context, route) {
       const [kind, symbol, row] = key.split(":");
       if (kind === "field") return { key, label: "Max visits", symbol: "", target: "max-visits" };
       if (kind === "body") return { key, label: `${symbol} definition`, symbol, target: "body-edit" };
+      if (kind === "nodefield") return { key, label: `${symbol}, field ${row}`, symbol, target: `nf-${row}` };
       const word = kind === "when" ? "condition" : "name";
       return { key, label: `${symbol} ${word}, transition ${Number(row) + 1}`, symbol, target: `row-${row}-${kind}` };
     });
@@ -591,7 +647,7 @@ export async function editorView(context, route) {
     if (symbol) choose(symbol, true);
     const row = conflict.kind === "edge" ? rowKeys(working(), symbol).indexOf(conflict.key) : -1;
     const ids = { field: { entry: "entry-step", exception: "exception-step", maxVisits: "max-visits" }[conflict.key], node: "body-edit", edge: row >= 0 ? `row-${row}-to` : "" };
-    const target = ids[conflict.kind] ? byId(ids[conflict.kind]) : null;
+    const target = conflict.kind === "node" ? ["body-edit", "node-kind", "nf-name"].map(byId).find(Boolean) : ids[conflict.kind] ? byId(ids[conflict.kind]) : null;
     (target || (panel && panel.element.querySelector("h2")) || byId("conflicts-title")).focus();
   }
 
