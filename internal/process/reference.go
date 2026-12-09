@@ -36,9 +36,10 @@ func referenceEdge(edge Edge) (Reference, bool, error) {
 func resolveReferences(ctx context.Context, g Graph, s *Snapshot) ([]Edge, error) {
 	refs := []Edge{}
 	pairs := map[[2]int64]bool{}
-	for id, step := range s.Steps {
+	for _, id := range inMemberOrder(s.Definition, s.Steps) {
+		step := s.Steps[id]
 		if step.Prompt != "" || step.Tool != 0 || len(step.Tools) > 0 {
-			return nil, failure("invalid_definition", "v2 capabilities and prompts require inbound references")
+			return nil, failure("invalid_definition", "v2 capabilities and prompts require inbound references").at(id, "")
 		}
 		links, err := g.Links(ctx, id)
 		if err != nil {
@@ -48,43 +49,43 @@ func resolveReferences(ctx context.Context, g Graph, s *Snapshot) ([]Edge, error
 		for _, edge := range links {
 			ref, relevant, err := referenceEdge(edge)
 			if err != nil {
-				return nil, failure("invalid_definition", err.Error())
+				return nil, failure("invalid_definition", err.Error()).at(id, "")
 			}
 			if !relevant {
 				continue
 			}
 			if edge.Target != id {
-				return nil, failure("invalid_definition", "reference must point into step")
+				return nil, failure("invalid_definition", "reference must point into step").at(id, "")
 			}
 			node, ok := s.Nodes[edge.Source]
 			if !ok {
-				return nil, failure("invalid_definition", "reference outside members")
+				return nil, failure("invalid_definition", "reference outside members").at(id, "")
 			}
 			pair := [2]int64{min(edge.Source, edge.Target), max(edge.Source, edge.Target)}
 			if pairs[pair] {
-				return nil, failure("invalid_definition", "repeated reference pair")
+				return nil, failure("invalid_definition", "repeated reference pair").at(id, "")
 			}
 			pairs[pair] = true
 			switch ref.Role {
 			case "code":
 				if node.Type != "process-step-code" || step.Kind == "return" || step.codeID != 0 {
-					return nil, failure("invalid_definition", "invalid code reference")
+					return nil, failure("invalid_definition", "invalid code reference").at(id, "")
 				}
 				step.codeID = edge.Source
 			case "prompt":
 				if node.Type != "process-prompt-template" || step.Kind != "judgement" {
-					return nil, failure("invalid_definition", "wrong prompt reference type")
+					return nil, failure("invalid_definition", "wrong prompt reference type").at(id, "")
 				}
 				prompts++
 				step.Prompt = node.Content
 				step.templateID = edge.Source
 			case "tool":
 				if node.Type != "process-tool" || step.Kind != "action" && step.Kind != "judgement" {
-					return nil, failure("invalid_definition", "wrong tool reference type")
+					return nil, failure("invalid_definition", "wrong tool reference type").at(id, "")
 				}
 				if step.Kind == "action" {
 					if step.Tool != 0 {
-						return nil, failure("invalid_definition", "action requires exactly one tool")
+						return nil, failure("invalid_definition", "action requires exactly one tool").at(id, "")
 					}
 					step.Tool = edge.Source
 				} else {
@@ -94,25 +95,26 @@ func resolveReferences(ctx context.Context, g Graph, s *Snapshot) ([]Edge, error
 			refs = append(refs, edge)
 		}
 		if step.Kind == "judgement" && prompts != 1 {
-			return nil, failure("invalid_definition", "judgement requires exactly one prompt")
+			return nil, failure("invalid_definition", "judgement requires exactly one prompt").at(id, "")
 		}
 		sort.Slice(step.Tools, func(i, j int) bool { return step.Tools[i] < step.Tools[j] })
 		s.Steps[id] = step
 	}
-	for _, tool := range s.Tools {
+	for _, id := range inMemberOrder(s.Definition, s.Tools) {
+		tool := s.Tools[id]
 		if tool.Builtin == "memorize" {
 			m := tool.Memory
 			if m == nil || m.Root <= 0 || m.Anchor <= 0 || strings.TrimSpace(m.Type) == "" {
-				return nil, failure("invalid_definition", "invalid memory target")
+				return nil, failure("invalid_definition", "invalid memory target").at(id, "memory")
 			}
 			if _, ok := s.Nodes[m.Root]; !ok {
-				return nil, failure("invalid_definition", "memory root not declared")
+				return nil, failure("invalid_definition", "memory root not declared").at(id, "memory")
 			}
 			if _, ok := s.Nodes[m.Anchor]; !ok {
-				return nil, failure("invalid_definition", "memory anchor not declared")
+				return nil, failure("invalid_definition", "memory anchor not declared").at(id, "memory")
 			}
 		} else if tool.Memory != nil {
-			return nil, failure("invalid_definition", "memory placement on unrelated tool")
+			return nil, failure("invalid_definition", "memory placement on unrelated tool").at(id, "memory")
 		}
 	}
 	return refs, nil
@@ -146,9 +148,12 @@ func validateStepV2(step Step, s *Snapshot) error {
 			return fmt.Errorf("result is runtime reserved")
 		}
 	}
-	for _, v := range []any{step.Input, step.Output} {
-		if err := checkStepBinding(v, s.Definition.Inputs, false, false, exception); err != nil {
-			return err
+	for _, bound := range []struct {
+		field string
+		value any
+	}{{"input", step.Input}, {"output", step.Output}} {
+		if err := checkStepBinding(bound.value, s.Definition.Inputs, false, false, exception); err != nil {
+			return inField(bound.field, err)
 		}
 	}
 	if step.Exports != nil {
@@ -160,7 +165,7 @@ func validateStepV2(step Step, s *Snapshot) error {
 			return fmt.Errorf("receipts is runtime reserved")
 		}
 		if err := checkStepBinding(exports, s.Definition.Inputs, true, step.codeID != 0, exception); err != nil {
-			return err
+			return inField("exports", err)
 		}
 	}
 	contextKeys := map[string]bool{"input": true}
@@ -177,7 +182,7 @@ func validateStepV2(step Step, s *Snapshot) error {
 				return fmt.Errorf("undeclared context node")
 			}
 		} else if err := checkV2Binding(item.Value, s.Definition.Inputs, false); err != nil {
-			return err
+			return inField("context", err)
 		}
 	}
 	switch step.Kind {

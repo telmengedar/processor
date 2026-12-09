@@ -21,13 +21,14 @@ type Finding struct {
 	Message string `json:"message"`
 }
 
-// Validation is the dry-run verdict on a Blueprint; Valid is the staged import's own answer and lint, warnings and uses never change it.
+// Validation is the dry-run verdict on a Blueprint; Valid is the staged import's own answer and lint, warnings and uses never change it, and Location says where in the draft the refusal arose when the loader knows.
 type Validation struct {
-	Valid    bool           `json:"valid"`
-	Error    *process.Error `json:"error,omitempty"`
-	Lint     []Finding      `json:"lint"`
-	Warnings []Finding      `json:"warnings"`
-	Uses     Uses           `json:"uses"`
+	Valid    bool              `json:"valid"`
+	Error    *process.Error    `json:"error,omitempty"`
+	Location *process.Location `json:"location,omitempty"`
+	Lint     []Finding         `json:"lint"`
+	Warnings []Finding         `json:"warnings"`
+	Uses     Uses              `json:"uses"`
 }
 
 // Validate dry-runs b through the executor's own staged import and reports lint findings and runtime warnings; nothing is written anywhere.
@@ -45,6 +46,9 @@ func Validate(ctx context.Context, b process.Blueprint) Validation {
 		result.Error = &process.Error{Code: "invalid_definition", Message: err.Error()}
 	default:
 		result.Valid = true
+	}
+	if where, located := process.LocationOf(err); located && b.Version == 2 {
+		result.Location = &where
 	}
 	return result
 }
