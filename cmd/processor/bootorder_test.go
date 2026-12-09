@@ -1,0 +1,39 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestConfigurationErrorsFailBeforeTheServiceTakesItsPort(t *testing.T) {
+	cases := []struct {
+		name  string
+		env   map[string]string
+		named string
+	}{
+		{"empty workflow token", map[string]string{"PROCESSOR_WORKFLOW_TOKEN": ""}, "PROCESSOR_WORKFLOW_TOKEN"},
+		{"padded workflow token", map[string]string{"PROCESSOR_WORKFLOW_TOKEN": " secret "}, "PROCESSOR_WORKFLOW_TOKEN"},
+		{"non-numeric workflow root", map[string]string{"PROCESSOR_WORKFLOW_ROOT": "abc"}, "PROCESSOR_WORKFLOW_ROOT"},
+		{"non-positive workflow root", map[string]string{"PROCESSOR_WORKFLOW_ROOT": "0"}, "PROCESSOR_WORKFLOW_ROOT"},
+		{"operator profile without credential", map[string]string{"PROCESSOR_OPERATOR_PROFILE": "{}"}, "operator configuration unavailable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for key, value := range tc.env {
+				t.Setenv(key, value)
+			}
+
+			code, human := bootWith(t, "")
+
+			if code != 1 {
+				t.Fatalf("exit code = %d, want 1; log=%s", code, human)
+			}
+			if !strings.Contains(human, tc.named) {
+				t.Fatalf("the configuration error is not reported; log=%s", human)
+			}
+			if strings.Contains(human, "msg=listen ") {
+				t.Fatalf("the service tried to bind its address before it rejected its configuration; log=%s", human)
+			}
+		})
+	}
+}
