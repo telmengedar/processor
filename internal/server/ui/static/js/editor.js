@@ -1,6 +1,6 @@
 import { ApiError } from "./api.js";
-import { conflictPanel } from "./conflictpanel.js";
-import { changeSet, editedSymbols, parseBody, parseMaxVisits, parseName, parseWhen, patchRow, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withField, withMode, withTransitions } from "./draftmodel.js";
+import { conflictPanel, proposalOf } from "./conflictpanel.js";
+import { changeSet, cloneBlueprint, editedSymbols, parseBody, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, settleInvalid, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withField, withMode, withTransitions } from "./draftmodel.js";
 import { changeCount, hasWork } from "./draftstore.js";
 import { saveText } from "./download.js";
 import { h, mount } from "./dom.js";
@@ -12,7 +12,6 @@ import { renderGraph } from "./graph.js";
 import { layout } from "./layout.js";
 import { revisionLabel } from "./loopmodel.js";
 import { currentOf, reapply, settle } from "./merge.js";
-import { combinedText, linesOf, threeWay } from "./textdiff.js";
 import { buildModel } from "./model.js";
 import { badge, loopsUnavailable } from "./parts.js";
 import { editHash, loopHash, processHash } from "./router.js";
@@ -88,6 +87,12 @@ export async function editorView(context, route) {
   const working = () => draft.working;
   const modelNow = () => buildModel({ blueprint: draft.working, provenance: {} });
   const editedNow = () => editedSymbols(changesNow());
+  const graphEditedNow = () => {
+    const model = modelNow();
+    const symbols = editedNow();
+    for (const symbol of [...symbols]) for (const user of usersOf(model, symbol)) symbols.add(user);
+    return symbols;
+  };
   const mappedNow = () => mapFindings(state.validation ? state.validation.result : null, draft.working);
   const outdated = () => Boolean(state.validation) && state.validation.generation !== state.generation;
   const unresolved = () => draft.conflicts.filter((c) => !c.choice).length;
@@ -178,10 +183,12 @@ export async function editorView(context, route) {
   }
 
   function change(next, redraw = {}) {
+    for (const conflict of draft.conflicts) if (!conflict.choice && !sameValue(currentOf(draft.working, conflict), currentOf(next, conflict))) conflict.touched = true;
     draft.working = next;
     bump();
     queueValidate();
     if (redraw.graph) drawGraph();
+    else if (drawn) drawn.setEdited(graphEditedNow());
     if (redraw.panel) drawPanel(redraw.focus);
     if (redraw.fields) drawFields();
     if (draft.conflicts.length > 0) drawConflicts();
@@ -255,10 +262,10 @@ export async function editorView(context, route) {
     onAdd(symbol) {
       const rows = transitionRows(working(), symbol);
       const steps = stepSymbols(working());
-      const to = steps.find((s) => s !== symbol) || steps[0];
+      const to = steps.find((s) => s !== symbol);
       const index = rows.length;
-      const first = rows.some((row) => row.default) ? "when" : "default";
-      if (first === "when") draft.invalid[`when:${symbol}:${index}`] = "";
+      const first = rows.some((row) => row.default) ? (hasCode(symbol) ? "name" : "when") : "default";
+      if (first !== "default") draft.invalid[`${first}:${symbol}:${index}`] = "";
       change(withTransitions(working(), symbol, [...rows, { to, name: "", when: null, default: first === "default" }]), { graph: true, panel: true, focus: `row-${index}-to` });
     },
     onRemove(symbol, index) {
@@ -284,6 +291,11 @@ export async function editorView(context, route) {
     return "";
   }
 
+  function hasCode(symbol) {
+    const entry = modelNow().bySymbol.get(symbol);
+    return Boolean(entry) && entry.codes.length > 0;
+  }
+
   function usersOf(model, symbol) {
     const entry = model.bySymbol.get(symbol);
     if (!entry || entry.isStep) return [];
@@ -301,7 +313,7 @@ export async function editorView(context, route) {
     mount(slots.graph, drawn.element);
     drawn.setSelected(state.selected, usersOf(model, state.selected));
     drawn.setFindings(countsMap());
-    drawn.setEdited(editedNow());
+    drawn.setEdited(graphEditedNow());
   }
 
   function openClashesOf(symbol) {
@@ -349,6 +361,12 @@ export async function editorView(context, route) {
     const model = modelNow();
     if (model.steps.length === 0) return [];
     return Object.entries(layout(model).nodes).filter(([, node]) => node.lane === "unreachable").map(([symbol]) => symbol);
+  }
+
+  function unreachableLinks() {
+    const names = state.validation && !outdated() && !state.validation.result.valid ? unreachableNow(mappedNow()) : [];
+    if (names.length === 0) return [];
+    return [" Not reachable from the entry: ", ...names.flatMap((symbol, index) => [index > 0 ? ", " : null, h("button", { type: "button", class: "link", onclick: () => choose(symbol, true, true) }, symbol)])];
   }
 
   function drawFindings(quiet) {
@@ -401,8 +419,9 @@ export async function editorView(context, route) {
     if (note.kind !== "reapplied") return note.text;
     const open = unresolved();
     const head = `Your changes were reapplied on ${note.name}.`;
-    if (note.clashes === 0) return `${head} Nothing was published; validate, then publish.`;
-    if (open === 0) return `${head} Every clash is settled. Nothing was published; validate, then publish.`;
+    const next = changesNow().length === 0 && Object.keys(draft.invalid).length === 0 ? "Your draft now equals that revision, so there is nothing to publish." : "Nothing was published; validate, then publish.";
+    if (note.clashes === 0) return `${head} ${next}`;
+    if (open === 0) return `${head} Every clash is settled. ${next}`;
     return `${head} ${open} of ${note.clashes} ${note.clashes === 1 ? "change clashes" : "changes clash"} with it and ${open === 1 ? "needs" : "need"} your choice. Nothing was published.`;
   }
 
@@ -442,7 +461,7 @@ export async function editorView(context, route) {
   }
 
   function drawConflicts() {
-    mount(slots.conflicts, draft.conflicts.length > 0 ? conflictPanel({ conflicts: draft.conflicts, currentOf: (c) => currentOf(working(), c), disabled: setHeld(), onChoose, onCombine }) : null);
+    mount(slots.conflicts, draft.conflicts.length > 0 ? conflictPanel({ conflicts: draft.conflicts, currentOf: (c) => currentOf(working(), c), disabled: setHeld(), onChoose, onCombine, onEdit, onReopen }) : null);
   }
 
   function drawSummary(focus) {
@@ -452,11 +471,12 @@ export async function editorView(context, route) {
     const confirm = state.confirming ? publishConfirm({ changes, note: draft.note, warnings: state.validation ? state.validation.result.warnings : [], baseName: baseName(), busy: setHeld(), onConfirm: () => doPublish(), onCancel: () => closeConfirm() }) : null;
     const discard = state.discarding ? discardConfirm({ count: changeCount(draft), onConfirm: () => doDiscard(), onCancel: () => closeDiscard() }) : null;
     drawHeader();
+    noteInput.disabled = setHeld();
     const publish = h("button", { type: "button", class: "primary", id: "publish", disabled: block !== "", "aria-describedby": "publish-reason", onclick: () => openConfirm() }, "Publish…");
     mount(slots.changes, h("details", { class: "change-details" }, h("summary", {}, `Your changes (${changes.length + pending})`), changes.length + pending === 0 ? h("p", { class: "muted" }, "No changes yet.") : h("ul", { class: "change-list" }, ...changes.map((c) => h("li", {}, `${c.label} ${c.change}`)), pending > 0 ? h("li", {}, `${pending} ${pending === 1 ? "field holds" : "fields hold"} text that is not valid yet`) : null)));
     mount(
       slots.summary,
-      h("p", { class: "validation-status", role: "status", "aria-live": "polite", title: statusText() }, statusText(), " ", state.validation && !state.validation.result.valid && mappedNow().all.length > 0 ? h("button", { type: "button", class: "link", onclick: () => focusFindings() }, "Show the findings") : null),
+      h("p", { class: "validation-status", role: "status", "aria-live": "polite", title: statusText() }, statusText(), " ", state.validation && !state.validation.result.valid && mappedNow().all.length > 0 ? h("button", { type: "button", class: "link", onclick: () => focusFindings() }, "Show the findings") : null, ...unreachableLinks()),
       confirm ? confirm.element : discard ? discard.element : h("div", { class: "actions" }, h("button", { type: "button", id: "validate", disabled: setHeld() || pending > 0, onclick: () => runValidate() }, "Validate"), publish, h("button", { type: "button", id: "discard", disabled: setHeld(), onclick: () => { state.discarding = true; drawSummary("discard"); } }, "Discard draft"), h("button", { type: "button", onclick: () => saveDraft() }, "Download draft")),
       h("p", { class: "muted", id: "publish-reason" }, block && !state.confirming ? `Publish is held: ${block}` : ""),
       state.json ? h("div", {}, h("p", { class: "muted" }, "Your browser did not offer the file. Copy this JSON instead."), h("textarea", { class: "body-edit", readonly: true, rows: "10", "aria-label": "Draft JSON", "data-json": "1" })) : null,
@@ -502,8 +522,10 @@ export async function editorView(context, route) {
 
   function onChoose(conflict, which) {
     if (setHeld()) return;
+    const before = draft.working;
     conflict.choice = which;
-    draft.working = settle(draft.working, conflict, which);
+    draft.working = settle(before, conflict, which);
+    if (which === "theirs") draft.invalid = settleInvalid(draft.invalid, before, draft.working, conflict);
     bump();
     queueValidate();
     drawGraph();
@@ -518,11 +540,29 @@ export async function editorView(context, route) {
 
   function onCombine(conflict) {
     if (setHeld()) return;
-    const mine = currentOf(working(), conflict).value;
-    const rows = threeWay(linesOf(conflict.base.body), linesOf(mine.body), linesOf(conflict.theirs.body));
-    change(withBody(working(), conflict.key, combinedText(rows)), { graph: false, panel: true });
+    const current = currentOf(working(), conflict);
+    change(withBody(working(), conflict.key, proposalOf(conflict, current)), { graph: false, panel: true });
     const target = slots.conflicts.querySelectorAll(`[data-conflict="${draft.conflicts.indexOf(conflict)}"]`)[0];
     if (target) target.querySelectorAll("h3")[0].focus({ preventScroll: true });
+  }
+
+  function onReopen(conflict) {
+    if (setHeld()) return;
+    conflict.choice = null;
+    persist();
+    drawBanners();
+    drawConflicts();
+    drawSummary();
+    toClash(draft.conflicts.indexOf(conflict));
+  }
+
+  function onEdit(conflict) {
+    const symbol = conflict.kind === "field" ? "" : conflict.key.split(">")[0];
+    if (symbol) choose(symbol, true);
+    const row = conflict.kind === "edge" ? rowKeys(working(), symbol).indexOf(conflict.key) : -1;
+    const ids = { field: { entry: "entry-step", exception: "exception-step", maxVisits: "max-visits" }[conflict.key], node: "body-edit", edge: row >= 0 ? `row-${row}-to` : "" };
+    const target = ids[conflict.kind] ? byId(ids[conflict.kind]) : null;
+    (target || (panel && panel.element.querySelector("h2")) || byId("conflicts-title")).focus();
   }
 
   function focusNextClash(from) {
@@ -545,13 +585,13 @@ export async function editorView(context, route) {
     state.busy = "publish";
     state.confirming = false;
     state.failure = null;
-    const sent = draft;
+    const sent = { baseId: draft.base.id, working: cloneBlueprint(draft.working), note: draft.note };
     const attemptedAt = now().toISOString();
     draw();
     try {
-      const answer = await client.publish(loopId, { baseRevision: sent.base.id, blueprint: sent.working, note: sent.note });
+      const answer = await client.publish(loopId, { baseRevision: sent.baseId, blueprint: sent.working, note: sent.note });
       const stored = store.load(loopId);
-      if (stored && stored.base.id === sent.base.id && sameValue(stored.working, sent.working) && stored.note === sent.note) store.clear(loopId);
+      if (stored && stored.base.id === sent.baseId && sameValue(stored.working, sent.working) && stored.note === sent.note) store.clear(loopId);
       state.busy = "";
       if (alive()) {
         const made = answer && answer.revision ? answer.revision : null;
@@ -672,6 +712,7 @@ export async function editorView(context, route) {
     drawFindings();
     drawPanel();
     drawSummary();
+    if (focus === "conflicts" || focus === "notice") slots.banners.scrollIntoView({ block: "center" });
     if (focus === "conflicts") {
       const title = slots.conflicts.querySelectorAll("h2")[0];
       if (title) title.focus({ preventScroll: true });

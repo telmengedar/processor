@@ -32,13 +32,12 @@ function chip(member, role, mapped, edited, select) {
 const MODES = [
   ["default", "Default: taken when no other transition matches"],
   ["when", "Condition: taken when the step's output matches"],
-  ["name", "Name: taken when the step picks this name"],
+  ["name", "Name: taken when the step's code picks this name"],
 ];
 
 /**
  * The editable detail panel of one node: the steps and members it uses, its transitions with controls, its body in a text area and its findings.
- * The symbol, the node type and the name are shown but fixed; typing updates the draft through the handlers without rebuilding the panel.
- * Everything a validation can change sits below the controls, so a result never moves the field being edited.
+ * The symbol, the node type and the name are shown but fixed; typing updates the draft without rebuilding the panel, and findings sit below the controls so a result never moves the field being edited.
  * @param options The panel inputs.
  * @param options.entry The model entry of the node.
  * @param options.model The model derived from the working blueprint.
@@ -86,8 +85,10 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
 
   if (entry.isStep) {
     if (refList.length > 0) parts.push(h("h3", {}, "Uses"), chipSlot);
-    parts.push(h("h3", {}, "Transitions out"), h("p", { class: "muted" }, "Each transition is the default, holds a condition on the step's output, or carries a name the step picks. A step has at most one default."));
-    const targets = [...new Set([...steps, ...rows.map((row) => row.to)])];
+    const coded = entry.codes.length > 0;
+    parts.push(h("h3", {}, "Transitions out"), h("p", { class: "muted" }, coded ? "Each transition is the default or carries a name that the step's code picks. A step has at most one default." : "Each transition is the default or holds a condition on the step's output. A step has at most one default."));
+    const others = steps.filter((step) => step !== symbol);
+    const targets = [...new Set([...others, ...rows.map((row) => row.to)])];
     const list = h("div", { class: "rows" });
     const defaultAt = rows.findIndex((row) => row.default);
     rows.forEach((row, index) => {
@@ -104,7 +105,7 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
       const pick = h(
         "select",
         { id: `row-${index}-mode`, "data-focus": `row-${index}-mode`, disabled, onchange: () => handlers.onRow(symbol, index, { mode: pick.value }) },
-        ...MODES.map(([value, text]) => h("option", { value, selected: value === mode, disabled: value === "default" && defaultAt >= 0 && defaultAt !== index }, text)),
+        ...MODES.filter(([value]) => value === "default" || (value === "name") === coded).map(([value, text]) => h("option", { value, selected: value === mode, disabled: value === "default" && defaultAt >= 0 && defaultAt !== index }, text)),
       );
       pick.value = mode;
       const detail = [];
@@ -135,7 +136,7 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
         ),
       );
     });
-    parts.push(rows.length === 0 ? h("p", { class: "muted" }, "None; the process ends here.") : null, list, h("button", { type: "button", "data-focus": "add-row", disabled: disabled || targets.length === 0, onclick: () => handlers.onAdd(symbol) }, "Add transition"));
+    parts.push(rows.length === 0 ? h("p", { class: "muted" }, "None; the process ends here.") : null, list, h("button", { type: "button", "data-focus": "add-row", disabled: disabled || others.length === 0, onclick: () => handlers.onAdd(symbol) }, "Add transition"));
   } else {
     const users = model.steps.filter((step) => [...step.prompts, ...step.tools, ...step.codes].includes(entry));
     parts.push(h("h3", {}, "Used by"), users.length === 0 ? h("p", { class: "muted" }, "No step references this member.") : h("ul", { class: "chips-list" }, ...users.map((step) => h("li", {}, h("button", { type: "button", onclick: () => handlers.select(step.symbol) }, step.symbol)))));

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "../static/js/api.js";
-import { bodyToText, changeSet, cloneBlueprint, editedSymbols, parseBody, parseMaxVisits, parseName, parseWhen, patchRow, rowMode, shiftInvalid, stepSymbols, transitionRows, withBody, withField, withMode, withTransitions } from "../static/js/draftmodel.js";
+import { bodyToText, changeSet, cloneBlueprint, editedSymbols, parseBody, parseMaxVisits, parseName, parseWhen, patchRow, rowMode, settleInvalid, shiftInvalid, stepSymbols, transitionRows, withBody, withField, withMode, withTransitions } from "../static/js/draftmodel.js";
 import { armLeaveGuard, changeCount, createDraftStore, hasWork } from "../static/js/draftstore.js";
 import { editability, landedRevision, newDraft, publishFailure } from "../static/js/editmodel.js";
 import { countText, countsOf, mapFindings, mentions, rowFindings } from "../static/js/findings.js";
@@ -140,6 +140,22 @@ test("removing a transition row re-keys the pending texts of that step only", ()
   const invalid = { "when:a:0": "x", "when:a:1": "y", "when:a:2": "z", "when:b:1": "k", "body:a": "q" };
   assert.deepEqual(shiftInvalid(invalid, "a", 1), { "when:a:0": "x", "when:a:1": "z", "when:b:1": "k", "body:a": "q" });
   assert.deepEqual(shiftInvalid({ "name:a:0": "p", "name:a:1": "q", "name:a:2": "r" }, "a", 1), { "name:a:0": "p", "name:a:1": "r" });
+});
+
+test("taking theirs drops the pending texts of the settled key and moves those of the step's other rows with their rows", () => {
+  const before = small();
+  before.nodes.push({ symbol: "d", type: "process-step", name: "d", body: { key: "d", kind: "action" } });
+  before.edges = [{ from: "a", to: "b", when: { path: "k", equals: 1 } }, { from: "a", to: "c", when: { path: "k", equals: 2 } }, { from: "a", to: "d", default: true }, { from: "b", to: "c", default: true }];
+  const invalid = { "when:a:0": "settled", "when:a:1": "kept", "name:b:0": "other step", "body:t": "x", "field:maxVisits": "y" };
+  const after = cloneBlueprint(before);
+  after.edges = after.edges.filter((e) => !(e.from === "a" && e.to === "b"));
+  assert.deepEqual(settleInvalid(invalid, before, after, { kind: "edge", key: "a>b" }), { "when:a:0": "kept", "name:b:0": "other step", "body:t": "x", "field:maxVisits": "y" });
+  const reordered = cloneBlueprint(before);
+  reordered.edges = [reordered.edges[2], reordered.edges[1], reordered.edges[0], reordered.edges[3]];
+  assert.deepEqual(settleInvalid({ "when:a:1": "kept" }, before, reordered, { kind: "edge", key: "a>d" }), { "when:a:1": "kept" });
+  assert.deepEqual(settleInvalid({ "when:a:0": "p", "when:a:1": "q" }, before, reordered, { kind: "edge", key: "a>d" }), { "when:a:2": "p", "when:a:1": "q" });
+  assert.deepEqual(settleInvalid(invalid, before, before, { kind: "node", key: "t" }), { "when:a:0": "settled", "when:a:1": "kept", "name:b:0": "other step", "field:maxVisits": "y" });
+  assert.deepEqual(settleInvalid(invalid, before, before, { kind: "field", key: "maxVisits" }), { "when:a:0": "settled", "when:a:1": "kept", "name:b:0": "other step", "body:t": "x" });
 });
 
 test("steps are listed by type", () => {
@@ -429,10 +445,13 @@ test("an open clash is counted once, through the change it shows against the bas
   draft.conflicts = first.conflicts;
   assert.equal(hasWork(draft), true, "the user's value differs from the new base");
   assert.equal(changeCount(draft), 1);
+  const typedBack = { ...draft, working: draft.base.blueprint };
+  assert.equal(typedBack.conflicts.filter((c) => !c.choice).length, 1, "the clash is still open");
+  assert.equal(hasWork(typedBack), false, "an open clash typed back to exactly theirs holds nothing to lose");
   draft.conflicts = [];
   assert.equal(changeCount(draft), 1, "closing the clash does not change what a discard loses");
   draft.working = draft.base.blueprint;
-  assert.equal(hasWork(draft), false, "a clash typed back to exactly theirs holds nothing to lose");
+  assert.equal(hasWork(draft), false);
   const store = createDraftStore(memoryStorage());
   draft.note = "n";
   store.save(draft);

@@ -291,6 +291,42 @@ export function shiftInvalid(invalid, symbol, removed) {
 }
 
 /**
+ * Lists the keys of the transition rows of a step in row order.
+ * @param blueprint The blueprint to read.
+ * @param symbol The step symbol.
+ */
+export function rowKeys(blueprint, symbol) {
+  return [...keyed(blueprint).edges].filter(([, edge]) => edge.from === symbol && !edge.role).map(([key]) => key);
+}
+
+/**
+ * Carries the pending invalid texts across the closing of a clash by taking theirs: the texts of the settled key are dropped, and those of other transition rows of the step follow their row to its new place.
+ * @param invalid The pending invalid texts by key.
+ * @param before The working blueprint before the clash was settled.
+ * @param after The working blueprint after it.
+ * @param conflict The settled clash, with its kind and key.
+ */
+export function settleInvalid(invalid, before, after, conflict) {
+  const dropped = conflict.kind === "field" ? `field:${conflict.key}` : conflict.kind === "node" ? `body:${conflict.key}` : "";
+  const symbol = conflict.kind === "edge" ? conflict.key.split(">")[0] : "";
+  const prefixes = [`when:${symbol}:`, `name:${symbol}:`];
+  const was = symbol ? rowKeys(before, symbol) : [];
+  const now = symbol ? rowKeys(after, symbol) : [];
+  const next = {};
+  for (const [key, text] of Object.entries(invalid)) {
+    const prefix = symbol ? prefixes.find((p) => key.startsWith(p)) : undefined;
+    if (!prefix) {
+      if (key !== dropped) next[key] = text;
+      continue;
+    }
+    const row = was[Number(key.slice(prefix.length))];
+    const at = row === conflict.key ? -1 : now.indexOf(row);
+    if (at >= 0) next[`${prefix}${at}`] = text;
+  }
+  return next;
+}
+
+/**
  * Lists the steps and members whose own definition or transitions differ from the base.
  * @param changes The change set of the draft.
  */

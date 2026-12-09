@@ -9,6 +9,7 @@ const { createDraftStore } = await import("../static/js/draftstore.js");
 const { loopView, loopsView } = await import("../static/js/loops.js");
 const { gangolfRevision } = await import("./fixtures.mjs");
 const { createFlash } = await import("../static/js/parts.js");
+const { combinable, conflictPanel } = await import("../static/js/conflictpanel.js");
 
 const bodyOf = (draft) => draft.working.nodes.find((n) => n.symbol === "assessment_template").body;
 const text = (node) => node.textContent;
@@ -36,7 +37,7 @@ function loopRead(currentId = 12, extra = []) {
   return { id: 3, name: "Gangolf chat", description: "", current: { id: currentId, name: now.name, hash: "sha256:0123456789abcdef0123" }, integrity: { status: "loadable" }, changedAt: "2026-12-03T10:00:00Z", history };
 }
 
-const valid = { valid: true, lint: [], warnings: [] };
+const VALID = { valid: true, lint: [], warnings: [] };
 
 function setup(over = {}) {
   const revision = over.revision || gangolfRevision();
@@ -55,7 +56,7 @@ function setup(over = {}) {
     },
     async validate(blueprint) {
       state.validations.push(blueprint);
-      return over.validate ? over.validate(blueprint, state) : valid;
+      return over.validate ? over.validate(blueprint, state) : VALID;
     },
     async publish(id, body) {
       state.publishes.push({ id, body });
@@ -144,7 +145,7 @@ test("a validation answer for an older draft is dropped and cannot enable publis
   let release;
   const gate = new Promise((resolve) => (release = resolve));
   let calls = 0;
-  const env = await open({ validate: async () => { calls += 1; if (calls === 2) await gate; return valid; } });
+  const env = await open({ validate: async () => { calls += 1; if (calls === 2) await gate; return VALID; } });
   typeBody(env.view, "first");
   const first = env.queued.pop()();
   typeBody(env.view, "second");
@@ -730,12 +731,33 @@ test("the findings and the loader verdict sit below the editing area, so a resul
   assert.equal(panelRows.length, 0, "scenario: the selected member has no transition rows");
 });
 
-test("a transition is the default, a condition or a name and never more than one; each way is checked where it is typed", async () => {
+function withCode(symbol) {
+  const revision = gangolfRevision();
+  revision.blueprint.nodes.push({ symbol: "code_of", type: "process-step-code", name: "code_of", body: "def run(): pass" });
+  revision.blueprint.edges.push({ from: "code_of", to: symbol, role: "code" });
+  return revision;
+}
+
+const modesOf = (view, id) => findAll(byId(view, id), (n) => n.tag === "option").map((n) => n.getAttribute("value"));
+
+test("a step without code offers the default and a condition, and a condition is checked where it is typed", async () => {
   const env = await open({}, "check_draft");
-  const modes = findAll(byId(env.view, "row-1-mode"), (n) => n.tag === "option");
-  assert.deepEqual(modes.map((n) => n.getAttribute("value")), ["default", "when", "name"]);
+  assert.deepEqual(modesOf(env.view, "row-1-mode"), ["default", "when"]);
   assert.equal(findAll(byId(env.view, "row-0-mode"), (n) => n.tag === "option" && n.getAttribute("value") === "default")[0].disabled, true, "the step already has a default");
-  assert.equal(byId(env.view, "row-1-name"), undefined);
+  input(env.view, "row-1-mode", "when");
+  assert.match(text(byId(env.view, "row-1-when-error")), /Enter a condition/);
+  assert.equal(byId(env.view, "publish").disabled, true);
+  input(env.view, "row-1-when", '{"path":"reply","equals":"ACCEPT"}');
+  await settleValidation(env);
+  const edge = env.state.validations.at(-1).edges.find((e) => e.from === "check_draft" && e.to === "repair_response");
+  assert.deepEqual({ name: edge.name, when: edge.when, default: edge.default }, { name: undefined, when: { path: "reply", equals: "ACCEPT" }, default: undefined });
+  input(env.view, "row-1-mode", "default");
+  assert.equal(byId(env.view, "row-1-when"), undefined, "the condition input leaves with its mode");
+});
+
+test("a step with code offers the default and a name, and a name is checked where it is typed", async () => {
+  const env = await open({ revision: withCode("execute_tool") }, "execute_tool");
+  assert.deepEqual(modesOf(env.view, "row-0-mode"), ["default", "name"]);
   input(env.view, "row-0-mode", "name");
   assert.match(text(byId(env.view, "row-0-name-error")), /Enter a name/);
   assert.equal(byId(env.view, "publish").disabled, true);
@@ -744,15 +766,17 @@ test("a transition is the default, a condition or a name and never more than one
   input(env.view, "row-0-name", "accept");
   assert.equal(text(byId(env.view, "row-0-name-error")), "");
   await settleValidation(env);
-  const edge = env.state.validations.at(-1).edges.find((e) => e.from === "check_draft" && e.to === "return_draft");
+  const edge = env.state.validations.at(-1).edges.find((e) => e.from === "execute_tool" && e.to === "refresh_context");
   assert.deepEqual({ name: edge.name, when: edge.when, default: edge.default }, { name: "accept", when: undefined, default: undefined });
-  input(env.view, "row-0-mode", "when");
-  assert.equal(byId(env.view, "row-0-name"), undefined, "the name input leaves with its mode");
-  assert.match(text(byId(env.view, "row-0-when-error")), /Enter a condition/);
-  input(env.view, "row-0-when", '{"path":"reply","equals":"ACCEPT"}');
-  await settleValidation(env);
-  const back = env.state.validations.at(-1).edges.find((e) => e.from === "check_draft" && e.to === "return_draft");
-  assert.deepEqual({ name: back.name, when: back.when }, { name: undefined, when: { path: "reply", equals: "ACCEPT" } });
+});
+
+test("a transition added to a step with code and a default starts as a name that must be given", async () => {
+  const env = await open({ revision: withCode("execute_tool") }, "execute_tool");
+  button(env.view, "Add transition").click();
+  assert.deepEqual(modesOf(env.view, "row-1-mode"), ["default", "name"]);
+  assert.equal(byId(env.view, "row-1-mode").value, "name");
+  assert.match(text(byId(env.view, "row-1-name-error")), /Enter a name/);
+  assert.equal(byId(env.view, "validate").disabled, true);
 });
 
 test("a transition added to a step that has a default starts as a condition that must be given before the draft validates", async () => {
@@ -988,7 +1012,7 @@ test("after a choice the header, the banner and the panel agree, and focus moves
   assert.match(text(banner(env.view, "notice")), /1 of 2 changes clash with it and needs your choice/);
   assert.equal(text(focused()).startsWith("node "), true, "focus is on the next undecided clash");
   assert.equal(focused().tag, "h3");
-  findAll(env.view, (n) => n.tag === "button" && text(n) === "Keep theirs")[1].click();
+  findAll(env.view, (n) => n.tag === "button" && text(n) === "Keep theirs")[0].click();
   assert.doesNotMatch(text(banner(env.view, "notice")), /needs your choice|need your choice/);
   assert.match(text(banner(env.view, "notice")), /Every clash is settled/);
   assert.equal(focused().getAttribute("id"), "conflicts-summary");
@@ -1019,9 +1043,10 @@ test("a value typed into a clashed key after the clash opened survives the next 
 test("keeping mine after a later edit keeps that edit; keeping theirs takes their text without asking", async () => {
   const { env } = await clashed();
   typeBody(env.view, "Later edit.");
-  button(env.view, "Keep mine").click();
+  button(env.view, "Use this result").click();
   assert.equal(bodyOf(env.store.load(3)), "Later edit.");
   assert.equal(env.store.load(3).conflicts[0].choice, "mine");
+  button(env.view, "Decide again").click();
   button(env.view, "Keep theirs").click();
   assert.equal(bodyOf(env.store.load(3)), "Their prompt.");
   assert.equal(env.store.load(3).conflicts[0].choice, "theirs");
@@ -1061,7 +1086,7 @@ test("Combine both writes the user's lines first and then theirs, leaves the cla
   assert.equal(bodyOf(env.store.load(3)), "first\nsecond\nmy paragraph\ntheir paragraph");
   assert.equal(env.store.load(3).conflicts[0].choice, null, "still open");
   assert.equal(byId(env.view, "publish").disabled, true);
-  button(env.view, "Keep mine").click();
+  button(env.view, "Use this result").click();
   assert.equal(bodyOf(env.store.load(3)), "first\nsecond\nmy paragraph\ntheir paragraph");
 });
 
@@ -1118,4 +1143,268 @@ test("a revision created after the attempt but before the answer was lost is sti
   await publishNow(env);
   await later();
   assert.match(text(banner(env.view, "landed")), /probably landed as r3/);
+});
+
+const EDGE_CLASHES = {
+  when: { symbol: "check_draft", to: "return_draft", revision: () => gangolfRevision(), edit: (view) => input(view, "row-0-when", '{"path":"reply","equals":"OK"}'), row: 1, pend: (view) => input(view, "row-1-when", '{"path":') },
+  name: { symbol: "execute_tool", to: "refresh_context", revision: () => withCode("execute_tool"), edit: (view) => { input(view, "row-0-mode", "name"); input(view, "row-0-name", "go"); }, row: 0, pend: (view) => input(view, "row-0-name", "2fast") },
+};
+
+async function clashedEdge(way) {
+  const spec = EDGE_CLASHES[way];
+  const theirs = spec.revision();
+  theirs.blueprint.edges = theirs.blueprint.edges.filter((e) => !(e.from === spec.symbol && e.to === spec.to && !e.role));
+  theirs.process = { id: 14, name: "r3", hash: "sha256:new" };
+  const moved = loopRead(14, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }]);
+  const env = await open({ revision: spec.revision(), publish: async () => { throw new ApiError("conflict", 409, "revision_conflict", "moved", { current: 14 }); }, loopRead: (state) => (state.publishes.length > 0 ? moved : loopRead()), process: (id) => (id === 14 ? theirs : spec.revision()) }, spec.symbol);
+  spec.edit(env.view);
+  await settleValidation(env);
+  await publishNow(env);
+  await later();
+  spec.pend(env.view);
+  return { env, spec };
+}
+
+for (const way of ["name", "when"]) {
+  test(`taking theirs for a transition they removed leaves no pending ${way} text that holds publish with nothing to show`, async () => {
+    const { env, spec } = await clashedEdge(way);
+    assert.equal(env.store.load(3).conflicts.length, 1);
+    assert.deepEqual(Object.keys(env.store.load(3).invalid), [`${way}:${spec.symbol}:${spec.row}`]);
+    assert.match(text(byId(env.view, "publish-reason")), /Fix the fields marked invalid first/);
+    button(env.view, "Keep theirs").click();
+    assert.equal(byId(env.view, `row-${spec.row}-mode`), undefined, "the row is gone");
+    assert.deepEqual(env.store.load(3).invalid, {});
+    assert.equal(byId(env.view, "validate").disabled, false);
+    assert.doesNotMatch(text(byId(env.view, "publish-reason")), /invalid/);
+  });
+}
+
+test("keeping mine for a clashed transition keeps the text typed into its pending field", async () => {
+  const { env, spec } = await clashedEdge("name");
+  button(env.view, "Keep mine").click();
+  assert.deepEqual(Object.keys(env.store.load(3).invalid), [`name:${spec.symbol}:${spec.row}`]);
+  assert.equal(byId(env.view, `row-${spec.row}-name`) !== undefined, true, "the field that holds it is still shown");
+});
+
+function gatedPublish() {
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  return { release, publish: async () => { await gate; return { revision: { id: 99, name: "r4" } }; } };
+}
+
+test("the note is held while a publish is in flight and free again when the publish fails", async () => {
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const env = await open({ publish: async () => { await gate; throw new ApiError("other", 502, "publication_incomplete", "no", { allocated: [] }); } });
+  typeBody(env.view, "Sent.");
+  await settleValidation(env);
+  assert.equal(byId(env.view, "draft-note").disabled, false);
+  button(env.view, "Publish…").click();
+  button(env.view, "Publish revision").click();
+  await later();
+  assert.equal(byId(env.view, "draft-note").disabled, true, "held in flight");
+  release();
+  await later();
+  assert.equal(banner(env.view, "failure") !== undefined, true, "the publish failed");
+  assert.equal(byId(env.view, "draft-note").disabled, false);
+});
+
+test("text that reaches the note while a publish is in flight is not cleared by the answer", async () => {
+  const held = gatedPublish();
+  const env = await open({ publish: held.publish });
+  typeBody(env.view, "Sent.");
+  await settleValidation(env);
+  button(env.view, "Publish…").click();
+  button(env.view, "Publish revision").click();
+  await later();
+  const note = byId(env.view, "draft-note");
+  note.value = "typed during flight";
+  note.listeners.get("input")();
+  held.release();
+  await later();
+  assert.equal(env.state.publishes[0].body.note, "", "the request carried the note as it was");
+  assert.equal(env.store.load(3).note, "typed during flight", "the draft with the later note is still stored");
+});
+
+test("a publish answered after the user came back and changed only the note does not clear that note", async () => {
+  const held = gatedPublish();
+  let alive = true;
+  const env = await open({ live: () => alive, publish: held.publish });
+  typeBody(env.view, "Sent.");
+  await settleValidation(env);
+  button(env.view, "Publish…").click();
+  button(env.view, "Publish revision").click();
+  await later();
+  alive = false;
+  const second = await editorView({ ...env.context, live: () => true }, { name: "edit", id: "3", select: "assessment_template" });
+  await later();
+  const note = byId(second, "draft-note");
+  note.value = "only the note";
+  note.listeners.get("input")();
+  held.release();
+  await later();
+  assert.equal(bodyOf(env.store.load(3)), "Sent.");
+  assert.equal(env.store.load(3).note, "only the note");
+});
+
+test("an object-bodied clash offers no Combine both, and a text-bodied one does", () => {
+  const text3 = { kind: "node", key: "t", label: "node t", baseAbsent: false, theirsAbsent: false, base: { body: "a" }, theirs: { body: "c" }, choice: null };
+  const mine = { value: { body: "b" }, absent: false };
+  assert.equal(combinable(text3, mine), true);
+  const object = { key: "s", kind: "action" };
+  assert.equal(combinable({ ...text3, base: { body: object } }, mine), false);
+  assert.equal(combinable(text3, { value: { body: object }, absent: false }), false);
+  assert.equal(combinable({ ...text3, theirs: { body: object } }, mine), false);
+  const panel = conflictPanel({ conflicts: [{ ...text3, base: { body: object }, theirs: { body: object } }], currentOf: () => ({ value: { body: object }, absent: false }), disabled: false, onChoose: () => {}, onCombine: () => {} });
+  assert.equal(button(panel, "Keep mine") !== undefined, true, "the panel was built");
+  assert.equal(button(panel, "Combine both"), undefined);
+});
+
+test("a validation answer, with or without findings, rebuilds neither the detail panel nor its text area", async () => {
+  const lint = [{ symbol: "assessment_template", code: "x", message: "m" }];
+  let answers = 0;
+  const env = await open({ validate: async () => (answers++ === 0 ? VALID : { valid: false, lint, warnings: [], error: { code: "c", message: "m" } }) });
+  const panelOf = () => findAll(env.view, (n) => n.classes.has("edit-panel"))[0];
+  const before = { panel: panelOf(), area: byId(env.view, "body-edit") };
+  assert.equal(answers, 1, "a validation had answered");
+  typeBody(env.view, "A change.");
+  await settleValidation(env);
+  assert.equal(answers, 2, "the second answer carried findings");
+  assert.equal(panelOf(), before.panel);
+  assert.equal(byId(env.view, "body-edit"), before.area);
+});
+
+test("a transition is never offered back to its own step", async () => {
+  const env = await open({}, "check_draft");
+  const options = (id) => findAll(byId(env.view, id), (n) => n.tag === "option").map((n) => n.getAttribute("value"));
+  assert.equal(options("row-0-to").length > 1, true);
+  assert.equal(options("row-0-to").includes("check_draft"), false);
+  button(env.view, "Add transition").click();
+  assert.equal(options("row-2-to").includes("check_draft"), false);
+  assert.notEqual(byId(env.view, "row-2-to").value, "check_draft");
+});
+
+test("a step with no other step to lead to cannot add a transition", async () => {
+  const revision = gangolfRevision();
+  revision.blueprint.nodes = revision.blueprint.nodes.filter((n) => n.symbol === "recall_context");
+  revision.blueprint.edges = [];
+  const env = await open({ revision }, "recall_context");
+  assert.equal(findAll(env.view, (n) => n.getAttribute("data-focus") === "add-row")[0].disabled, true);
+});
+
+async function twoParagraphs() {
+  const base = gangolfRevision();
+  base.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = "first\nsecond";
+  const theirs = gangolfRevision();
+  theirs.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = "first\nsecond\ntheir paragraph";
+  theirs.process = { id: 14, name: "r3", hash: "sha256:new" };
+  const moved = loopRead(14, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }]);
+  const env = await open({ revision: base, publish: async () => { throw new ApiError("conflict", 409, "revision_conflict", "moved", { current: 14 }); }, loopRead: (state) => (state.publishes.length > 0 ? moved : loopRead()), process: (id) => (id === 14 ? theirs : base) });
+  typeBody(env.view, "first\nsecond\nmy paragraph");
+  await settleValidation(env);
+  await publishNow(env);
+  await later();
+  return env;
+}
+
+test("pressing Combine both again adds nothing and the button says it is done", async () => {
+  const env = await twoParagraphs();
+  const combine = button(env.view, "Combine both");
+  combine.click();
+  combine.click();
+  const once = "first\nsecond\nmy paragraph\ntheir paragraph";
+  assert.equal(bodyOf(env.store.load(3)), once);
+  assert.equal(button(env.view, "Combine both"), undefined);
+  const done = button(env.view, "Already combined");
+  assert.equal(done.disabled, true);
+  done.click();
+  assert.equal(bodyOf(env.store.load(3)), once);
+});
+
+test("a settled clash offers no act that could part its label from the text, only to decide again", async () => {
+  const env = await twoParagraphs();
+  button(env.view, "Combine both").click();
+  button(env.view, "Use this result").click();
+  const once = bodyOf(env.store.load(3));
+  assert.equal(button(env.view, "Combine both"), undefined);
+  assert.equal(button(env.view, "Use this result"), undefined);
+  assert.equal(button(env.view, "Keep theirs"), undefined);
+  assert.match(text(env.view), /kept mine/);
+  assert.equal(unresolvedOf(env.view), "0");
+  button(env.view, "Decide again").click();
+  assert.equal(env.store.load(3).conflicts[0].choice, null);
+  assert.match(text(banner(env.view, "notice")), /1 of 1 change clashes/);
+  assert.match(text(byId(env.view, "publish-reason")), /Settle every clash/);
+  assert.equal(bodyOf(env.store.load(3)), once, "reopening writes nothing");
+  assert.equal(focused().tag, "h3");
+  button(env.view, "Keep theirs").click();
+  assert.equal(bodyOf(env.store.load(3)), "first\nsecond\ntheir paragraph");
+  assert.match(text(env.view), /kept theirs/);
+});
+
+const unresolvedOf = (view) => byId(view, "conflicts-summary").getAttribute("data-open");
+
+test("the closing button says Keep mine until the value changed, then Use this result, also after a later reapply", async () => {
+  const { env, theirs } = await clashed();
+  assert.equal(button(env.view, "Keep mine") !== undefined, true);
+  typeBody(env.view, "Later edit.");
+  assert.equal(button(env.view, "Keep mine"), undefined);
+  assert.equal(button(env.view, "Use this result") !== undefined, true);
+  assert.equal(env.store.load(3).conflicts[0].touched, true);
+  const newest = gangolfRevision();
+  newest.blueprint.nodes.find((n) => n.symbol === "assessment_template").body = "Their prompt.";
+  newest.blueprint.maxVisits = 77;
+  newest.process = { id: 15, name: "r4", hash: "sha256:newest" };
+  const again = loopRead(15, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: false }, { revision: 15, name: "r4", basedOn: 14, createdAt: "2026-12-05T10:00:00Z", current: true }]);
+  const client = { ...env.client, loop: async () => again, process: async (id) => (id === 15 ? newest : id === 14 ? theirs : gangolfRevision()) };
+  const view = await editorView({ ...env.context, client }, { name: "edit", id: "3", select: "assessment_template" });
+  await later();
+  button(view, "Reapply my changes onto the current revision").click();
+  await later();
+  assert.equal(button(view, "Use this result") !== undefined, true, "the clash is carried as touched");
+});
+
+test("each clash leads to the field that holds the user's value and puts focus in it", async () => {
+  const { env } = await clashed();
+  button(env.view, "Edit your value").click();
+  assert.equal(focused().getAttribute("id"), "body-edit");
+  const edge = await clashedEdge("when");
+  button(edge.env.view, "Edit your value").click();
+  assert.equal(focused().getAttribute("id"), "row-1-to");
+});
+
+test("after a 409 the banner is brought into view, with or without clashes", async () => {
+  reset();
+  const { env } = await clashed();
+  assert.equal(scrolled.some(([node, options]) => node.classes.has("banners") && options.block === "center"), true);
+});
+
+test("when settling leaves the draft equal to the current revision, the banner says there is nothing to publish", async () => {
+  const { env } = await clashed();
+  assert.match(text(banner(env.view, "notice")), /1 change clashes/);
+  button(env.view, "Keep theirs").click();
+  const words = text(banner(env.view, "notice"));
+  assert.match(words, /Every clash is settled/);
+  assert.match(words, /nothing to publish/);
+  assert.doesNotMatch(words, /validate, then publish/);
+  assert.match(text(byId(env.view, "publish-reason")), /nothing to publish/);
+});
+
+test("a step whose prompt was edited carries the edited mark in the graph", async () => {
+  const env = await open({}, "assessment_template");
+  const boxOf = (symbol) => findAll(env.view, (n) => n.getAttribute("data-symbol") === symbol && n.classes.has("node"))[0];
+  assert.equal(boxOf("assess_situation").classes.has("edited"), false);
+  typeBody(env.view, "A changed prompt.");
+  assert.equal(boxOf("assess_situation").classes.has("edited"), true, "the step that uses the prompt");
+  assert.equal(boxOf("execute_tool").classes.has("edited"), false, "a step that does not");
+});
+
+test("a rejection about unreachable steps names them in the status line with a way to select each", async () => {
+  const env = await open({ validate: async () => ({ valid: false, lint: [], warnings: [], error: { code: "invalid_definition", message: "unreachable member step" } }) }, "check_draft");
+  input(env.view, "row-1-to", "check_repair");
+  await settleValidation(env);
+  const line = findAll(env.view, (n) => n.classes.has("validation-status"))[0];
+  assert.match(text(line), /Not reachable from the entry: .*repair_response/);
+  findAll(line, (n) => n.tag === "button" && text(n) === "repair_response")[0].click();
+  assert.equal(findAll(env.view, (n) => n.tag === "h2" && text(n).startsWith("repair_response")).length, 1);
 });

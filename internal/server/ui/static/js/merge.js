@@ -54,8 +54,7 @@ const GROUPS = { field: "fields", node: "nodes", edge: "edges" };
 
 /**
  * Reapplies a user's changes onto a newer revision with a per-key three-way merge over fields, nodes by symbol and edges by endpoints.
- * The user's side is always the working blueprint, so a value typed after a clash opened is never dropped; where both sides changed a key differently the result holds the user's value and lists an open clash with the true base and the newer value.
- * A clash carried from an earlier reapply stays open until the user closes it, unless the user's value now equals the newer revision's.
+ * The user's side is always the working blueprint; where both sides changed a key differently the result holds the user's value and an open clash, which stays open until the user closes it or their value equals the newer one.
  * @param base The blueprint the draft started from.
  * @param mine The blueprint the user edited.
  * @param theirs The blueprint of the loop's new current revision.
@@ -83,7 +82,7 @@ export function reapply(base, mine, theirs, { carried = [], from, to }) {
       if (chosen) continue;
       const baseValue = old ? (old.baseAbsent ? ABSENT : old.base) : valueOf(a[group], key);
       const sample = present(mineValue) || present(theirValue) || present(baseValue);
-      conflicts.push({ kind, key, label: label(kind, key, sample), base: present(baseValue), baseAbsent: baseValue === ABSENT, baseRevision: old ? old.baseRevision : from, theirs: present(theirValue), theirsAbsent: theirValue === ABSENT, theirsRevision: to, choice: null });
+      conflicts.push({ kind, key, label: label(kind, key, sample), base: present(baseValue), baseAbsent: baseValue === ABSENT, baseRevision: old ? old.baseRevision : from, theirs: present(theirValue), theirsAbsent: theirValue === ABSENT, theirsRevision: to, touched: Boolean(old && old.touched), choice: null });
     }
   }
   return { merged: build(parts), conflicts };

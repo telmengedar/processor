@@ -45,9 +45,32 @@ function sameLines(a, b) {
   return a.length === b.length && a.every((line, index) => line === b[index]);
 }
 
+function userFirst(rows) {
+  const out = [];
+  let run = [];
+  const flush = () => {
+    for (const row of run.filter((r) => r.tag === "theirs")) {
+      const twin = run.find((r) => r.tag === "mine" && r.text === row.text);
+      if (!twin) continue;
+      twin.tag = "both";
+      run.splice(run.indexOf(row), 1);
+    }
+    out.push(...run.filter((row) => row.tag.endsWith("-del")), ...run.filter((row) => row.tag === "mine" || row.tag === "both"), ...run.filter((row) => row.tag === "theirs"));
+    run = [];
+  };
+  for (const row of rows) {
+    if (row.tag === "same") {
+      flush();
+      out.push(row);
+    } else run.push(row);
+  }
+  flush();
+  return out;
+}
+
 /**
  * Compares two edits of the same text line by line against the text they both started from.
- * Each row says whose line it is: unchanged, added or removed by mine, by theirs or by both.
+ * Each row says whose line it is (unchanged, added or removed by mine, by theirs or by both); in a changed stretch the removals come first, then the user's lines, then theirs, and a line both added counts once.
  * @param base The lines both sides started from.
  * @param mine The lines of the user's edit.
  * @param theirs The lines of the newer revision.
@@ -71,7 +94,7 @@ export function threeWay(base, mine, theirs) {
     else if (!byMine && !byTheirs) rows.push({ tag: "both-del", text: base[i] });
     else rows.push({ tag: byMine ? "theirs-del" : "mine-del", text: base[i] });
   }
-  return rows;
+  return userFirst(rows);
 }
 
 const REMOVED = new Set(["mine-del", "theirs-del", "both-del"]);

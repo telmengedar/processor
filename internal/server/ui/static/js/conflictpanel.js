@@ -1,6 +1,6 @@
 import { h } from "./dom.js";
 import { bodyText } from "./format.js";
-import { collapseRows, linesOf, threeWay } from "./textdiff.js";
+import { collapseRows, combinedText, linesOf, threeWay } from "./textdiff.js";
 
 function sideText(value, absent) {
   if (absent) return "(absent)";
@@ -46,6 +46,15 @@ export function combinable(conflict, current) {
 }
 
 /**
+ * Builds the text that holds both sides' lines of a combinable clash, the user's first.
+ * @param conflict The conflict, which must be combinable.
+ * @param current The user's current value of the key.
+ */
+export function proposalOf(conflict, current) {
+  return combinedText(threeWay(linesOf(conflict.base.body), linesOf(current.value.body), linesOf(conflict.theirs.body)));
+}
+
+/**
  * The list of clashes after a reapply: each shows the lines that differ from the common base, marked by whose they are, and the choices. Nothing is chosen for the user.
  * @param options The inputs.
  * @param options.conflicts The conflicts of the draft.
@@ -53,15 +62,25 @@ export function combinable(conflict, current) {
  * @param options.disabled Whether the choices are held.
  * @param options.onChoose Called with a conflict and mine or theirs.
  * @param options.onCombine Called with a conflict to write the proposal that holds both sides' lines; the clash stays open.
+ * @param options.onEdit Called with a conflict to move focus to the field that holds the user's value.
+ * @param options.onReopen Called with a settled conflict to make it undecided again.
  */
-export function conflictPanel({ conflicts, currentOf, disabled, onChoose, onCombine }) {
+export function conflictPanel({ conflicts, currentOf, disabled, onChoose, onCombine, onEdit, onReopen }) {
   const open = conflicts.filter((c) => !c.choice).length;
+  const actions = (conflict, current) => {
+    if (conflict.choice) return [h("button", { type: "button", disabled, onclick: () => onReopen(conflict) }, "Decide again")];
+    const edit = h("button", { type: "button", onclick: () => onEdit(conflict) }, "Edit your value");
+    const choices = [h("button", { type: "button", "aria-pressed": "false", disabled, onclick: () => onChoose(conflict, "mine") }, conflict.touched ? "Use this result" : "Keep mine"), h("button", { type: "button", "aria-pressed": "false", disabled, onclick: () => onChoose(conflict, "theirs") }, "Keep theirs")];
+    if (!combinable(conflict, current)) return [...choices, edit];
+    const done = proposalOf(conflict, current) === current.value.body;
+    return [...choices, h("button", { type: "button", disabled: disabled || done, onclick: () => onCombine(conflict) }, done ? "Already combined" : "Combine both"), edit];
+  };
   return h(
     "section",
     { class: "panel conflicts", "aria-labelledby": "conflicts-title" },
     h("h2", { id: "conflicts-title", tabindex: "-1" }, `Changes that clash (${conflicts.length})`),
     h("p", { id: "conflicts-summary", tabindex: "-1", "data-open": String(open) }, open === 0 ? "Every clash is settled. Check the result, then validate and publish." : `${open} of ${conflicts.length} still need a choice. Nothing can be published until each one has.`),
-    h("p", { class: "muted" }, "Marked lines: “you” is your change, “they” came with the new revision, and a minus is a line that side removed. Keep mine keeps your value as it is now, including edits made after the clash opened. Combine both writes your lines first, then theirs, and leaves the clash open for you to review and edit."),
+    h("p", { class: "muted" }, "Marked lines: “you” is your change, “they” came with the new revision, and a minus is a line that side removed. Keep mine keeps your value as it is now, including edits made after the clash opened. Combine both writes your lines first, then theirs, once, and leaves the clash open for you to review and edit. A settled clash can be decided again."),
     h(
       "ul",
       { class: "conflict-list" },
@@ -75,12 +94,7 @@ export function conflictPanel({ conflicts, currentOf, disabled, onChoose, onComb
           baseName ? h("p", { class: "muted" }, `Marked against the common base, ${baseName}.`) : null,
           diffList(conflict, current),
           h("details", { class: "conflict-full" }, h("summary", {}, "Show both texts in full"), h("div", { class: "conflict-sides" }, fullText(conflict, current, "mine"), fullText(conflict, current, "theirs"))),
-          h(
-            "div",
-            { class: "actions" },
-            ...["mine", "theirs"].map((which) => h("button", { type: "button", "aria-pressed": conflict.choice === which ? "true" : "false", disabled, onclick: () => onChoose(conflict, which) }, which === "mine" ? "Keep mine" : "Keep theirs")),
-            combinable(conflict, current) ? h("button", { type: "button", disabled, onclick: () => onCombine(conflict) }, "Combine both") : null,
-          ),
+          h("div", { class: "actions" }, ...actions(conflict, current)),
         );
       }),
     ),
