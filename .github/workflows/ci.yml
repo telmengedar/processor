@@ -1,7 +1,3 @@
-# Fast unit-test CI: build, vet, Go unit tests, UI JS tests.
-# Standing rule (DiVoid #39820): per-push CI runs fast unit tests only. No
-# browser, e2e, Docker build, model call or running-server smoke step belongs
-# here, and no single test may exceed 5 s.
 name: ci
 
 on:
@@ -21,15 +17,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
 
@@ -39,19 +36,29 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      # Several internal/process tests run a python3 subprocess; ubuntu-latest
-      # ships python3, and this step fails loudly if that ever stops being true.
       - name: Require python3
         run: python3 --version
 
-      # -skip excludes the two tests that exceed the 5 s per-test ceiling
-      # (measured 6.1 s and 21 s on Linux). They stay runnable locally with a
-      # plain `go test ./...`. Anchored so no other test name can match.
       - name: Go unit tests
+        shell: bash
         run: >-
-          go test -count=1
+          go test -v -count=1
           -skip '^(TestSIGTERMDrainsAnInFlightRunInsteadOfDroppingIt|TestPositiveExperienceRejectsUncertainOrForeignEvidence)$'
-          ./...
+          ./... 2>&1 | tee "$RUNNER_TEMP/go-test.log"
+
+      - name: Slow Go tests (>= 1 s)
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Go tests taking 1 s or more (runner)"
+            echo
+            echo '```'
+            grep -E '^ *--- (PASS|FAIL): ' "$RUNNER_TEMP/go-test.log" \
+              | sed -E 's/^ *--- (PASS|FAIL): (.*) \(([0-9.]+)s\)$/\3 \1 \2/' \
+              | awk '$1 >= 1' | sort -rn || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: UI JS tests
         run: node --test internal/server/ui/jstest/*.test.mjs
