@@ -54,7 +54,7 @@ func TestRunDrainsTheSameRunStoreBothRunRoutesRecordInto(t *testing.T) {
 	api := argumentNames(t, run, "workflowapi", "New")
 	legacy := argumentNames(t, run, "server", "NewHandlerWithRuns")
 	drain := argumentNames(t, run, "", "serveAndDrain")
-	if len(api) != 4 || len(legacy) < 3 || len(drain) != 5 {
+	if len(api) != 5 || len(legacy) < 3 || len(drain) != 5 {
 		t.Fatalf("scenario broken: workflowapi.New takes %v, NewHandlerWithRuns takes %v and serveAndDrain takes %v", api, legacy, drain)
 	}
 	if api[2] == "" || drain[3] != api[2] || legacy[2] != api[2] {

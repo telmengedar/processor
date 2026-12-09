@@ -25,9 +25,9 @@ func newHandler(ctx context.Context, o options) (http.Handler, error) {
 	if err := seed(ctx, graph, runs); err != nil {
 		return nil, err
 	}
-	reader := &workflow.Reader{Graph: graph, Lister: graph, OperatorRoot: operatorRoot}
+	reader := &workflow.Reader{Graph: graph, Lister: graph, OperatorRoots: []int64{operatorRoot}}
 	mux := http.NewServeMux()
-	mux.Handle("/workflow/", workflowapi.New(o.token, reader, runs, nil))
+	mux.Handle("/workflow/", workflowapi.New(o.token, reader, runs, nil, nil))
 	mux.Handle("/ui/", ui.Handler())
 	mux.Handle("/", http.RedirectHandler("/ui/", http.StatusFound))
 	return mux, nil
