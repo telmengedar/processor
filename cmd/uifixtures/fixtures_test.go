@@ -626,6 +626,23 @@ func TestFixtureServerLetsTheExportedCurrentRevisionValidateAndPublishUnedited(t
 	}
 }
 
+func TestFixtureServerValidateNamesTheStepsThatUseTheChatInputsAndOutputs(t *testing.T) {
+	t.Parallel()
+
+	server := fixtureServer(t, options{token: "fixture"})
+	chat := editableChat(t, server)
+	var verdict struct {
+		Valid bool
+		Uses  struct{ Inputs, Outputs map[string][]string }
+	}
+	if status := send(t, server, http.MethodPost, "/workflow/validate", string(chat.blueprint), &verdict); status != http.StatusOK || !verdict.Valid {
+		t.Fatalf("validating the unedited export answered %d valid %v, want 200 true", status, verdict.Valid)
+	}
+	if !slices.Contains(verdict.Uses.Inputs["message"], "compose_response") || len(verdict.Uses.Inputs["persona"]) == 0 || len(verdict.Uses.Outputs["reply"]) == 0 {
+		t.Fatalf("uses %+v, want compose_response among the steps binding message and some step for persona and for reply", verdict.Uses)
+	}
+}
+
 func TestFixtureServerFailsAPublicationIncompleteOrUnverifiedAndMovesNothing(t *testing.T) {
 	t.Parallel()
 

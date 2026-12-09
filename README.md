@@ -43,7 +43,13 @@ not from the graph's `supersedes` or `revision` links; a revision outside every 
 `POST /workflow/validate` dry-runs a version 2 Blueprint through the same staged import and loader a publication
 would use, writing nothing: it answers whether the Blueprint is valid, the loader's error when it is not, lint
 findings that name the offending symbol, and warnings for tools that need a caller, run only in the operator scope
-or write to the graph.
+or write to the graph. Lint also flags a return step whose object output names an output the Blueprint does not declare
+(`undeclared_output`) or leaves one out (`missing_output`): the loader admits such a draft, and every run reaching the
+step fails with `invalid_output`. The answer carries `uses` whatever the verdict: `uses.inputs` maps each input name to
+the steps (by symbol, in node order) that select it through an `argument` binding in their input, output, exports or
+context values, and `uses.outputs` maps each output name to the return steps whose object output names it. Names the
+Blueprint no longer declares are listed too, so a renamed or removed declaration keeps its steps; a return output that is
+a binding rather than an object lists nothing.
 
 **Layout.** A revision's layout is where its members sit on the workflow canvas, kept in one `process-layout` node linked to the
 revision's root, never in the members themselves, so it changes no content, hash or edge, and the graph's own node placement has no effect on it.

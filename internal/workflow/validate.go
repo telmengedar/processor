@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 
@@ -20,18 +21,19 @@ type Finding struct {
 	Message string `json:"message"`
 }
 
-// Validation is the dry-run verdict on a Blueprint; Valid is the staged import's own answer and lint and warnings never change it.
+// Validation is the dry-run verdict on a Blueprint; Valid is the staged import's own answer and lint, warnings and uses never change it.
 type Validation struct {
 	Valid    bool           `json:"valid"`
 	Error    *process.Error `json:"error,omitempty"`
 	Lint     []Finding      `json:"lint"`
 	Warnings []Finding      `json:"warnings"`
+	Uses     Uses           `json:"uses"`
 }
 
 // Validate dry-runs b through the executor's own staged import and reports lint findings and runtime warnings; nothing is written anywhere.
 func Validate(ctx context.Context, b process.Blueprint) Validation {
 	catalogue := NewCatalogue()
-	result := Validation{Lint: lint(b, catalogue), Warnings: warnings(b, catalogue)}
+	result := Validation{Lint: lint(b, catalogue), Warnings: warnings(b, catalogue), Uses: usesOf(b)}
 	err := process.Validate(ctx, b)
 	var failure *process.Error
 	switch {
@@ -88,6 +90,7 @@ func lint(b process.Blueprint, catalogue Catalogue) []Finding {
 			continue
 		}
 		lintStep(node, table, add)
+		lintReturn(node, b.Outputs, add)
 		if key, _ := bodyMap(node.Body)["key"].(string); keys[key] {
 			add(node.Symbol, "duplicate_step_key", "another step carries the key "+strconv.Quote(key))
 		} else {
@@ -145,6 +148,24 @@ func lintStep(node process.DraftNode, table []StepKind, add func(symbol, code, m
 	for _, field := range table[index].Forbidden {
 		if isSet(body[field]) {
 			add(node.Symbol, "forbidden_field", "a "+kind+" step takes no "+field)
+		}
+	}
+}
+
+func lintReturn(node process.DraftNode, outputs map[string]process.Declaration, add func(symbol, code, message string)) {
+	body := bodyMap(node.Body)
+	keys, object := process.ReturnOutputKeys(body)
+	if body["kind"] != "return" || !object {
+		return
+	}
+	for _, key := range keys {
+		if _, declared := outputs[key]; !declared {
+			add(node.Symbol, "undeclared_output", "the output "+strconv.Quote(key)+" is not declared, so a run reaching this step fails with invalid_output")
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(outputs)) {
+		if !slices.Contains(keys, name) {
+			add(node.Symbol, "missing_output", "the declared output "+strconv.Quote(name)+" is not supplied, so a run reaching this step fails with invalid_output")
 		}
 	}
 }
