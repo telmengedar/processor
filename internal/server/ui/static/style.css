@@ -362,7 +362,7 @@ a.button-link { display: inline-block; padding: 6px 12px; border: 1px solid var(
 .finding.warning strong { color: var(--warn); }
 .findings { margin: 8px 0; }
 .findings summary { cursor: pointer; font-weight: 600; }
-.body-edit { display: block; width: 100%; overflow: hidden; font-family: var(--mono); font-size: 13px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 8px; resize: vertical; min-height: 18em; line-height: 1.45; }
+.body-edit, .field-edit { display: block; width: 100%; overflow: hidden; font-family: var(--mono); font-size: 13px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 8px; resize: vertical; min-height: 18em; line-height: 1.45; }
 .edit-panel .rows { display: grid; gap: 10px; }
 .edit-panel .row { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: center; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
 .edit-panel .row input[type="text"], .edit-panel .row select { width: 100%; min-width: 0; }
@@ -422,3 +422,24 @@ html { scroll-padding-top: 220px; }
 .loader-banner h2:focus, #conflicts-summary:focus { outline-offset: 4px; }
 .editor { overflow-anchor: none; }
 .diff li.diff-gap { display: block; padding-left: 8px; }
+.field-edit { min-height: 5em; }
+.node-form { display: grid; gap: 10px; }
+.node-form .form-row { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: center; }
+.node-form .form-row input[type="text"], .node-form .form-row select { width: 100%; min-width: 0; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.node-form h4 { margin: 4px 0; font-size: 13px; }
+.node-form .field-section p, .node-form .builtin-note { margin: 0 0 6px; font-size: 13px; }
+.field-area { display: grid; gap: 4px; justify-items: start; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
+.field-area label, .field-area .label { font-family: var(--mono); font-weight: 600; }
+.field-area textarea { width: 100%; }
+.field-area p { margin: 0; }
+.field-area.missing { border-style: dashed; border-color: var(--warn); }
+.field-section { display: grid; gap: 8px; }
+.mode-switch { margin: 4px 0 8px; }
+.mode-switch p { margin: 4px 0 0; font-size: 13px; }
+.tool-badge { margin-left: 6px; font-size: 12px; }
+.chips-list li { display: flex; align-items: center; gap: 6px; }
+.chip-note { font-size: 12px; }
+.field-area.removed { border-style: dashed; }
+.node-form .form-row .field-hint { grid-column: 1 / -1; margin: 0; }
+.field-area .field-hint { margin: 0; font-size: 13px; }
+.tool-actions { justify-self: start; }
