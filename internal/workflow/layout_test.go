@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/workflow"
 )
@@ -442,7 +443,7 @@ func (s *linkedRuns) ListProcessRuns(context.Context, workflow.RunQuery) (workfl
 	return workflow.RunPage{Rows: s.rows}, nil
 }
 
-func TestTheRunListSkipsALayoutNodeLinkedToTheSameProcess(t *testing.T) {
+func TestTheRunListDropsARowThatIsNotARunRecordEvenWhenTheStoreReturnsALayoutBody(t *testing.T) {
 	t.Parallel()
 	f := newLayoutFixture(t)
 	if _, err := f.loops.SetLayout(context.Background(), f.created.Revision.ID, layoutOf(map[string]process.Position{"attempt": {X: 1, Y: 1}})); err != nil {
@@ -460,5 +461,140 @@ func TestTheRunListSkipsALayoutNodeLinkedToTheSameProcess(t *testing.T) {
 	list, err := runs.List(context.Background(), workflow.RunFilter{Process: f.created.Revision.ID, Count: 10})
 	if err != nil || len(list.Runs) != 1 {
 		t.Fatalf("%+v %v", list, err)
+	}
+}
+
+type faultyLookups struct {
+	*loopGraph
+	linksOf int64
+	nodeOf  int64
+}
+
+func (g *faultyLookups) Links(ctx context.Context, id int64) ([]process.Edge, error) {
+	if id == g.linksOf {
+		return nil, errors.New("outage")
+	}
+	return g.loopGraph.Links(ctx, id)
+}
+
+func (g *faultyLookups) Node(ctx context.Context, id int64, f loop.Filter) (loop.Anchor, bool, error) {
+	if id == g.nodeOf {
+		return loop.Anchor{}, false, errors.New("outage")
+	}
+	return g.loopGraph.Node(ctx, id, f)
+}
+
+func TestALayoutLookupThatFailsIsAnOutageNeverAnAbsenceOfPositions(t *testing.T) {
+	t.Parallel()
+	g := &faultyLookups{loopGraph: newLoopGraph()}
+	loops := workflow.NewLoops(g, &workflow.Reader{Graph: g, Lister: g}, loopRoot)
+	reader := &workflow.Reader{Graph: g, Lister: g}
+	created := createLoop(t, loops, "Chat", retryBlueprint(t))
+	id := created.Revision.ID
+	if _, err := loops.SetLayout(context.Background(), id, layoutOf(map[string]process.Position{"attempt": {X: 1, Y: 2}})); err != nil {
+		t.Fatal(err)
+	}
+	var layoutID int64
+	nodes, _ := g.snapshot()
+	for nodeID, n := range nodes {
+		if n.Type == workflow.LayoutNodeType {
+			layoutID = nodeID
+		}
+	}
+	read, err := reader.Revision(context.Background(), id)
+	placed := 0
+	for _, node := range read.Blueprint.Nodes {
+		if node.Position != nil {
+			placed++
+		}
+	}
+	if err != nil || placed != 1 || layoutID == 0 {
+		t.Fatalf("scenario broken: %v with %d placed nodes and layout node %d", err, placed, layoutID)
+	}
+	before, _ := g.snapshot()
+	g.linksOf = id
+	if _, err := reader.Revision(context.Background(), id); !errors.Is(err, workflow.ErrGraphUnavailable) {
+		t.Errorf("a failed link lookup read as %v", err)
+	}
+	if _, err := loops.SetLayout(context.Background(), id, layoutOf(map[string]process.Position{"check": {X: 1, Y: 1}})); !errors.Is(err, workflow.ErrGraphUnavailable) {
+		t.Errorf("a failed link lookup on a write answered %v", err)
+	}
+	g.linksOf, g.nodeOf = 0, layoutID
+	if _, err := reader.Revision(context.Background(), id); !errors.Is(err, workflow.ErrGraphUnavailable) {
+		t.Errorf("a failed layout node read answered %v", err)
+	}
+	if _, err := loops.SetLayout(context.Background(), id, layoutOf(map[string]process.Position{"check": {X: 1, Y: 1}})); !errors.Is(err, workflow.ErrGraphUnavailable) {
+		t.Errorf("a failed layout node read on a write answered %v", err)
+	}
+	if after, _ := g.snapshot(); !maps.Equal(before, after) {
+		t.Error("a failed lookup was followed by a write")
+	}
+}
+
+func TestALayoutBodyOfAnotherVersionReadsAsNoPositions(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t)
+	member := f.created.Members["attempt"]
+	node, _ := f.g.CreateRootedNode(context.Background(), loopRoot, workflow.LayoutNodeType, "layout")
+	content, _ := json.Marshal(map[string]any{"version": 2, "positions": map[int64]process.Position{member: {X: 4, Y: 4}}})
+	if err := f.g.SetProcessContent(context.Background(), node, string(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.g.LinkProcessNodes(context.Background(), process.Edge{Source: node, Target: f.created.Revision.ID, LinkType: "Unidirectional", Context: "layout-of"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.layoutNodes()) != 1 || len(f.exported(t, f.created.Revision.ID)) != 0 {
+		t.Fatal("a layout of another version produced positions")
+	}
+}
+
+func TestAnUnverifiedPublicationListsItsLayoutNodeAmongTheAllocatedIds(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	created := createLoop(t, loops, "Chat", retryBlueprint(t))
+	b := retryBlueprint(t)
+	nodeOf(&b, "attempt").Position = &process.Position{X: 1, Y: 2}
+	g.calls = map[string]int{}
+	g.silentAt["content"] = 3
+	_, err := loops.Publish(context.Background(), created.Loop.ID, workflow.NewRevision{BaseRevision: created.Revision.ID, Blueprint: b})
+	var failure *workflow.PublicationFailure
+	if !errors.As(err, &failure) || !failure.Unverified || len(failure.Allocated) != len(b.Nodes)+2 {
+		t.Fatalf("got %v", err)
+	}
+	nodes, _ := g.snapshot()
+	layouts := 0
+	for _, id := range failure.Allocated {
+		if nodes[id].Type == workflow.LayoutNodeType {
+			layouts++
+		}
+	}
+	if layouts != 1 {
+		t.Fatalf("%d layout nodes among %v", layouts, failure.Allocated)
+	}
+}
+
+func TestALayoutNodeThatCannotBeDiscardedAfterAFailedPublicationIsListedAsAllocated(t *testing.T) {
+	t.Parallel()
+	g := newLoopGraph()
+	loops := newLoops(g, nil, nil)
+	b := retryBlueprint(t)
+	nodeOf(&b, "attempt").Position = &process.Position{X: 1, Y: 2}
+	g.failAt["link"] = len(b.Edges) + 1
+	g.failAt["discard"] = 1
+	_, err := loops.Create(context.Background(), workflow.NewLoop{Name: "Chat", Blueprint: &b})
+	var failure *workflow.PublicationFailure
+	if !errors.As(err, &failure) || len(failure.Allocated) != len(b.Nodes)+2 {
+		t.Fatalf("got %v", err)
+	}
+	nodes, _ := g.snapshot()
+	layouts := 0
+	for _, id := range failure.Allocated {
+		if nodes[id].Type == workflow.LayoutNodeType {
+			layouts++
+		}
+	}
+	if layouts != 1 || len(g.discarded) != 0 {
+		t.Fatalf("%d layout nodes among %v, discarded %v", layouts, failure.Allocated, g.discarded)
 	}
 }

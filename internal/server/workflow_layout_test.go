@@ -114,6 +114,11 @@ func TestPuttingAnUnreadableLayoutRequestIsRefusedBeforeTheGraphIsTouched(t *tes
 		"not JSON":        {id, "nope"},
 		"missing key":     {id, `{}`},
 		"null positions":  {id, `{"positions":null}`},
+		"null position":   {id, `{"positions":{"attempt":null}}`},
+		"empty position":  {id, `{"positions":{"attempt":{}}}`},
+		"only an x":       {id, `{"positions":{"attempt":{"x":5}}}`},
+		"only a y":        {id, `{"positions":{"attempt":{"y":5}}}`},
+		"null coordinate": {id, `{"positions":{"attempt":{"x":null,"y":1}}}`},
 		"unknown field":   {id, `{"positions":{"attempt":{"x":1,"y":1}},"extra":1}`},
 		"unknown subkey":  {id, `{"positions":{"attempt":{"x":1,"y":1,"z":1}}}`},
 		"trailing data":   {id, `{"positions":{"attempt":{"x":1,"y":1}}} {}`},
@@ -127,5 +132,19 @@ func TestPuttingAnUnreadableLayoutRequestIsRefusedBeforeTheGraphIsTouched(t *tes
 	}
 	if g.calls != calls || len(nodePositions(t, h, id)) != 0 {
 		t.Fatalf("graph calls %d became %d", calls, g.calls)
+	}
+}
+
+func TestPuttingALayoutOnARevisionThatDoesNotLoadAnswers422InvalidRequest(t *testing.T) {
+	t.Parallel()
+	g := &loopsGraph{workflowGraph: newWorkflowGraph()}
+	h := loopsHandler(g)
+	created := createdLoop(t, h, "Chat")
+	attempt := g.nodes[created.Members["attempt"]]
+	attempt.Content += " "
+	g.nodes[attempt.ID] = attempt
+	response := putLayout(h, strconv.FormatInt(created.Revision.ID, 10), `{"positions":{"attempt":{"x":1,"y":1}}}`)
+	if response.Code != http.StatusUnprocessableEntity || errorCode(t, response) != "invalid_request" {
+		t.Fatalf("%d %s", response.Code, response.Body.String())
 	}
 }

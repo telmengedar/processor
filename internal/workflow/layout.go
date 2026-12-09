@@ -104,17 +104,19 @@ func (l *Loops) createLayout(ctx context.Context, revision int64, placed map[int
 		return 0, err
 	}
 	if err := l.Store.SetProcessContent(ctx, id, content); err != nil {
-		return 0, l.discardLayout(ctx, id, err)
+		return l.discardLayout(ctx, id, err)
 	}
 	if err := l.link(ctx, id, revision, layoutVerb); err != nil {
-		return 0, l.discardLayout(ctx, id, err)
+		return l.discardLayout(ctx, id, err)
 	}
 	return id, nil
 }
 
-func (l *Loops) discardLayout(ctx context.Context, id int64, cause error) error {
-	_ = l.Store.DiscardNode(context.WithoutCancel(ctx), id)
-	return cause
+func (l *Loops) discardLayout(ctx context.Context, id int64, cause error) (int64, error) {
+	if l.Store.DiscardNode(context.WithoutCancel(ctx), id) != nil {
+		return id, cause
+	}
+	return 0, cause
 }
 
 // SetLayout replaces the layout of a loadable revision with the requested positions in one body write and returns the layout the graph now holds; content, hashes and edges are untouched.
