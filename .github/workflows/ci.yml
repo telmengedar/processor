@@ -1,7 +1,3 @@
-# Fast unit-test CI: build, vet, Go unit tests, UI JS tests.
-# Standing rule (DiVoid #39820): per-push CI runs fast unit tests only. No
-# browser, e2e, Docker build, model call or running-server smoke step belongs
-# here, and no single test may exceed 5 s.
 name: ci
 
 on:
@@ -28,8 +24,6 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # The module has no dependencies and so no go.sum; the default cache
-          # would key on go.sum and annotate every run with a restore failure.
           cache: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -42,17 +36,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      # Several internal/process tests run a python3 subprocess; ubuntu-latest
-      # ships python3, and this step fails loudly if that ever stops being true.
       - name: Require python3
         run: python3 --version
 
-      # -skip excludes the two tests that exceed the 5 s per-test ceiling
-      # (measured 6.1 s and 21 s on Linux). They stay runnable locally with a
-      # plain `go test ./...`. Anchored so no other test name can match.
-      # -v prints "--- PASS: <test> (<n>s)" for every test, so the runner log
-      # carries each per-test time (DiVoid #39820 measures "in CI"). pipefail is
-      # on for a bash step, so a failing go test still fails the step.
       - name: Go unit tests
         shell: bash
         run: >-
@@ -60,8 +46,6 @@ jobs:
           -skip '^(TestSIGTERMDrainsAnInFlightRunInsteadOfDroppingIt|TestPositiveExperienceRejectsUncertainOrForeignEvidence)$'
           ./... 2>&1 | tee "$RUNNER_TEMP/go-test.log"
 
-      # Lists every test that took 1 s or more, slowest first, in the step log
-      # and on the run summary page. Runs even when the tests failed.
       - name: Slow Go tests (>= 1 s)
         if: always()
         shell: bash
