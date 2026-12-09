@@ -173,10 +173,15 @@ func run(human io.Writer) int {
 		runs = workflow.NewRuns(graph, workflowRoot, logger)
 	}
 	reader := &workflow.Reader{Graph: graph, Lister: graph}
+	var loops *workflow.Loops
 	if operatorEnabled {
-		reader.OperatorRoot = operatorProfile.DefinitionRoot
+		reader.OperatorRoots = append([]int64{operatorProfile.DefinitionRoot, operatorProfile.RegistryRoot, operatorProfile.ControlRoot}, operatorProfile.DataRoots...)
+		reader.OperatorPins = []int64{operatorProfile.Operator.ID, operatorProfile.Generator.ID}
 	}
-	workflowRoutes := workflowapi.New(workflowToken, reader, runs, engine)
+	if workflowRoot > 0 {
+		loops = workflow.NewLoops(graph, reader, workflowRoot)
+	}
+	workflowRoutes := workflowapi.New(workflowToken, reader, runs, loops, engine)
 	main, lan := wireEndpoints(ln, lanAddr, lanEnabled, workflowRoutes, server.NewHandlerWithRuns(ctx, turn, runs, engine), logger)
 	if serveErr := serveAndDrain(ctx, main, lan, runs, logger); serveErr != nil {
 		logger.Error("serve", "error", serveErr)

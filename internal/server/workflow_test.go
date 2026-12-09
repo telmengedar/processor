@@ -86,7 +86,7 @@ func composed(g *workflowGraph, token string, runs *workflow.Runs, turn *loop.Tu
 		engine = engines[0]
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/workflow/", workflowapi.New(token, &workflow.Reader{Graph: g, Lister: g}, runs, engine))
+	mux.Handle("/workflow/", workflowapi.New(token, &workflow.Reader{Graph: g, Lister: g}, runs, nil, engine))
 	mux.Handle("/", NewHandlerWithRuns(context.Background(), turn, runs, engines...))
 	return mux
 }
@@ -125,7 +125,8 @@ func publishedWorkflow(t *testing.T, g *workflowGraph) process.Publication {
 
 var workflowPaths = []struct{ method, path string }{
 	{"GET", "/workflow/catalogue"}, {"GET", "/workflow/processes"}, {"GET", "/workflow/processes/101"},
-	{"POST", "/workflow/processes"}, {"POST", "/workflow/validate"}, {"GET", "/workflow/validate"}, {"GET", "/workflow/other"}, {"DELETE", "/workflow/catalogue"},
+	{"POST", "/workflow/processes"}, {"GET", "/workflow/loops"}, {"POST", "/workflow/loops"}, {"GET", "/workflow/loops/1"}, {"PATCH", "/workflow/loops/1"},
+	{"POST", "/workflow/loops/1/revisions"}, {"PUT", "/workflow/loops/1/current"}, {"POST", "/workflow/validate"}, {"GET", "/workflow/validate"}, {"GET", "/workflow/other"}, {"DELETE", "/workflow/catalogue"},
 }
 
 func TestWorkflowRoutesFailClosedWhenUnconfigured(t *testing.T) {
