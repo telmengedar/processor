@@ -13,7 +13,7 @@ import { CALLERS_TEXT } from "./loopmodel.js";
  */
 export function findingsBlock({ mapped, outdated, unreachable, onSelect }) {
   const named = unreachable.length === 0 ? null : h("p", {}, "The graph shows these steps as not reachable from the entry: ", ...unreachable.flatMap((symbol, index) => [index > 0 ? ", " : null, h("button", { type: "button", class: "link", onclick: () => onSelect(symbol) }, symbol)]), ".");
-  const banner = mapped.error ? h("section", { class: "error loader-banner", role: "alert" }, h("h2", { tabindex: "-1" }, "The loader rejects this draft"), h("p", {}, h("code", {}, mapped.error.code), `: ${mapped.error.message}`), named) : null;
+  const banner = mapped.error ? h("section", { class: "error loader-banner", role: "alert" }, h("h2", { tabindex: "-1" }, "The server rejects this draft"), h("p", {}, h("code", {}, mapped.error.code), `: ${mapped.error.message}`), named) : null;
   if (mapped.all.length === 0) return h("div", {}, banner);
   const items = [...mapped.all].sort((a, b) => (a.group === b.group ? 0 : a.group === "lint" ? -1 : 1)).map((finding) =>
     h(

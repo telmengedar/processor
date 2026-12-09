@@ -1,6 +1,7 @@
 import { ApiError } from "./api.js";
 import { conflictPanel, proposalOf } from "./conflictpanel.js";
 import { INTERFACE_TEXT, changeSet, cloneBlueprint, declKey, declNodeKey, declarationEntries, editedSymbols, fieldId, fieldKey, interfaceChanged, parseBody, parseDeclName, parseFieldText, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftDecl, shiftInvalid, stepSymbols, transitionRows, unshiftDecl, sameValue, withBody, withBodyField, withDeclarations, withField, withRestoredField, withMode, withTransitions } from "./draftmodel.js";
+import { dropParts, entriesOf, mapOf, partId, partKey, shiftParts, starterOf, unshiftParts, whenParts } from "./shapemodel.js";
 import { changeCount, hasWork } from "./draftstore.js";
 import { saveText } from "./download.js";
 import { h, mount } from "./dom.js";
@@ -17,7 +18,7 @@ import { currentOf, reapply, settle } from "./merge.js";
 import { buildModel } from "./model.js";
 import { badge, loopsUnavailable } from "./parts.js";
 import { editHash, loopHash, processHash } from "./router.js";
-import { NODE_REF, declarationTypesOf, defaultDeclarationType, toolFacts } from "./rules.js";
+import { NODE_REF, dataMembersOf, declarationTypesOf, defaultDeclarationType, fieldFacts, toolFacts } from "./rules.js";
 
 const DEBOUNCE_MS = 800;
 const STEP_TYPE = "process-step";
@@ -81,7 +82,7 @@ export async function editorView(context, route) {
     draft = newDraft(loop, revision);
   }
 
-  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || "", busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: null, failure: null, landed: null, check: null, json: "", removed: null, removedDecls: { inputs: new Map(), outputs: new Map() }, declOpen: false };
+  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || "", busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: null, failure: null, landed: null, check: null, json: "", removed: null, removedDecls: { inputs: new Map(), outputs: new Map() }, declOpen: false, fieldJson: new Set(), rowsGone: new Map(), shapeMemory: new Map(), goneCount: 0 };
   let cancelTimer = () => {};
   let drawn = null;
   let panel = null;
@@ -141,7 +142,7 @@ export async function editorView(context, route) {
   }
 
   function onlyEmptyFields() {
-    return Object.entries(draft.invalid).every(([key, text]) => (key.startsWith("nodefield:") || key.startsWith("decl:") || key.startsWith("declnode:")) && text.trim() === "");
+    return Object.entries(draft.invalid).every(([key, text]) => (key.startsWith("nodefield:") || key.startsWith("part:") || key.startsWith("decl:") || key.startsWith("declnode:")) && text.trim() === "");
   }
 
   function statusText() {
@@ -156,8 +157,8 @@ export async function editorView(context, route) {
     const { valid, lint, warnings, error } = state.validation.result;
     const extras = `${lint.length} ${lint.length === 1 ? "finding" : "findings"}, ${warnings.length} ${warnings.length === 1 ? "warning" : "warnings"}`;
     if (valid) return `Valid. ${extras}.`;
-    if (lint.length === 0 && error) return `Not valid: the loader rejects this draft (${error.message}).`;
-    return `Not valid: the loader rejects this draft. ${extras}.`;
+    if (lint.length === 0 && error) return `Not valid: the server rejects this draft (${error.message}).`;
+    return `Not valid: the server rejects this draft. ${extras}.`;
   }
 
   async function runValidate() {
@@ -236,6 +237,15 @@ export async function editorView(context, route) {
     return body && typeof body === "object" ? String(body.kind || "") : "";
   }
 
+  function forgetMemory(symbol, field) {
+    for (const key of [...state.shapeMemory.keys()]) if (key.startsWith(`${symbol}:${field}:`)) state.shapeMemory.delete(key);
+  }
+
+  function forgetRows(symbol, field) {
+    state.rowsGone.delete(`${symbol}:${field}`);
+    forgetMemory(symbol, field);
+  }
+
   const handlers = {
     select: (symbol) => choose(symbol, true, "panel"),
     onBody(symbol, text) {
@@ -283,6 +293,7 @@ export async function editorView(context, route) {
       }
       delete draft.invalid[`when:${symbol}:${index}`];
       delete draft.invalid[`name:${symbol}:${index}`];
+      delete draft.invalid[`whenvalue:${symbol}:${index}`];
       const next = withMode(rows, index, patch.mode);
       if (patch.mode === "when" && !next[index].when) draft.invalid[`when:${symbol}:${index}`] = "";
       if (patch.mode === "name" && !next[index].name) draft.invalid[`name:${symbol}:${index}`] = "";
@@ -301,6 +312,7 @@ export async function editorView(context, route) {
     onRemove(symbol, index) {
       const rows = transitionRows(working(), symbol);
       draft.invalid = shiftInvalid(draft.invalid, symbol, index);
+      for (const key of [...state.fieldJson]) if (key.startsWith(`${symbol}:`) && /^\d+$/.test(key.slice(symbol.length + 1))) state.fieldJson.delete(key);
       change(withTransitions(working(), symbol, rows.filter((_, i) => i !== index)), { graph: true, panel: true, focus: "add-row" });
     },
     onMode(next) {
@@ -326,6 +338,19 @@ export async function editorView(context, route) {
       change(withBodyField(working(), symbol, field, value));
     },
     onFieldAdd(symbol, field) {
+      const node = working().nodes.find((n) => n.symbol === symbol);
+      const facts = fieldFacts(catalogue, node.type === STEP_TYPE ? "step" : "tool", field);
+      const starter = facts ? starterOf(facts.shape, field, (dataMembersOf(catalogue, modelNow().members) || []).length) : null;
+      if (starter) {
+        for (const [index, part] of starter.empty) draft.invalid[partKey(symbol, field, index, part)] = "";
+        if (starter.value === undefined) {
+          pendingChange();
+          drawPanel(starter.focus);
+          return;
+        }
+        change(withBodyField(working(), symbol, field, starter.value), { panel: true, focus: starter.focus });
+        return;
+      }
       draft.invalid[fieldKey(symbol, field)] = "";
       pendingChange();
       drawPanel(fieldId(field));
@@ -341,6 +366,9 @@ export async function editorView(context, route) {
       }
       const restore = state.removed && state.removed.items.has(field) ? `restore-${fieldId(field)}` : node.type === STEP_TYPE ? "node-kind" : "nf-name";
       delete draft.invalid[key];
+      draft.invalid = dropParts(draft.invalid, symbol, field);
+      state.fieldJson.delete(`${symbol}:${field}`);
+      forgetRows(symbol, field);
       if (had) {
         change(withBodyField(working(), symbol, field, undefined), { panel: true, focus: restore });
         return;
@@ -371,6 +399,101 @@ export async function editorView(context, route) {
       if (!facts || !facts.builtin.schema) return;
       delete draft.invalid[fieldKey(symbol, "schema")];
       change(withBodyField(working(), symbol, "schema", cloneBlueprint(facts.builtin.schema)), { panel: true, focus: fieldId("schema") });
+    },
+    valueOf: (symbol, field) => working().nodes.find((n) => n.symbol === symbol).body[field],
+    whenOf: (symbol, index) => whenParts(transitionRows(working(), symbol)[index], draft.invalid[`when:${symbol}:${index}`]),
+    onFieldJson(symbol, field, on) {
+      if (on) state.fieldJson.add(`${symbol}:${field}`);
+      else state.fieldJson.delete(`${symbol}:${field}`);
+      drawPanel(`${fieldId(field)}-switch`);
+    },
+    memoryOf(symbol, field, index) {
+      const key = `${symbol}:${field}:${index}`;
+      if (!state.shapeMemory.has(key)) state.shapeMemory.set(key, new Map());
+      return state.shapeMemory.get(key);
+    },
+    goneOf: (symbol, field) => state.rowsGone.get(`${symbol}:${field}`) || [],
+    onValue(symbol, field, value, { focus, clear, set }) {
+      for (const [index, part] of clear || []) delete draft.invalid[partKey(symbol, field, index, part)];
+      for (const [index, part, text] of set || []) draft.invalid[partKey(symbol, field, index, part)] = text;
+      change(withBodyField(working(), symbol, field, value), focus ? { panel: true, focus } : {});
+    },
+    onPart(symbol, field, index, part, text, focus) {
+      const key = partKey(symbol, field, index, part);
+      if (text === undefined) delete draft.invalid[key];
+      else draft.invalid[key] = text;
+      pendingChange();
+      if (!pendingNow()) queueValidate();
+      if (focus) drawPanel(focus);
+    },
+    onRowRemoved(symbol, field, index, value, focus, kept) {
+      draft.invalid = shiftParts(draft.invalid, symbol, field, index);
+      forgetMemory(symbol, field);
+      let at = focus;
+      if (kept) {
+        const key = `${symbol}:${field}`;
+        state.goneCount += 1;
+        state.rowsGone.set(key, [...(state.rowsGone.get(key) || []), { id: state.goneCount, index, kept }]);
+        at = `restore-${partId(field, "gone", state.goneCount)}`;
+      }
+      change(withBodyField(working(), symbol, field, value), { panel: true, focus: at });
+    },
+    onRowRestore(symbol, field, id) {
+      const key = `${symbol}:${field}`;
+      const card = (state.rowsGone.get(key) || []).find((entry) => entry.id === id);
+      if (!card) return;
+      const current = handlers.valueOf(symbol, field);
+      let at;
+      let next;
+      if (card.kept.entry) {
+        const entries = entriesOf(current);
+        const taken = entries.findIndex(([name]) => name === card.kept.entry[0]);
+        if (taken >= 0) {
+          drawPanel(partId(field, taken, "name"));
+          return;
+        }
+        at = Math.min(card.index, entries.length);
+        entries.splice(at, 0, cloneBlueprint({ value: card.kept.entry }).value);
+        next = mapOf(entries);
+      } else {
+        const taken = current.findIndex((item) => item.key === card.kept.item.key);
+        if (taken >= 0) {
+          drawPanel(partId(field, taken, "name"));
+          return;
+        }
+        at = Math.min(card.index, current.length);
+        next = [...current];
+        next.splice(at, 0, cloneBlueprint({ value: card.kept.item }).value);
+      }
+      state.rowsGone.set(key, state.rowsGone.get(key).filter((entry) => entry.id !== id));
+      draft.invalid = unshiftParts(draft.invalid, symbol, field, at);
+      forgetMemory(symbol, field);
+      change(withBodyField(working(), symbol, field, next), { panel: true, focus: partId(field, at, "name") });
+    },
+    onWhenPath(symbol, index, text) {
+      const row = transitionRows(working(), symbol)[index];
+      const { equals } = whenParts(row, draft.invalid[`when:${symbol}:${index}`]);
+      return handlers.onWhen(symbol, index, JSON.stringify({ path: text, equals }));
+    },
+    onWhenEquals(symbol, index, value, focus) {
+      const row = transitionRows(working(), symbol)[index];
+      const { path } = whenParts(row, draft.invalid[`when:${symbol}:${index}`]);
+      delete draft.invalid[`whenvalue:${symbol}:${index}`];
+      const error = handlers.onWhen(symbol, index, JSON.stringify({ path, equals: value }));
+      if (focus) drawPanel(focus);
+      return error;
+    },
+    onWhenText(symbol, index, text) {
+      const key = `whenvalue:${symbol}:${index}`;
+      if (text === undefined) delete draft.invalid[key];
+      else draft.invalid[key] = text;
+      pendingChange();
+      if (!pendingNow()) queueValidate();
+    },
+    onWhenJson(symbol, index, on) {
+      if (on) state.fieldJson.add(`${symbol}:${index}`);
+      else state.fieldJson.delete(`${symbol}:${index}`);
+      drawPanel(`row-${index}-when-switch`);
     },
   };
 
@@ -472,7 +595,12 @@ export async function editorView(context, route) {
     onRestore(map, name) {
       const kept = state.removedDecls[map].get(name);
       const entries = declarationEntries(working(), map);
-      if (kept === undefined || entries.some(([existing]) => existing === name)) return;
+      if (kept === undefined) return;
+      const taken = entries.findIndex(([existing]) => existing === name);
+      if (taken >= 0) {
+        drawFields(`decl-${map}-${taken}-name`);
+        return;
+      }
       state.removedDecls[map].delete(name);
       const at = Math.min(kept.index, entries.length);
       draft.invalid = unshiftDecl(draft.invalid, map, at);
@@ -539,7 +667,7 @@ export async function editorView(context, route) {
       mount(slots.panel, h("div", { class: "panel" }, h("h2", { tabindex: "-1" }, "Details"), h("p", { class: "muted" }, "Select a step or member to edit its body, prompt template or transitions.")));
       return;
     }
-    panel = editPanel({ entry, model, steps: stepSymbols(working()), rows: entry.isStep ? transitionRows(working(), entry.symbol) : [], mapped: mappedNow(), edited: editedNow, clashes: openClashesOf(entry.symbol), invalid: draft.invalid, disabled: setHeld(), removed: state.removed && state.removed.symbol === entry.symbol ? state.removed.items : new Map(), catalogue, version: working().version, mode: modeStore.get(), handlers });
+    panel = editPanel({ outdated: outdated(), entry, model, steps: stepSymbols(working()), rows: entry.isStep ? transitionRows(working(), entry.symbol) : [], mapped: mappedNow(), edited: editedNow, clashes: openClashesOf(entry.symbol), invalid: draft.invalid, disabled: setHeld(), removed: state.removed && state.removed.symbol === entry.symbol ? state.removed.items : new Map(), catalogue, version: working().version, mode: modeStore.get(), json: state.fieldJson, handlers });
     mount(slots.panel, panel.element);
     panel.fit();
     if (focus) {
@@ -582,7 +710,7 @@ export async function editorView(context, route) {
   function drawFindings(quiet) {
     const mapped = mappedNow();
     mount(slots.findings, findingsBlock({ mapped, outdated: outdated(), unreachable: unreachableNow(mapped), onSelect: (symbol) => choose(symbol, true, "panel") }));
-    if (panel) panel.refreshFindings(mapped);
+    if (panel) panel.refreshFindings(mapped, outdated());
     if (drawn) drawn.setFindings(countsMap());
     if (!quiet) drawList();
   }
@@ -591,6 +719,11 @@ export async function editorView(context, route) {
     const model = modelNow();
     state.selected = model.bySymbol.has(symbol) ? symbol : "";
     if (state.removed && state.removed.symbol !== state.selected) state.removed = null;
+    if (state.lastShape !== state.selected) {
+      state.rowsGone.clear();
+      state.shapeMemory.clear();
+      state.lastShape = state.selected;
+    }
     if (user && state.declOpen) {
       state.declOpen = false;
       drawFields();
@@ -699,6 +832,13 @@ export async function editorView(context, route) {
       if (kind === "declnode") return { key, label: `${symbol === "inputs" ? "Input" : "Output"} ${Number(row) + 1}, node type`, symbol: "", target: `decl-${symbol}-${row}-nodetype` };
       if (kind === "decl") return { key, label: `${symbol === "inputs" ? "Input" : "Output"} ${Number(row) + 1}, name`, symbol: "", target: `decl-${symbol}-${row}-name` };
       if (kind === "body") return { key, label: `${symbol} definition`, symbol, target: "body-edit" };
+      if (kind === "part") {
+        const [field, index, part] = row.split(":");
+        const word = { name: `row ${Number(index) + 1}, name`, value: `row ${Number(index) + 1}, value`, text: "", root: "root", anchor: "anchor", type: "node type" }[part];
+        const base = partId(field, index, part);
+        return { key, label: [`${symbol}, field ${field}`, word].filter(Boolean).join(", "), symbol, target: part === "value" ? [`${base}-number`, `${base}-json`, `${base}-kind`] : [base] };
+      }
+      if (kind === "whenvalue") return { key, label: `${symbol} condition value, transition ${Number(row) + 1}`, symbol, target: [`row-${row}-equals-number`, `row-${row}-equals-json`, `row-${row}-equals-kind`] };
       if (kind === "nodefield") return { key, label: `${symbol}, field ${row}`, symbol, target: fieldId(row) };
       const word = kind === "when" ? "condition" : "name";
       return { key, label: `${symbol} ${word}, transition ${Number(row) + 1}`, symbol, target: `row-${row}-${kind}` };
@@ -715,7 +855,7 @@ export async function editorView(context, route) {
       state.declOpen = true;
       drawFields();
     } else if (field.symbol) choose(field.symbol, true);
-    const target = byId(field.target);
+    const target = [field.target].flat().map(byId).find(Boolean);
     if (target) reveal(target);
   }
 

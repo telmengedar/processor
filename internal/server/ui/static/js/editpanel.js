@@ -3,7 +3,9 @@ import { countText, countsOf, rowFindings } from "./findings.js";
 import { h, mount } from "./dom.js";
 import { stepForm, toolForm } from "./nodeform.js";
 import { definition, fieldError, setError, toolBadges } from "./parts.js";
-import { builtinsOf, formOffered, stepKindNames, toolFacts } from "./rules.js";
+import { builtinsOf, conditionFacts, dataMembersOf, formOffered, sourcesFor, stepKindNames, toolFacts } from "./rules.js";
+import { conditionForm } from "./shapeforms.js";
+import { fieldHoldsParts, holdReason, whenParts } from "./shapemodel.js";
 
 function findingItems(found) {
   return found.map((finding) => h("li", { class: finding.group === "lint" ? "finding lint" : "finding warning" }, h("strong", {}, finding.group === "lint" ? "Error " : "Warning "), h("code", {}, finding.code), `: ${finding.message}`));
@@ -24,9 +26,9 @@ function chip(member, role, mapped, edited, select, catalogue) {
 }
 
 const MODES = [
-  ["default", "Default: taken when no other transition matches"],
-  ["when", "Condition: taken when the step's output matches"],
-  ["name", "Name: taken when the step's code picks this name"],
+  ["default", "Default", "Taken when no other transition matches."],
+  ["when", "Condition", "Taken when the step's output matches the condition."],
+  ["name", "Name", "Taken when the step's code picks this name."],
 ];
 
 /**
@@ -45,7 +47,9 @@ const MODES = [
  * @param options.removed The fields removed from this node in this visit, by field name, that can still be restored.
  * @param options.catalogue The catalogue the server published; steps and tools open as a form only when it describes them.
  * @param options.version The blueprint version.
+ * @param options.outdated Whether the findings belong to an earlier version of the draft.
  * @param options.mode The tab's choice of how steps and tools are edited, form or json.
+ * @param options.json The fields and conditions the user switched to JSON in this visit, as step symbol and field, or step symbol and row.
  * @param options.handlers The callbacks that change the draft.
  * @param options.handlers.select Called with a symbol to select.
  * @param options.handlers.onBody Called with the symbol and the edited body text; returns the error text, empty when the text is valid.
@@ -64,10 +68,22 @@ const MODES = [
  * @param options.handlers.onBuiltin Called with the tool symbol and the builtin chosen.
  * @param options.handlers.onPublishedSchema Called with the tool symbol to fill its schema from the builtin.
  * @param options.handlers.onFieldRestore Called with the symbol and a removed body field to bring back with its value.
+ * @param options.handlers.valueOf Returns the value a body field holds in the draft now.
+ * @param options.handlers.whenOf Returns the path and value the condition of a transition row holds now.
+ * @param options.handlers.onFieldJson Called with the symbol, a body field and whether to show the field as JSON.
+ * @param options.handlers.onValue Called with the symbol, a body field, the new value and what to clear and focus.
+ * @param options.handlers.onPart Called with the symbol, a body field, a row, a part, the pending text or undefined, and an id to focus.
+ * @param options.handlers.onRowRemoved Called with the symbol, a body field, the row, the new value and an id to focus.
+ * @param options.handlers.onWhenPath Called with the step symbol, the row and the path text; returns the error text, empty when valid.
+ * @param options.handlers.onWhenEquals Called with the step symbol, the row, the value the condition expects and an id to focus.
+ * @param options.handlers.onWhenText Called with the step symbol, the row and the pending text of the value, or undefined.
+ * @param options.handlers.onWhenJson Called with the step symbol, the row and whether to show the condition as JSON.
  */
-export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, removed, catalogue, version, mode, handlers }) {
+export function editPanel({ outdated, entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, removed, catalogue, version, mode, json, handlers }) {
   const symbol = entry.symbol;
+  const shapes = { catalogue, json, members: dataMembersOf(catalogue, model.members), sources: (field) => sourcesFor(catalogue, version, field, { scripted: Boolean(entry.codes) && entry.codes.length > 0, handler: symbol === model.exception }) };
   const own = h("ul", { class: "finding-list" });
+  const staleNote = h("div");
   const rowSlots = [];
   const chipSlot = h("ul", { class: "chips-list" });
   const editedTag = h("span");
@@ -76,17 +92,27 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
   let modeButton = null;
   let modeHint = null;
 
+  let root = null;
+
   function refreshHold(pending) {
+    if (root) {
+      for (const control of root.querySelectorAll("button")) {
+        if (control.getAttribute("data-switch")) control.disabled = disabled || fieldHoldsParts(pending, symbol, control.getAttribute("data-switch"));
+        if (control.getAttribute("data-when")) control.disabled = disabled || pending[`whenvalue:${symbol}:${control.getAttribute("data-when")}`] !== undefined;
+      }
+      for (const note of root.querySelectorAll("p")) if (note.getAttribute("data-hold-hint")) note.textContent = holdReason(pending, symbol, note.getAttribute("data-hold-hint"));
+    }
     if (!modeButton) return;
     const held = nodeHoldsPending(pending, symbol);
     modeButton.disabled = disabled || held;
     modeHint.textContent = held ? "Fix or clear the fields marked invalid first; the view cannot change while they hold text that is not valid." : "";
   }
 
-  function refreshFindings(next) {
+  function refreshFindings(next, stale) {
+    mount(staleNote, stale ? h("p", { class: "muted" }, "These findings belong to an earlier version of the draft; they are checked again after your last change.") : null);
     const found = symbolFindings(next, symbol);
     mount(editedTag, edited().has(symbol) ? h("span", { class: "badge warn lead" }, "✎ edited") : null);
-    mount(own, found.length > 0 ? findingItems(found) : next.error ? h("li", { class: "muted" }, "The validator rejected the draft; the reason is in the banner \"The loader rejects this draft\".") : h("li", { class: "muted" }, "No findings for this node."));
+    mount(own, found.length > 0 ? findingItems(found) : next.error ? h("li", { class: "muted" }, "The validator rejected the draft; the reason is in the banner \"The server rejects this draft\".") : h("li", { class: "muted" }, "No findings for this node."));
     if (!entry.isStep) return;
     mount(chipSlot, refList.map(([member, role]) => chip(member, role, next, edited(), handlers.select, catalogue)));
     const perRow = rowFindings(next, symbol, rows);
@@ -124,17 +150,28 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
         { id: `row-${index}-mode`, "data-focus": `row-${index}-mode`, disabled, onchange: () => handlers.onRow(symbol, index, { mode: pick.value }) },
         ...MODES.filter(([value]) => value === "default" || (value === "name") === coded || value === mode).map(([value, text]) => {
           const forbidden = value !== "default" && (value === "name") !== coded;
-          return h("option", { value, selected: value === mode, disabled: forbidden || (value === "default" && defaultAt >= 0 && defaultAt !== index) }, forbidden ? `${text.split(":")[0]}: not allowed here, ${coded ? "this step has code and picks a name" : "this step has no code to pick a name"}; choose another` : text);
+          return h("option", { value, selected: value === mode, disabled: forbidden || (value === "default" && defaultAt >= 0 && defaultAt !== index) }, forbidden ? `${text}: not allowed here, ${coded ? "this step has code and picks a name" : "this step has no code to pick a name"}; choose another` : text);
         }),
       );
       pick.value = mode;
       const detail = [];
+      let toggle = null;
       if (mode === "when") {
-        const whenText = pendingWhen !== undefined ? pendingWhen : JSON.stringify(row.when);
-        const whenError = fieldError(`row-${index}-when-error`, pendingWhen !== undefined ? parseWhen(pendingWhen).error || "" : "");
-        const when = h("input", { type: "text", id: `row-${index}-when`, "data-focus": `row-${index}-when`, autocomplete: "off", spellcheck: "false", placeholder: '{"path": "kind", "equals": "reply"}', disabled, "aria-describedby": `row-${index}-when-error`, oninput: () => setError(whenError, handlers.onWhen(symbol, index, when.value)) });
-        when.value = whenText;
-        detail.push(h("label", { for: `row-${index}-when` }, "Condition (JSON)"), when, whenError);
+        const typedWhen = whenParts(row, pendingWhen);
+        const pendingEquals = invalid[`whenvalue:${symbol}:${index}`];
+        const words = conditionFacts(catalogue, version);
+        if (words && typedWhen.ok && (!json.has(`${symbol}:${index}`) || pendingEquals !== undefined)) {
+          const pathError = pendingWhen !== undefined && pendingWhen.trim() !== "" ? parseWhen(pendingWhen).error || "" : "";
+          detail.push(conditionForm({ symbol, index, path: typedWhen.path, equals: typedWhen.equals, pathError, pending: pendingEquals, words, disabled, handlers }));
+          toggle = h("button", { type: "button", id: `row-${index}-when-switch`, "data-focus": `row-${index}-when-switch`, "data-when": String(index), disabled: disabled || pendingEquals !== undefined, "aria-label": `Edit condition ${index + 1} as JSON`, onclick: () => handlers.onWhenJson(symbol, index, true) }, "Edit as JSON");
+        } else {
+          const whenText = pendingWhen !== undefined ? pendingWhen : JSON.stringify(row.when);
+          const whenError = fieldError(`row-${index}-when-error`, pendingWhen !== undefined ? parseWhen(pendingWhen).error || "" : "");
+          const when = h("input", { type: "text", id: `row-${index}-when`, "data-focus": `row-${index}-when`, autocomplete: "off", spellcheck: "false", placeholder: '{"path": "kind", "equals": "reply"}', disabled, "aria-describedby": `row-${index}-when-error`, oninput: () => setError(whenError, handlers.onWhen(symbol, index, when.value)) });
+          when.value = whenText;
+          detail.push(h("label", { for: `row-${index}-when` }, "Condition (JSON)"), when, whenError);
+          if (words && typedWhen.ok) toggle = h("button", { type: "button", id: `row-${index}-when-switch`, "data-focus": `row-${index}-when-switch`, disabled, "aria-label": `Edit condition ${index + 1} as a form`, onclick: () => handlers.onWhenJson(symbol, index, false) }, "Edit as form");
+        }
       } else if (mode === "name") {
         const pendingName = invalid[`name:${symbol}:${index}`];
         const nameError = fieldError(`row-${index}-name-error`, pendingName !== undefined ? parseName(pendingName).error || "" : "");
@@ -150,8 +187,9 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
           to,
           h("label", { for: `row-${index}-mode` }, "Taken"),
           pick,
+          h("p", { class: "muted field-hint" }, MODES.find(([value]) => value === mode)[2]),
           ...detail,
-          h("button", { type: "button", disabled, "aria-label": `Remove transition ${index + 1} to ${row.to}`, onclick: () => handlers.onRemove(symbol, index) }, "Remove"),
+          h("div", { class: "actions" }, toggle, h("button", { type: "button", disabled, "aria-label": `Remove transition ${index + 1} to ${row.to}`, onclick: () => handlers.onRemove(symbol, index) }, "Remove")),
           slot,
         ),
       );
@@ -174,7 +212,7 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
     parts.push(h("div", { class: "mode-switch" }, modeButton, modeHint));
   }
   if (shownMode === "form") {
-    parts.push(entry.type === "process-step" ? stepForm({ entry, catalogue, version, kinds: stepKindNames(catalogue, version), invalid, removed, disabled, handlers }) : toolForm({ entry, catalogue, builtins: builtinsOf(catalogue, version), invalid, removed, disabled, handlers }));
+    parts.push(entry.type === "process-step" ? stepForm({ entry, catalogue, version, kinds: stepKindNames(catalogue, version), shapes, invalid, removed, disabled, handlers }) : toolForm({ entry, catalogue, builtins: builtinsOf(catalogue, version), shapes, invalid, removed, disabled, handlers }));
   } else {
     const pendingBody = invalid[`body:${symbol}`];
     const bodyError = fieldError("body-error", pendingBody !== undefined ? parseBody(entry.body, pendingBody, entry.type).error || "" : "");
@@ -182,10 +220,11 @@ export function editPanel({ entry, model, steps, rows, mapped, edited, clashes, 
     body.value = pendingBody !== undefined ? pendingBody : bodyToText(entry.body);
     parts.push(h("label", { for: "body-edit", class: "sr-only" }, `Body of ${symbol}`), body, bodyError);
   }
-  parts.push(h("h3", {}, "Findings"), own);
+  parts.push(h("h3", {}, "Findings"), staleNote, own);
 
   const element = h("div", { class: "panel edit-panel", "aria-live": "polite" }, ...parts);
-  refreshFindings(mapped);
+  root = element;
+  refreshFindings(mapped, outdated);
   return { element, refreshFindings, refreshHold, fit: () => { if (body) grow(body); } };
 }
 

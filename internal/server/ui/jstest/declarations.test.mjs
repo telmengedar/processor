@@ -553,3 +553,15 @@ test("every hold link brings its field to the middle of the view, clear of the s
   assert.equal(document.activeElement, max);
   assert.deepEqual(lastScrollOf(max), [max, { block: "center" }]);
 });
+
+test("a declaration restore refused for a name that is taken leaves focus on the row that holds it and says why", async () => {
+  const env = await open();
+  labelled(env.view, "Remove input message").click();
+  typeInto(env.view, "decl-inputs-0-name", "message");
+  assert.deepEqual(Object.keys(working(env).inputs), ["message"]);
+  button(env.view, "Restore message").click();
+  assert.deepEqual(Object.keys(working(env).inputs), ["message"], "nothing was doubled or lost");
+  assert.equal(button(env.view, "Restore message").disabled, true);
+  assert.match(text(env.view), /Another input is called message now/);
+  assert.equal(document.activeElement, byId(env.view, "decl-inputs-0-name"));
+});

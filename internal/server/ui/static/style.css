@@ -453,3 +453,27 @@ html { scroll-padding-top: 220px; }
 .declarations .decl-section > button { margin-top: 8px; }
 .declarations > summary { cursor: pointer; font-weight: 600; }
 .declarations[open] > summary { margin-bottom: 8px; }
+.field-area label, .field-area .label { font-family: inherit; }
+.field-key { font-family: var(--mono); font-weight: 400; font-size: 12px; }
+.field-area.shaped { justify-items: stretch; }
+.field-area .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.kind-note { display: grid; gap: 6px; }
+.kind-note p { margin: 0; font-size: 13px; }
+.kind-needs { padding: 6px 8px; border-left: 3px solid var(--accent); background: var(--surface-2); }
+.sf-rows, .sf-value { display: grid; gap: 8px; }
+.sf-row { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: center; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.sf-row > .sf-value, .sf-row > p, .sf-row > .sf-check, .sf-row > .field-error, .sf-row > button { grid-column: 1 / -1; }
+.sf-row > button { justify-self: start; }
+.sf-part { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: center; }
+.sf-part .field-hint, .sf-part .field-error { grid-column: 1 / -1; }
+.sf-part input[type="text"], .sf-part select, .sf-part textarea, .sf-row > input[type="text"] { width: 100%; min-width: 0; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.sf-part textarea { font-family: var(--mono); font-size: 13px; min-height: 4em; }
+.sf-check { display: flex; align-items: center; gap: 6px; }
+.edit-panel .row > .sf-value, .edit-panel .row > .actions, .edit-panel .row > .field-hint { grid-column: 1 / -1; }
+.edit-panel .row > .field-hint { margin: 0; }
+.sf-check { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 2px 6px; align-items: center; }
+.sf-check .field-hint { margin: 0; font-size: 13px; }
+.kind-list summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.kind-list dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 6px 0 0; font-size: 13px; }
+.kind-list dt { font-weight: 600; }
+.kind-list dd { margin: 0; }
