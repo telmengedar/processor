@@ -26,7 +26,7 @@ func report(t *testing.T, floorsConfig boot.FloorsConfig) []string {
 func reportWithBudget(t *testing.T, floorsConfig boot.FloorsConfig, budget int) []string {
 	t.Helper()
 
-	floors, sites, err := Affordability(boot.ProtocolOpenAICompat, floorsConfig, reportRunBound)
+	floors, sites, err := Affordability(boot.ProtocolOpenAICompat, floorsConfig, reportRunBound, 0)
 	if err != nil {
 		t.Fatalf("Affordability: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestBootStatesTheDeclaredFloorsThemselvesAsDeclarationsRatherThanAsMeasurem
 func TestADeploymentThatDeclaresNoFloorIsCheckedAgainstTheProductsOwnDeclaration(t *testing.T) {
 	t.Parallel()
 
-	floors, _, err := Affordability(boot.ProtocolOpenAICompat, boot.FloorsConfig{}, reportRunBound)
+	floors, _, err := Affordability(boot.ProtocolOpenAICompat, boot.FloorsConfig{}, reportRunBound, 0)
 	if err != nil {
 		t.Fatalf("Affordability: %v", err)
 	}
@@ -204,7 +204,7 @@ func TestADeploymentThatDeclaresNoFloorIsCheckedAgainstTheProductsOwnDeclaration
 func TestADeploymentsOwnDeclarationIsPreferredToTheProductsAndReachesTheCheck(t *testing.T) {
 	t.Parallel()
 
-	floors, _, err := Affordability(boot.ProtocolOpenAICompat, declared(41, 5_300), reportRunBound)
+	floors, _, err := Affordability(boot.ProtocolOpenAICompat, declared(41, 5_300), reportRunBound, 0)
 	if err != nil {
 		t.Fatalf("Affordability: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestNoAffordabilityIsClaimedForAProtocolThisBinaryHasNoAdapterFor(t *testin
 		t.Fatal("a protocol with no adapter reported a client bound, which is a bound nothing enforces")
 	}
 
-	_, sites, err := Affordability("responses", boot.FloorsConfig{}, reportRunBound)
+	_, sites, err := Affordability("responses", boot.FloorsConfig{}, reportRunBound, 0)
 	if err == nil {
 		t.Fatalf("a protocol with no adapter produced %d call sites, want a refusal", len(sites))
 	}

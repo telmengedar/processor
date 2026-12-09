@@ -83,7 +83,7 @@ func build(logger *slog.Logger) (*measure.Runner, error) {
 		return nil, err
 	}
 
-	model, err := ports.Model(modelCfg, loop.Sampling{Temperature: modelCfg.Temperature, TopP: modelCfg.TopP})
+	model, err := ports.Model(modelCfg, loop.Sampling{Temperature: modelCfg.Temperature, TopP: modelCfg.TopP}, 0)
 	if err != nil {
 		return nil, err
 	}
