@@ -451,3 +451,5 @@ html { scroll-padding-top: 220px; }
 .declarations .row .field-hint, .declarations .row .field-error { grid-column: 1 / -1; margin: 0; font-size: 13px; }
 .declarations .row button { justify-self: start; grid-column: 1 / -1; }
 .declarations .decl-section > button { margin-top: 8px; }
+.declarations > summary { cursor: pointer; font-weight: 600; }
+.declarations[open] > summary { margin-bottom: 8px; }

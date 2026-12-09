@@ -461,24 +461,47 @@ export function parseDeclName(text, others, noun) {
 }
 
 /**
- * Re-keys the pending declaration names of one map after a row was removed: the removed row's text goes and later rows move up.
+ * Names the pending-text key of the node type of one declaration row.
+ * @param map The declaration map, inputs or outputs.
+ * @param index The row index in the map's order.
+ */
+export function declNodeKey(map, index) {
+  return `declnode:${map}:${index}`;
+}
+
+function moveDecl(invalid, map, move) {
+  const next = {};
+  const prefixes = [declKey(map, ""), declNodeKey(map, "")];
+  for (const [key, text] of Object.entries(invalid)) {
+    const prefix = prefixes.find((p) => key.startsWith(p));
+    if (!prefix) {
+      next[key] = text;
+      continue;
+    }
+    const index = move(Number(key.slice(prefix.length)));
+    if (index !== null) next[`${prefix}${index}`] = text;
+  }
+  return next;
+}
+
+/**
+ * Re-keys the pending declaration texts of one map after a row was removed: the removed row's texts go and later rows move up.
  * @param invalid The pending invalid texts by key.
  * @param map The declaration map, inputs or outputs.
  * @param removed The index of the removed row.
  */
 export function shiftDecl(invalid, map, removed) {
-  const next = {};
-  const prefix = declKey(map, "");
-  for (const [key, text] of Object.entries(invalid)) {
-    if (!key.startsWith(prefix)) {
-      next[key] = text;
-      continue;
-    }
-    const index = Number(key.slice(prefix.length));
-    if (index === removed) continue;
-    next[index > removed ? declKey(map, index - 1) : key] = text;
-  }
-  return next;
+  return moveDecl(invalid, map, (index) => (index === removed ? null : index > removed ? index - 1 : index));
+}
+
+/**
+ * Re-keys the pending declaration texts of one map after a row was inserted: the rows from the insertion point on move down.
+ * @param invalid The pending invalid texts by key.
+ * @param map The declaration map, inputs or outputs.
+ * @param at The index the new row takes.
+ */
+export function unshiftDecl(invalid, map, at) {
+  return moveDecl(invalid, map, (index) => (index >= at ? index + 1 : index));
 }
 
 /**

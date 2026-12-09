@@ -1,12 +1,12 @@
 import { ApiError } from "./api.js";
 import { conflictPanel, proposalOf } from "./conflictpanel.js";
-import { INTERFACE_TEXT, changeSet, cloneBlueprint, declKey, declarationEntries, editedSymbols, fieldId, fieldKey, interfaceChanged, parseBody, parseDeclName, parseFieldText, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftDecl, shiftInvalid, stepSymbols, transitionRows, sameValue, withBody, withBodyField, withDeclarations, withField, withRestoredField, withMode, withTransitions } from "./draftmodel.js";
+import { INTERFACE_TEXT, changeSet, cloneBlueprint, declKey, declNodeKey, declarationEntries, editedSymbols, fieldId, fieldKey, interfaceChanged, parseBody, parseDeclName, parseFieldText, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftDecl, shiftInvalid, stepSymbols, transitionRows, unshiftDecl, sameValue, withBody, withBodyField, withDeclarations, withField, withRestoredField, withMode, withTransitions } from "./draftmodel.js";
 import { changeCount, hasWork } from "./draftstore.js";
 import { saveText } from "./download.js";
 import { h, mount } from "./dom.js";
 import { discardConfirm, findingsBlock, publishConfirm } from "./editparts.js";
 import { createModeStore } from "./editmode.js";
-import { declarationsPanel } from "./declforms.js";
+import { declarationsPanel, declarationsSummary } from "./declforms.js";
 import { editPanel, processFields } from "./editpanel.js";
 import { editability, landedRevision, newDraft, publishFailure, revisionIds } from "./editmodel.js";
 import { countText, countsOf, mapFindings } from "./findings.js";
@@ -81,7 +81,7 @@ export async function editorView(context, route) {
     draft = newDraft(loop, revision);
   }
 
-  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || "", busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: null, failure: null, landed: null, check: null, json: "", removed: null, removedDecls: { inputs: new Map(), outputs: new Map() } };
+  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || "", busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: null, failure: null, landed: null, check: null, json: "", removed: null, removedDecls: { inputs: new Map(), outputs: new Map() }, declOpen: false };
   let cancelTimer = () => {};
   let drawn = null;
   let panel = null;
@@ -141,7 +141,7 @@ export async function editorView(context, route) {
   }
 
   function onlyEmptyFields() {
-    return Object.entries(draft.invalid).every(([key, text]) => (key.startsWith("nodefield:") || key.startsWith("decl:")) && text.trim() === "");
+    return Object.entries(draft.invalid).every(([key, text]) => (key.startsWith("nodefield:") || key.startsWith("decl:") || key.startsWith("declnode:")) && text.trim() === "");
   }
 
   function statusText() {
@@ -189,6 +189,8 @@ export async function editorView(context, route) {
   }
 
   function bump() {
+    const summary = slots.fields.querySelectorAll('[id="decl-summary"]')[0];
+    if (summary) summary.textContent = declarationsSummary(working(), draft.invalid);
     state.generation += 1;
     state.failure = null;
     state.validateError = "";
@@ -364,7 +366,32 @@ export async function editorView(context, route) {
   const otherNames = (map, index) => declarationEntries(working(), map).filter((_, i) => i !== index).map(([name]) => name);
   const declBody = (declaration) => (declaration && typeof declaration === "object" && !Array.isArray(declaration) ? declaration : {});
 
+  function settleNames(map, blueprint) {
+    let next = blueprint;
+    let settled = false;
+    let again = true;
+    while (again) {
+      again = false;
+      const keys = Object.keys(draft.invalid).filter((key) => key.startsWith(declKey(map, ""))).sort((a, b) => Number(a.slice(declKey(map, "").length)) - Number(b.slice(declKey(map, "").length)));
+      for (const key of keys) {
+        const index = Number(key.slice(declKey(map, "").length));
+        const entries = declarationEntries(next, map);
+        const parsed = parseDeclName(draft.invalid[key], entries.filter((_, i) => i !== index).map(([name]) => name), nounOf(map));
+        if (!parsed.ok) continue;
+        delete draft.invalid[key];
+        next = withDeclarations(next, map, index < entries.length ? entries.map(([name, declaration], i) => [i === index ? parsed.name : name, declaration]) : [...entries, [parsed.name, { type: defaultDeclarationType(declarationTypesOf(catalogue)) }]]);
+        settled = true;
+        again = true;
+        break;
+      }
+    }
+    return { blueprint: next, settled };
+  }
+
   const declHandlers = {
+    onToggle(open) {
+      state.declOpen = open;
+    },
     explainName: (map, index, text) => parseDeclName(text, otherNames(map, index), nounOf(map)).error || "",
     onName(map, index, text) {
       const parsed = parseDeclName(text, otherNames(map, index), nounOf(map));
@@ -374,26 +401,38 @@ export async function editorView(context, route) {
         pendingChange();
         return parsed.empty ? "" : parsed.error;
       }
-      delete draft.invalid[key];
       const entries = declarationEntries(working(), map);
-      if (index < entries.length) {
-        change(withDeclarations(working(), map, entries.map(([name, declaration], i) => [i === index ? parsed.name : name, declaration])));
-        return "";
-      }
-      change(withDeclarations(working(), map, [...entries, [parsed.name, { type: defaultDeclarationType(declarationTypesOf(catalogue)) }]]), { fields: true, focus: `decl-${map}-${index}-name` });
+      const added = index >= entries.length;
+      delete draft.invalid[key];
+      const renamed = added ? [...entries, [parsed.name, { type: defaultDeclarationType(declarationTypesOf(catalogue)) }]] : entries.map(([name, declaration], i) => [i === index ? parsed.name : name, declaration]);
+      const { blueprint, settled } = settleNames(map, withDeclarations(working(), map, renamed));
+      change(blueprint, added || settled ? { fields: true, focus: `decl-${map}-${index}-name` } : {});
       return "";
     },
     onType(map, index, type) {
       const entries = declarationEntries(working(), map);
       const { nodeType, ...rest } = declBody(entries[index][1]);
-      const declaration = type === NODE_REF && nodeType !== undefined ? { ...rest, type, nodeType } : { ...rest, type };
+      const keep = type === NODE_REF && typeof nodeType === "string" && nodeType.trim() !== "";
+      const declaration = keep ? { ...rest, type, nodeType } : { ...rest, type };
+      delete draft.invalid[declNodeKey(map, index)];
+      if (type === NODE_REF && !keep) draft.invalid[declNodeKey(map, index)] = "";
       change(withDeclarations(working(), map, entries.map(([name, old], i) => [name, i === index ? declaration : old])), { fields: true, focus: `decl-${map}-${index}-type` });
     },
     onNodeType(map, index, text) {
       const entries = declarationEntries(working(), map);
       const { nodeType, ...rest } = declBody(entries[index][1]);
-      const declaration = text === "" ? rest : { ...rest, nodeType: text };
-      change(withDeclarations(working(), map, entries.map(([name, old], i) => [name, i === index ? declaration : old])));
+      const key = declNodeKey(map, index);
+      if (text.trim() === "") {
+        draft.invalid[key] = text;
+        if (nodeType === undefined) {
+          pendingChange();
+          return;
+        }
+        change(withDeclarations(working(), map, entries.map(([name, old], i) => [name, i === index ? rest : old])));
+        return;
+      }
+      delete draft.invalid[key];
+      change(withDeclarations(working(), map, entries.map(([name, old], i) => [name, i === index ? { ...rest, nodeType: text } : old])));
     },
     onAdd(map) {
       const index = declarationEntries(working(), map).length;
@@ -405,21 +444,30 @@ export async function editorView(context, route) {
       const entries = declarationEntries(working(), map);
       draft.invalid = shiftDecl(draft.invalid, map, index);
       if (index >= entries.length) {
+        const { blueprint, settled } = settleNames(map, working());
+        if (settled) {
+          change(blueprint, { fields: true, focus: `decl-${map}-add` });
+          return;
+        }
         pendingChange();
         if (!pendingNow()) queueValidate();
         drawFields(`decl-${map}-add`);
         return;
       }
       const [name, declaration] = entries[index];
-      state.removedDecls[map].set(name, cloneBlueprint({ value: declaration }).value);
-      change(withDeclarations(working(), map, entries.filter((_, i) => i !== index)), { fields: true, focus: `decl-${map}-restore-${name}` });
+      state.removedDecls[map].set(name, { declaration: cloneBlueprint({ value: declaration }).value, index });
+      const { blueprint } = settleNames(map, withDeclarations(working(), map, entries.filter((_, i) => i !== index)));
+      change(blueprint, { fields: true, focus: `decl-${map}-restore-${name}` });
     },
     onRestore(map, name) {
       const kept = state.removedDecls[map].get(name);
       const entries = declarationEntries(working(), map);
       if (kept === undefined || entries.some(([existing]) => existing === name)) return;
       state.removedDecls[map].delete(name);
-      change(withDeclarations(working(), map, [...entries, [name, kept]]), { fields: true, focus: `decl-${map}-${entries.length}-name` });
+      const at = Math.min(kept.index, entries.length);
+      draft.invalid = unshiftDecl(draft.invalid, map, at);
+      const { blueprint } = settleNames(map, withDeclarations(working(), map, [...entries.slice(0, at), [name, kept.declaration], ...entries.slice(at)]));
+      change(blueprint, { fields: true, focus: `decl-${map}-${at}-name` });
     },
   };
 
@@ -491,7 +539,7 @@ export async function editorView(context, route) {
   }
 
   function drawFields(focus) {
-    mount(slots.fields, processFields({ blueprint: working(), steps: stepSymbols(working()), limits, invalid: draft.invalid, disabled: setHeld(), onField }), declarationsPanel({ blueprint: working(), types: declarationTypesOf(catalogue), invalid: draft.invalid, removed: state.removedDecls, disabled: setHeld(), handlers: declHandlers }));
+    mount(slots.fields, processFields({ blueprint: working(), steps: stepSymbols(working()), limits, invalid: draft.invalid, disabled: setHeld(), onField }), declarationsPanel({ blueprint: working(), types: declarationTypesOf(catalogue), invalid: draft.invalid, removed: state.removedDecls, open: state.declOpen, disabled: setHeld(), handlers: declHandlers }));
     if (focus) {
       const target = slots.fields.querySelectorAll(`[data-focus="${focus}"]`)[0];
       if (target) target.focus({ preventScroll: true });
@@ -633,6 +681,7 @@ export async function editorView(context, route) {
       const symbol = second < 0 ? key.slice(first + 1) : key.slice(first + 1, second);
       const row = second < 0 ? "" : key.slice(second + 1);
       if (kind === "field") return { key, label: "Max visits", symbol: "", target: "max-visits" };
+      if (kind === "declnode") return { key, label: `${symbol === "inputs" ? "Input" : "Output"} ${Number(row) + 1}, node type`, symbol: "", target: `decl-${symbol}-${row}-nodetype` };
       if (kind === "decl") return { key, label: `${symbol === "inputs" ? "Input" : "Output"} ${Number(row) + 1}, name`, symbol: "", target: `decl-${symbol}-${row}-name` };
       if (kind === "body") return { key, label: `${symbol} definition`, symbol, target: "body-edit" };
       if (kind === "nodefield") return { key, label: `${symbol}, field ${row}`, symbol, target: fieldId(row) };
@@ -642,6 +691,11 @@ export async function editorView(context, route) {
   }
 
   function openPending(field) {
+    if (field.key.startsWith("decl")) {
+      state.declOpen = true;
+      drawFields(field.target);
+      return;
+    }
     if (field.symbol) choose(field.symbol, true);
     const target = byId(field.target);
     if (target) target.focus();
@@ -754,6 +808,10 @@ export async function editorView(context, route) {
     const symbol = conflict.kind === "field" ? "" : conflict.key.split(">")[0];
     if (symbol) choose(symbol, true);
     const row = conflict.kind === "edge" ? rowKeys(working(), symbol).indexOf(conflict.key) : -1;
+    if (conflict.kind === "field" && (conflict.key === "inputs" || conflict.key === "outputs")) {
+      state.declOpen = true;
+      drawFields();
+    }
     const ids = { field: { entry: "entry-step", exception: "exception-step", maxVisits: "max-visits", inputs: "decl-inputs-title", outputs: "decl-outputs-title" }[conflict.key], node: "body-edit", edge: row >= 0 ? `row-${row}-to` : "" };
     const field = conflict.kind === "node" ? clashedField(conflict) : "";
     const target = conflict.kind === "node" ? [field === "kind" ? "node-kind" : field ? fieldId(field) : "", "body-edit", "node-kind", "nf-name"].filter(Boolean).map(byId).find(Boolean) : ids[conflict.kind] ? byId(ids[conflict.kind]) : null;
