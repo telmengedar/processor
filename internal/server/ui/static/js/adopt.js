@@ -1,10 +1,20 @@
 import { ApiError } from "./api.js";
 import { h, mount } from "./dom.js";
-import { adoptionFailure, adoptionState, ownerOf } from "./loopmodel.js";
+import { adoptionFailure, adoptionState } from "./loopmodel.js";
 import { loopHash } from "./router.js";
 
+async function ownerNamed(client, id) {
+  try {
+    const loop = await client.loop(id);
+    return { id, name: loop.name };
+  } catch (error) {
+    if (error instanceof ApiError && error.kind === "unauthorized") throw error;
+    return { id };
+  }
+}
+
 /**
- * Finds out whether a revision may be offered for adoption on this instance: whether loops are configured and which listed loop already has it as current revision.
+ * Finds out whether a revision may be offered for adoption on this instance: the loop that already owns it, taken from the revision read and named by one read of that loop, and whether loops are configured.
  * Any failure but a rejected token leaves the answer open, so the server's own refusal still applies.
  * @param client The API client.
  * @param revision The revision read of the process.
@@ -12,9 +22,10 @@ import { loopHash } from "./router.js";
 export async function adoptionPlacement(client, revision) {
   const open = { unavailable: false, owner: null };
   if (!adoptionState(revision).allowed) return open;
+  if (revision.loop) return { unavailable: false, owner: await ownerNamed(client, revision.loop) };
   try {
-    const page = await client.loops({ count: 200 });
-    return { unavailable: false, owner: ownerOf(page.loops, revision.process.id) };
+    await client.loops({ count: 1 });
+    return open;
   } catch (error) {
     if (error instanceof ApiError && error.kind === "loops_unavailable") return { unavailable: true, owner: null };
     if (error instanceof ApiError && error.kind === "unauthorized") throw error;
@@ -26,7 +37,7 @@ function reasonOf(revision, placement) {
   const state = adoptionState(revision);
   if (!state.allowed) return h("span", { "data-adoption": "refused" }, state.reason);
   if (placement.unavailable) return h("span", { "data-adoption": "refused" }, "Loops are not configured on this instance, so this revision cannot become a loop.");
-  if (placement.owner) return h("span", { "data-adoption": "owned" }, "Part of loop ", h("a", { href: loopHash(placement.owner.id) }, placement.owner.name || `loop ${placement.owner.id}`));
+  if (placement.owner) return h("span", { "data-adoption": "owned" }, "Part of loop ", h("a", { href: loopHash(placement.owner.id) }, placement.owner.name || String(placement.owner.id)));
   return null;
 }
 
