@@ -28,6 +28,9 @@ type loopGraph struct {
 	failFind  bool
 	stuck     bool
 	pageCap   int
+	ascending bool
+	created   map[int64]string
+	linked    []int64
 	hold      func(op string, id int64)
 }
 
@@ -122,6 +125,9 @@ func (g *loopGraph) ListLoops(_ context.Context, q workflow.LoopQuery) (workflow
 		}
 	}
 	slices.SortFunc(rows, func(a, b workflow.LoopRow) int { return int(b.ID - a.ID) })
+	if g.ascending {
+		slices.Reverse(rows)
+	}
 	size := q.Count
 	if g.pageCap > 0 {
 		size = min(size, g.pageCap)
@@ -150,6 +156,23 @@ func (g *loopGraph) FindNodes(ctx context.Context, name, nodeType string) ([]loo
 	return g.memGraph.FindNodes(ctx, name, nodeType)
 }
 
+func (g *loopGraph) ListProcesses(ctx context.Context, q workflow.ProcessQuery) (workflow.ProcessPage, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.calls["processes"]++
+	if len(q.IDs) == 0 {
+		return g.memGraph.ListProcesses(ctx, q)
+	}
+	var page workflow.ProcessPage
+	for _, id := range slices.Backward(slices.Sorted(slices.Values(q.IDs))) {
+		n, ok := g.nodes[id]
+		if ok && n.Type == "process" && (q.Name == "" || n.Name == q.Name) && strings.HasPrefix(n.Name, q.Prefix) {
+			page.Rows = append(page.Rows, workflow.ProcessRow{ID: id, Name: n.Name, Created: g.created[id], RootNodeID: n.RootNodeID})
+		}
+	}
+	return page, nil
+}
+
 func (g *loopGraph) nodesNamed(name string) []int64 {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -165,6 +188,7 @@ func (g *loopGraph) nodesNamed(name string) []int64 {
 func (g *loopGraph) Links(ctx context.Context, id int64) ([]process.Edge, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.linked = append(g.linked, id)
 	return g.memGraph.Links(ctx, id)
 }
 

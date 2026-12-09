@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -107,24 +106,12 @@ func (l *Loops) adopt(ctx context.Context, id int64, note string) (revision, err
 }
 
 func (l *Loops) ensureUnowned(ctx context.Context, revisionID int64) error {
-	edges, err := l.Store.Links(ctx, revisionID)
+	index, err := l.index(ctx)
 	if err != nil {
-		return ErrGraphUnavailable
+		return err
 	}
-	for _, edge := range edges {
-		if edge.Target != revisionID || edge.Context != "revision" {
-			continue
-		}
-		body, _, err := l.read(ctx, edge.Source)
-		if errors.Is(err, ErrLoopNotFound) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if hasRevision(body, revisionID) {
-			return &RevisionInLoop{Loop: edge.Source}
-		}
+	if owner, listed := index.owner[revisionID]; listed {
+		return &RevisionInLoop{Loop: owner}
 	}
 	return nil
 }
