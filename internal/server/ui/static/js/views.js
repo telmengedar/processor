@@ -4,12 +4,13 @@ import { h } from "./dom.js";
 import { bodyText, formatTime, shortHash, transitionDetail } from "./format.js";
 import { renderGraph } from "./graph.js";
 import { layout } from "./layout.js";
+import { loopContext } from "./lineage.js";
 import { badge, definition } from "./parts.js";
 import { createPager } from "./pager.js";
 import { buildModel } from "./model.js";
 import { takenText, visitText } from "./overlay.js";
 import { runPicker } from "./runpicker.js";
-import { processHash, runHash } from "./router.js";
+import { loopHash, processHash, runHash } from "./router.js";
 import { ordinalWord } from "./runmodel.js";
 
 const PAGE = 50;
@@ -79,7 +80,7 @@ export function errorView(error, subject, retry) {
  */
 export async function processListView({ client, fail }) {
   const body = h("tbody");
-  const table = h("table", {}, h("caption", { class: "sr-only" }, "Processes"), h("thead", {}, h("tr", {}, ...["Name", "Id", "Created", ""].map((t) => h("th", { scope: "col" }, t)))), body);
+  const table = h("table", {}, h("caption", { class: "sr-only" }, "Processes"), h("thead", {}, h("tr", {}, ...["Name", "Id", "Created", "Loop", ""].map((t) => h("th", { scope: "col" }, t)))), body);
   const status = h("p", { class: "muted", "aria-live": "polite" });
   const more = h("button", { type: "button", hidden: true }, "Load more");
   const input = h("input", { type: "search", id: "prefix", placeholder: "Name starts with…", "aria-label": "Filter by name prefix" });
@@ -102,7 +103,8 @@ export async function processListView({ client, fail }) {
           h("td", {}, h("a", { href: processHash(p.id) }, p.name || `process ${p.id}`)),
           h("td", { class: "num" }, String(p.id)),
           h("td", {}, formatTime(p.created)),
-          h("td", {}, p.operatorManaged ? badge("operator-managed", "warn") : null),
+          h("td", {}, p.loop ? h("a", { href: loopHash(p.loop) }, `loop ${p.loop}`) : null),
+          h("td", {}, p.operatorManaged ? badge("operator-managed", "warn") : null, (p.successors || []).length ? badge("superseded", "") : null),
         ),
       );
     }
@@ -149,7 +151,7 @@ function declarations(map) {
   return entries.map(([name, d]) => `${name}: ${d.nodeType ? `${d.type} (${d.nodeType})` : d.type}`).join(", ");
 }
 
-function header(revision, control) {
+function header(revision, control, lineage) {
   const { process: identity, integrity } = revision;
   const loadable = integrity.status === "loadable";
   return h(
@@ -174,6 +176,7 @@ function header(revision, control) {
       h("a", { href: `#/processes/${identity.id}/runs` }, "Runs of this process"),
       control,
     ),
+    lineage,
   );
 }
 
@@ -291,7 +294,7 @@ function picker(model, select) {
 export async function processView({ client, live, fail }, route) {
   const revision = await client.process(route.id);
   const adoption = adoptionControl({ client, fail, live }, revision, await adoptionPlacement(client, revision));
-  const head = header(revision, adoption.control);
+  const head = header(revision, adoption.control, await loopContext(client, revision));
   if (revision.integrity.status !== "loadable" || !revision.blueprint) {
     return h("section", {}, head, adoption.panel, notLoadable(revision));
   }
