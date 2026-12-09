@@ -22,11 +22,14 @@ func ClientBound(protocol string) (time.Duration, error) {
 	return 0, fmt.Errorf("model protocol %q has no adapter in this binary, so no client bound is in force", protocol)
 }
 
-// Affordability resolves the deployment's declared floors and the call sites a run issues under protocol.
-func Affordability(protocol string, declared boot.FloorsConfig, runBound time.Duration) (loop.Floors, []loop.CallSite, error) {
+// Affordability resolves the deployment's declared floors and the call sites a run issues under protocol, whose client bound modelTimeout replaces where it is not zero.
+func Affordability(protocol string, declared boot.FloorsConfig, runBound, modelTimeout time.Duration) (loop.Floors, []loop.CallSite, error) {
 	clientBound, err := ClientBound(protocol)
 	if err != nil {
 		return loop.Floors{}, nil, err
+	}
+	if modelTimeout > 0 {
+		clientBound = modelTimeout
 	}
 
 	floors := loop.Floors{}

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	// Bound is the deadline one run is given.
+	// Bound is the deadline one run is given unless its engine carries another.
 	Bound = 10 * time.Minute
 	// MaxBodyBytes is the largest request body the server reads.
 	MaxBodyBytes = 1 << 20
@@ -34,11 +34,18 @@ func ParseRequest(body io.Reader) (process.Request, bool) {
 	return request, true
 }
 
-// Run runs request on engine within Bound.
+// Run runs request on engine within the engine's run bound, or Bound where it carries none.
 func Run(parent context.Context, engine *process.Engine, request process.Request) process.Response {
-	ctx, cancel := context.WithTimeout(parent, Bound)
+	ctx, cancel := context.WithTimeout(parent, boundOf(engine))
 	defer cancel()
 	return engine.Run(ctx, request)
+}
+
+func boundOf(engine *process.Engine) time.Duration {
+	if engine.RunBound > 0 {
+		return engine.RunBound
+	}
+	return Bound
 }
 
 // Status is the HTTP status that answers response.
