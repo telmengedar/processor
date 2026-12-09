@@ -1507,6 +1507,32 @@ test("the publish-held reason leads to each pending field in one action, whichev
   assert.equal(findAll(listed, (n) => n.tag === "button").length, 2, "the list of changes leads there too");
 });
 
+test("the pending link of a transition row other than the first focuses that row's field", async () => {
+  const env = await open({}, "check_draft");
+  button(env.view, "Add transition").click();
+  input(env.view, "row-2-when", '{"path":');
+  assert.deepEqual(Object.keys(env.store.load(3).invalid), ["when:check_draft:2"]);
+  const links = findAll(byId(env.view, "publish-reason"), (n) => n.tag === "button");
+  assert.deepEqual(links.map(text), ["check_draft condition, transition 3"]);
+  links[0].click();
+  assert.equal(focused().getAttribute("id"), "row-2-when");
+  assert.equal(focused().value, '{"path":');
+});
+
+test("the pending link of a step's definition opens that step, not the one selected now", async () => {
+  const env = await open({}, "check_draft");
+  typeBody(env.view, "{");
+  assert.deepEqual(Object.keys(env.store.load(3).invalid), ["body:check_draft"]);
+  findAll(env.view, (n) => n.tag === "button" && n.getAttribute("data-symbol") === "return_draft")[0].click();
+  assert.equal(findAll(env.view, (n) => n.tag === "h2" && text(n).startsWith("return_draft")).length, 1, "another step is open now");
+  const links = findAll(byId(env.view, "publish-reason"), (n) => n.tag === "button");
+  assert.deepEqual(links.map(text), ["check_draft definition"]);
+  links[0].click();
+  assert.equal(findAll(env.view, (n) => n.tag === "h2" && text(n).startsWith("check_draft")).length, 1);
+  assert.equal(focused().getAttribute("id"), "body-edit");
+  assert.equal(focused().value, "{");
+});
+
 test("after any sequence of acts every pending text has a field that shows it", async () => {
   let seed = 41;
   const next = (n) => {
@@ -1595,6 +1621,68 @@ test("the reapplied banner never says nothing to publish while the draft has cha
   assert.match(text(findAll(env.view, (n) => n.classes.has("title-row"))[0]), /1 change/);
   typeBody(env.view, "Their prompt.");
   assert.match(text(banner(env.view, "notice")), /nothing to publish/);
+});
+
+test("an edit that leaves the banner's words as they are does not replace the banner", async () => {
+  const { env } = await clashed();
+  const shown = banner(env.view, "notice");
+  assert.match(text(shown), /1 of 1 change clashes with it and needs your choice/);
+  typeBody(env.view, "My prompt, edited again.");
+  assert.equal(bodyOf(env.store.load(3)), "My prompt, edited again.", "the edit happened");
+  assert.equal(banner(env.view, "notice"), shown, "the same banner element is still shown");
+  button(env.view, "Use this result").click();
+  assert.notEqual(banner(env.view, "notice"), shown, "a change of words does replace it");
+});
+
+test("keeping theirs for a transition and then removing its row says kept theirs, then edited", async () => {
+  const theirs = gangolfRevision();
+  theirs.blueprint.edges.find((e) => e.from === "check_draft" && e.to === "return_draft").when = { path: "reply", equals: "YES" };
+  theirs.process = { id: 14, name: "r3", hash: "sha256:new" };
+  const moved = loopRead(14, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }]);
+  const env = await open({ publish: async () => { throw new ApiError("conflict", 409, "revision_conflict", "moved", { current: 14 }); }, loopRead: (state) => (state.publishes.length > 0 ? moved : loopRead()), process: (id) => (id === 14 ? theirs : gangolfRevision()) }, "check_draft");
+  input(env.view, "row-0-when", '{"path":"reply","equals":"OK"}');
+  await settleValidation(env);
+  await publishNow(env);
+  await later();
+  assert.equal(env.store.load(3).conflicts.length, 1);
+  button(env.view, "Keep theirs").click();
+  assert.match(pillOf(env.view), /kept theirs$/);
+  assert.equal(byId(env.view, "row-0-when").value, '{"path":"reply","equals":"YES"}', "their condition is in the row");
+  findAll(env.view, (n) => n.tag === "button" && (n.getAttribute("aria-label") || "").startsWith("Remove transition 1"))[0].click();
+  assert.equal(env.store.load(3).working.edges.some((e) => e.from === "check_draft" && e.to === "return_draft"), false, "the row is gone");
+  assert.match(pillOf(env.view), /kept theirs, then edited$/);
+});
+
+test("a forced press on Already combined writes nothing, also after the text was edited", async () => {
+  const env = await twoParagraphs();
+  button(env.view, "Combine both").click();
+  typeBody(env.view, "first\nsecond\nedited paragraph");
+  const done = button(env.view, "Already combined");
+  assert.equal(done.disabled, true);
+  done.click();
+  assert.equal(bodyOf(env.store.load(3)), "first\nsecond\nedited paragraph");
+  assert.equal(env.store.load(3).conflicts[0].combined, true);
+});
+
+test("in a stale draft the reason for the held reapply leads to each pending field in one action", async () => {
+  const env = await open({}, "assess_situation");
+  input(env.view, "max-visits", "7");
+  const moved = loopRead(14, [{ revision: 14, name: "r3", basedOn: 12, createdAt: "2026-12-04T10:00:00Z", current: true }]);
+  const view = await editorView({ ...env.context, client: { ...env.client, loop: async () => moved } }, { name: "edit", id: "3", select: "assess_situation" });
+  await later();
+  input(view, "row-0-when", "{nope");
+  input(view, "max-visits", "x");
+  assert.deepEqual(Object.keys(env.store.load(3).invalid), ["when:assess_situation:0", "field:maxVisits"]);
+  findAll(view, (n) => n.tag === "button" && n.getAttribute("data-symbol") === "return_draft")[0].click();
+  assert.equal(byId(view, "row-0-when"), undefined, "another step is open now");
+  const links = findAll(banner(view, "stale"), (n) => n.tag === "button" && n.classes.has("link"));
+  assert.deepEqual(links.map(text), ["assess_situation condition, transition 1", "Max visits"]);
+  links[0].click();
+  assert.equal(focused().getAttribute("id"), "row-0-when");
+  assert.equal(focused().value, "{nope");
+  findAll(view, (n) => n.tag === "button" && n.getAttribute("data-symbol") === "return_draft")[0].click();
+  findAll(banner(view, "stale"), (n) => n.tag === "button" && n.classes.has("link"))[1].click();
+  assert.equal(focused().getAttribute("id"), "max-visits");
 });
 
 test("a step whose member was edited keeps its edited mark in the graph when the draft is reloaded", async () => {
