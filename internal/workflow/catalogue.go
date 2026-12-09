@@ -14,6 +14,7 @@ type StepKind struct {
 // BindingSource names one binding source and where it is legal.
 type BindingSource struct {
 	Source       string   `json:"source"`
+	Meaning      string   `json:"meaning"`
 	Where        string   `json:"where"`
 	Fields       []string `json:"fields"`
 	ScriptedOnly bool     `json:"scriptedOnly"`
@@ -90,16 +91,16 @@ func NewCatalogue() Catalogue {
 		DeclarationTypes: []string{"string", "number", "integer", "boolean", "object", "array", "nodeRef"},
 		BindingSources: map[string][]BindingSource{
 			"1": {
-				{Source: "input", Where: "any step binding", Fields: []string{"input", "output", "context"}},
-				{Source: "state", Where: "any step binding", Fields: []string{"input", "output", "context"}},
+				{Source: "input", Meaning: "what the caller sent.", Where: "any step binding", Fields: []string{"input", "output", "context"}},
+				{Source: "state", Meaning: "what earlier steps returned, by step key.", Where: "any step binding", Fields: []string{"input", "output", "context"}},
 			},
 			"2": {
-				{Source: "argument", Where: "any step binding", Fields: []string{"input", "output", "context", "exports"}},
-				{Source: "transport", Where: "any step binding", Fields: []string{"input", "output", "context", "exports"}},
-				{Source: "receipt", Where: "any step binding", Fields: []string{"input", "output", "context", "exports"}},
-				{Source: "result", Where: "step exports only", Fields: []string{"exports"}},
-				{Source: "local", Where: "scripted step exports only", Fields: []string{"exports"}, ScriptedOnly: true},
-				{Source: "exception", Where: "exception handler step only", Fields: []string{"input", "output", "exports"}, HandlerOnly: true},
+				{Source: "argument", Meaning: "what the caller sent when the run started, one value per declared input.", Where: "any step binding", Fields: []string{"input", "output", "context", "exports"}},
+				{Source: "transport", Meaning: "what the step that ran just before this one exported (each step passes on only what it exports).", Where: "any step binding", Fields: []string{"input", "output", "context", "exports"}},
+				{Source: "receipt", Meaning: "the receipt of the most recent memory write, under `latest`, when there is one.", Where: "any step binding", Fields: []string{"input", "output", "context", "exports"}},
+				{Source: "result", Meaning: "what this step itself produced (the model's decision, the tool's answer or the script's result).", Where: "step exports only", Fields: []string{"exports"}},
+				{Source: "local", Meaning: "the step script's working values (its input, `result`, and what the script set).", Where: "scripted step exports only", Fields: []string{"exports"}, ScriptedOnly: true},
+				{Source: "exception", Meaning: "why the run stopped (error code, visits, last step).", Where: "exception handler step only", Fields: []string{"input", "output", "exports"}, HandlerOnly: true},
 			},
 		},
 		EdgeKinds: []EdgeKind{
