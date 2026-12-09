@@ -15,6 +15,14 @@ function refusalItem(refusal) {
   return h("li", { class: "finding lint refusal" }, h("strong", {}, "Refused "), h("code", {}, refusal.code), `: ${refusal.message}`, h("p", { class: "muted" }, refusal.text));
 }
 
+function controlOf(area) {
+  for (const tag of ["textarea", "input", "select", "button"]) {
+    const found = area.querySelectorAll(tag)[0];
+    if (found) return { element: found, tag };
+  }
+  return null;
+}
+
 function symbolFindings(mapped, symbol) {
   const found = mapped.bySymbol.get(symbol);
   return found ? [...found.lint, ...found.warnings] : [];
@@ -85,7 +93,7 @@ const MODES = [
  */
 export function editPanel({ outdated, entry, model, steps, rows, mapped, edited, clashes, invalid, disabled, removed, catalogue, version, mode, json, handlers }) {
   const symbol = entry.symbol;
-  const shapes = { marks: new Map(), catalogue, json, members: dataMembersOf(catalogue, model.members), sources: (field) => sourcesFor(catalogue, version, field, { scripted: Boolean(entry.codes) && entry.codes.length > 0, handler: symbol === model.exception }) };
+  const shapes = { marks: [], catalogue, json, members: dataMembersOf(catalogue, model.members), sources: (field) => sourcesFor(catalogue, version, field, { scripted: Boolean(entry.codes) && entry.codes.length > 0, handler: symbol === model.exception }) };
   const own = h("ul", { class: "finding-list" });
   const staleNote = h("div");
   const rowSlots = [];
@@ -112,6 +120,31 @@ export function editPanel({ outdated, entry, model, steps, rows, mapped, edited,
     modeHint.textContent = held ? "Fix or clear the fields marked invalid first; the view cannot change while they hold text that is not valid." : "";
   }
 
+  let refusedMark = null;
+
+  function markRefused(field, error) {
+    const wanted = field.toLowerCase();
+    const hits = shapes.marks.filter((mark) => wanted !== "" && mark.field.toLowerCase() === wanted);
+    const real = hits.filter((mark) => !mark.missing);
+    const chosen = real.length > 0 ? real : hits;
+    refusedMark = chosen[0] || null;
+    for (const mark of shapes.marks) {
+      const on = chosen.includes(mark);
+      mark.area.classList.toggle("refused", on);
+      mount(mark.note, on ? `The server refused this field (${error.code}): ${error.message}` : null);
+      const found = controlOf(mark.area);
+      if (!found) continue;
+      const control = found.element;
+      if (mark.base === undefined) mark.base = control.getAttribute("aria-describedby");
+      const described = on ? [mark.base, mark.note.getAttribute("id")].filter(Boolean).join(" ") : mark.base;
+      if (described) control.setAttribute("aria-describedby", described);
+      else control.removeAttribute("aria-describedby");
+      if (found.tag === "button") continue;
+      if (on) control.setAttribute("aria-invalid", "true");
+      else control.removeAttribute("aria-invalid");
+    }
+  }
+
   function refreshFindings(next, stale) {
     mount(staleNote, stale ? h("p", { class: "muted" }, "These findings belong to an earlier version of the draft; they are checked again after your last change.") : null);
     const found = symbolFindings(next, symbol);
@@ -119,11 +152,7 @@ export function editPanel({ outdated, entry, model, steps, rows, mapped, edited,
     mount(editedTag, edited().has(symbol) ? h("span", { class: "badge warn lead" }, "✎ edited") : null);
     const items = [...(refused ? [refusalItem({ ...refused, ...next.error })] : []), ...findingItems(found)];
     mount(own, items.length > 0 ? items : next.error ? h("li", { class: "muted" }, "The validator rejected the draft; the reason is in the banner \"The server rejects this draft\".") : h("li", { class: "muted" }, "No findings for this node."));
-    for (const [field, mark] of shapes.marks) {
-      const on = refused !== null && refused.field === field;
-      mark.area.classList.toggle("refused", on);
-      mount(mark.note, on ? "The server refused this field; the reason is in the Findings list below." : null);
-    }
+    markRefused(refused ? refused.field : "", next.error);
     if (!entry.isStep) return;
     mount(chipSlot, refList.map(([member, role]) => chip(member, role, next, edited(), handlers.select, catalogue)));
     const perRow = rowFindings(next, symbol, rows);
@@ -236,7 +265,7 @@ export function editPanel({ outdated, entry, model, steps, rows, mapped, edited,
   const element = h("div", { class: "panel edit-panel", "aria-live": "polite" }, ...parts);
   root = element;
   refreshFindings(mapped, outdated);
-  return { element, refreshFindings, refreshHold, fit: () => { if (body) grow(body); } };
+  return { element, refreshFindings, refreshHold, refusedControl: () => (refusedMark && controlOf(refusedMark.area) ? controlOf(refusedMark.area).element : null), fit: () => { if (body) grow(body); } };
 }
 
 function grow(area) {

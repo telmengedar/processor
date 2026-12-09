@@ -709,7 +709,7 @@ export async function editorView(context, route) {
 
   function drawFindings(quiet) {
     const mapped = mappedNow();
-    mount(slots.findings, findingsBlock({ mapped, outdated: outdated(), unreachable: unreachableNow(mapped), onSelect: (symbol) => choose(symbol, true, "panel") }));
+    mount(slots.findings, findingsBlock({ mapped, outdated: outdated(), unreachable: unreachableNow(mapped), onSelect: (symbol, focus) => choose(symbol, true, focus || "panel") }));
     if (panel) panel.refreshFindings(mapped, outdated());
     if (drawn) drawn.setFindings(countsMap());
     if (!quiet) drawList();
@@ -735,8 +735,10 @@ export async function editorView(context, route) {
     drawn.setSelected(state.selected, usersOf(model, state.selected));
     const entry = model.bySymbol.get(state.selected);
     if (entry && entry.isStep) drawn.reveal(state.selected);
-    if (user && focus !== "panel" && panel && declarationsNeedAttention(draft.invalid)) panel.element.querySelector("h2").scrollIntoView({ block: "center" });
-    if (focus === "panel" && panel) {
+    if (user && focus !== "panel" && focus !== "refusal" && panel && declarationsNeedAttention(draft.invalid)) panel.element.querySelector("h2").scrollIntoView({ block: "center" });
+    const refused = focus === "refusal" && panel ? panel.refusedControl() : null;
+    if (refused) reveal(refused);
+    else if ((focus === "panel" || focus === "refusal") && panel) {
       const heading = panel.element.querySelector("h2");
       heading.focus({ preventScroll: true });
       heading.scrollIntoView({ block: "nearest" });

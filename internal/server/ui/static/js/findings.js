@@ -13,19 +13,19 @@ export function mentions(message, symbol) {
 
 /**
  * Words where the server says it refused the draft, from the location's own fields and nothing else.
- * @param location The location the validation answered: a symbol, a field, a declaration name, each optional.
+ * @param location The location the validation answered: a symbol, a field, a declaration name, each optional; with a symbol the declaration is the input a binding selects.
  * @param noun What the symbol's node is called, "step" or "member".
  */
 export function locationText(location, noun) {
+  if (!location.symbol) return `The server refused the declared name "${location.declaration}".`;
   const field = location.field ? ` at its field "${location.field}"` : "";
-  const name = location.declaration ? `${location.symbol ? ", " : ""}for the name "${location.declaration}"` : "";
-  return location.symbol ? `The server refused ${noun} ${location.symbol}${field}${name}.` : `The server refused the declared name "${location.declaration}".`;
+  const input = location.declaration ? `, for the input "${location.declaration}"` : "";
+  return `The server refused ${noun} ${location.symbol}${field}${input}.`;
 }
 
 /**
  * Sorts the result of a validation by where it belongs: per node symbol, as a draft-level list for symbols no node carries, and as the loader's own verdict.
- * A refusal the server located is kept as `refusal` with its sentence, and is `placed` only when the symbol names a node of the draft.
- * Lint is kept apart from warnings throughout.
+ * A located refusal is kept as `refusal`, `placed` when its symbol names a node of the draft; lint stays apart from warnings.
  * @param validation The validation body, or null when there is none.
  * @param blueprint The blueprint that was validated.
  */

@@ -444,6 +444,8 @@ html { scroll-padding-top: 220px; }
 .field-area.refused { border: 2px solid var(--bad); }
 .refusal-note { color: var(--bad); font-weight: 600; font-size: 13px; }
 .refusal-note:empty { display: none; }
+.node-form .form-row .refusal-note { grid-column: 1 / -1; margin: 0; }
+.form-row.refused { padding: 6px; border: 2px solid var(--bad); border-radius: 6px; }
 .node-form .form-row .field-hint { grid-column: 1 / -1; margin: 0; }
 .field-area .field-hint { margin: 0; font-size: 13px; }
 .tool-actions { justify-self: start; }

@@ -22,6 +22,10 @@ class FakeNode {
     if (name.startsWith("data-")) this.dataset[name.slice(5)] = value;
   }
 
+  removeAttribute(name) {
+    this.attrs.delete(name);
+  }
+
   getAttribute(name) {
     return this.attrs.has(name) ? this.attrs.get(name) : null;
   }
