@@ -107,6 +107,110 @@ export function withBody(blueprint, symbol, body) {
 }
 
 /**
+ * Sets one field of a node's JSON body on a copy of the blueprint; an undefined value removes the field.
+ * @param blueprint The blueprint to start from.
+ * @param symbol The node symbol.
+ * @param field The body field name.
+ * @param value The new value, or undefined to remove the field.
+ */
+export function withBodyField(blueprint, symbol, field, value) {
+  const next = cloneBlueprint(blueprint);
+  const node = next.nodes.find((n) => n.symbol === symbol);
+  if (!node) return next;
+  if (value === undefined) delete node.body[field];
+  else node.body[field] = value;
+  return next;
+}
+
+/**
+ * Puts a removed field back into a node's JSON body at the place it had, after the nearest field before it that is still there, on a copy of the blueprint.
+ * @param blueprint The blueprint to start from.
+ * @param symbol The node symbol.
+ * @param field The body field name.
+ * @param value The value to restore.
+ * @param order The field names of the body as they stood before the removal.
+ */
+export function withRestoredField(blueprint, symbol, field, value, order) {
+  const next = cloneBlueprint(blueprint);
+  const node = next.nodes.find((n) => n.symbol === symbol);
+  if (!node) return next;
+  const names = Object.keys(node.body).filter((name) => name !== field);
+  const at = Math.max(0, ...order.slice(0, Math.max(0, order.indexOf(field))).map((name) => names.indexOf(name) + 1));
+  names.splice(at, 0, field);
+  node.body = Object.fromEntries(names.map((name) => [name, name === field ? value : node.body[name]]));
+  return next;
+}
+
+/**
+ * Names the pending-text key of one field of a node body.
+ * @param symbol The node symbol.
+ * @param field The body field name.
+ */
+export function fieldKey(symbol, field) {
+  return `nodefield:${symbol}:${field}`;
+}
+
+/** The sentence shown under a field that is empty and waiting for its value. */
+export const EMPTY_HINT = 'Empty. Type the value, for example "high" (text in double quotes), 5, true, [1, 2] or {"name": "value"}.';
+
+const SHAPES = 'Write text in double quotes, like "high"; a number as 5; true or false; a list as [1, 2]; an object as {"name": "value"}.';
+
+/**
+ * Names the element id of the control of one body field; the field name is percent-encoded so that any name yields an id that is safe inside a selector.
+ * @param field The body field name.
+ */
+export function fieldId(field) {
+  return `nf-${encodeURIComponent(field)}`;
+}
+
+/**
+ * Reads the text of one body field: any JSON value. Empty text is not an error but waits for a value; other text that is not JSON gets an explanation in plain words with an example.
+ * @param text The edited text.
+ */
+export function parseFieldText(text) {
+  const trimmed = text.trim();
+  if (trimmed === "") return { ok: false, empty: true, error: EMPTY_HINT };
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch (error) {
+    if (/^[A-Za-z][\w .-]{0,40}$/.test(trimmed)) return { ok: false, error: `Text must be written in double quotes. Type ${JSON.stringify(trimmed)} instead of ${trimmed}.` };
+    const at = /line (\d+) column (\d+)/.exec(error.message);
+    return { ok: false, error: `This is not a value the form can read. ${SHAPES}${at ? ` The mistake is near line ${at[1]}, column ${at[2]}.` : ""}` };
+  }
+}
+
+/**
+ * Lists the fields of a node body that hold pending text, in key order.
+ * @param invalid The pending invalid texts by key.
+ * @param symbol The node symbol.
+ */
+export function pendingFieldsOf(invalid, symbol) {
+  const prefix = fieldKey(symbol, "");
+  return Object.keys(invalid).filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+}
+
+/**
+ * Tells whether a node holds pending text, either in its whole-body area or in one of its field areas.
+ * @param invalid The pending invalid texts by key.
+ * @param symbol The node symbol.
+ */
+export function nodeHoldsPending(invalid, symbol) {
+  return invalid[`body:${symbol}`] !== undefined || pendingFieldsOf(invalid, symbol).length > 0;
+}
+
+/**
+ * Decides how a node's body is edited: pending text pins the mode it was typed in, otherwise the tab's choice applies.
+ * @param invalid The pending invalid texts by key.
+ * @param symbol The node symbol.
+ * @param preferred The tab's choice, form or json.
+ */
+export function bodyMode(invalid, symbol, preferred) {
+  if (invalid[`body:${symbol}`] !== undefined) return "json";
+  if (pendingFieldsOf(invalid, symbol).length > 0) return "form";
+  return preferred;
+}
+
+/**
  * Sets a top-level field on a copy of the blueprint; an undefined value removes the field.
  * @param blueprint The blueprint to start from.
  * @param name The field name.

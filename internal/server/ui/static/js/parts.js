@@ -54,3 +54,30 @@ export function createFlash() {
     },
   };
 }
+
+/**
+ * The alert line under a field that holds text which is not valid yet; hidden while the text is empty.
+ * @param id The element id the field points to with aria-describedby.
+ * @param text The error text, empty for none.
+ */
+export function fieldError(id, text) {
+  return h("p", { class: "field-error", id, role: "alert", hidden: text === "" }, text);
+}
+
+/**
+ * Shows an error text in a field-error line, or hides the line when the text is empty.
+ * @param element The element made by fieldError.
+ * @param text The error text, empty for none.
+ */
+export function setError(element, text) {
+  element.textContent = text;
+  element.hidden = text === "";
+}
+
+/**
+ * The warning badges of a tool, with their meaning as a tooltip; nothing when the tool is not known.
+ * @param facts The tool facts from the catalogue, or null.
+ */
+export function toolBadges(facts) {
+  return facts ? facts.badges.map((badge) => h("span", { class: "badge warn tool-badge", title: badge.title }, badge.text)) : [];
+}

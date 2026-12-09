@@ -69,8 +69,12 @@ func seed(ctx context.Context, g *memGraph, runs *workflow.Runs, loops *workflow
 	if err != nil {
 		return err
 	}
+	forms, err := process.Import(ctx, g, formsShowcase())
+	if err != nil {
+		return err
+	}
 	if loops != nil && seedLoops {
-		if err := seedLoopNodes(ctx, loops, gangolf.ProcessID, retry.ProcessID, python.ProcessID); err != nil {
+		if err := seedLoopNodes(ctx, loops, gangolf.ProcessID, retry.ProcessID, python.ProcessID, forms.ProcessID); err != nil {
 			return err
 		}
 	}
@@ -173,7 +177,10 @@ func (s *seeder) finish(arguments map[string]any, response process.Response) {
 	s.runs.Record(workflow.Finished{RunID: workflow.NewRunID(), Via: workflow.ViaWorkflow, Started: s.clock, Elapsed: time.Duration(len(response.Trace)) * 450 * time.Millisecond, Request: process.Request{Arguments: arguments}, Response: response})
 }
 
-func seedLoopNodes(ctx context.Context, loops *workflow.Loops, gangolf, retry, python int64) error {
+func seedLoopNodes(ctx context.Context, loops *workflow.Loops, gangolf, retry, python, forms int64) error {
+	if _, err := loops.Create(ctx, workflow.NewLoop{Name: "Forms showcase", Description: "A loop with a tool that remembers (effectful), a tool that asks the caller, and a code step, to look at the step and tool forms.", Adopt: &forms, Note: "adopted"}); err != nil {
+		return err
+	}
 	if _, err := loops.Create(ctx, workflow.NewLoop{Name: "Python transformation", Description: "A version 1 revision: it can be viewed and made current, but not edited.", Adopt: &python, Note: "adopted"}); err != nil {
 		return err
 	}
