@@ -275,6 +275,11 @@
     "array",
     "nodeRef"
   ],
+  "defaults": {
+    "maxDispatches": 16,
+    "maxJudgements": 8,
+    "maxVisits": 32
+  },
   "fieldShapes": {
     "step": [
       {
@@ -358,13 +363,7 @@
   },
   "limits": {
     "contextBytes": 32768,
-    "definitionBytes": 1048576,
-    "dispatches": 16,
-    "edges": 256,
-    "judgements": 8,
-    "maxVisitsHigh": 32,
-    "maxVisitsLow": 1,
-    "members": 128
+    "definitionBytes": 1048576
   },
   "memberTypes": [
     {

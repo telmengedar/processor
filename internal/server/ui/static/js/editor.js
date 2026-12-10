@@ -72,7 +72,7 @@ export async function editorView(context, route) {
   }
   const loopId = loop.id;
   const catalogue = await client.catalogue();
-  const limits = { low: catalogue.limits.maxVisitsLow, high: catalogue.limits.maxVisitsHigh };
+  const limits = { low: 1, byDefault: catalogue.defaults.maxVisits };
   let draft = store.load(loopId);
   if (draft && !hasWork(draft)) draft = null;
   if (!draft) {

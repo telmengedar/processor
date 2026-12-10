@@ -44,7 +44,7 @@ function setup(over = {}) {
   const state = { loop: over.loop || loopRead(), revision, validations: [], publishes: [], reads: 0 };
   const client = {
     async catalogue() {
-      return { limits: { maxVisitsLow: 1, maxVisitsHigh: 32 } };
+      return { limits: {}, defaults: { maxVisits: 40 } };
     },
     async loop() {
       state.reads += 1;
@@ -801,18 +801,19 @@ test("a transition added to a step that has a default starts as a condition that
   button(env.view, "Remove").click();
 });
 
-test("max visits shows the catalogue's range and refuses a value outside it at the field, with the reason", async () => {
+test("max visits has no upper bound, names the catalogue's default, and refuses a value below one at the field, with the reason", async () => {
   const env = await open();
-  assert.match(text(env.view), /Max visits \(1 to 32\)/);
-  for (const [value, reason] of [["33", /33 is above the highest allowed value, 32/], ["70", /70 is above/], ["0", /0 is below the lowest allowed value, 1/]]) {
+  assert.match(text(env.view), /Max visits \(at least 1\)/);
+  assert.match(text(env.view), /the engine then allows 40/);
+  for (const [value, reason] of [["0", /0 is below the lowest allowed value, 1/], ["-4", /-4 is below the lowest allowed value, 1/]]) {
     input(env.view, "max-visits", value);
     assert.match(text(byId(env.view, "max-visits-error")), reason);
     assert.equal(byId(env.view, "max-visits-error").hidden, false);
   }
-  input(env.view, "max-visits", "32");
+  input(env.view, "max-visits", "70");
   assert.equal(byId(env.view, "max-visits-error").hidden, true);
   await settleValidation(env);
-  assert.equal(env.state.validations.at(-1).maxVisits, 32);
+  assert.equal(env.state.validations.at(-1).maxVisits, 70);
 });
 
 test("activating a member chip keeps focus in the newly shown member, and Escape closes each confirmation and returns focus to its trigger", async () => {

@@ -15,7 +15,7 @@ const { processView } = await import("../static/js/views.js");
 const { gangolfRevision } = await import("./fixtures.mjs");
 
 const served = JSON.parse(readFileSync(fileURLToPath(new URL("./catalogue.json", import.meta.url)), "utf8"));
-const legacyKeys = ["stepKinds", "builtinTools", "declarationTypes", "limits"];
+const legacyKeys = ["stepKinds", "builtinTools", "declarationTypes", "limits", "defaults"];
 const catalogue = Object.fromEntries(legacyKeys.map((key) => [key, served[key]]));
 const kindTexts = catalogue.stepKinds["2"].map((entry) => entry.kind);
 const text = (node) => node.textContent;
@@ -412,7 +412,7 @@ test("the read-only process view still opens when the catalogue cannot be read",
 test("the editor reads the catalogue once and a catalogue without step rules leaves the JSON area", async () => {
   const env = await open();
   assert.equal(env.state.reads.catalogue, 1);
-  const bare = await open({ catalogue: { limits: served.limits } });
+  const bare = await open({ catalogue: { limits: served.limits, defaults: served.defaults } });
   assert.ok(byId(bare.view, "body-edit"), "no rule is known, so the JSON area is shown");
   assert.equal(byId(bare.view, "mode-switch"), undefined);
   assert.equal(byId(bare.view, "node-kind"), undefined);

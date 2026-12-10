@@ -32,14 +32,15 @@ type EdgeKind struct {
 
 // Limits holds the engine's hard bounds.
 type Limits struct {
-	Members         int `json:"members"`
-	Edges           int `json:"edges"`
 	DefinitionBytes int `json:"definitionBytes"`
-	MaxVisitsLow    int `json:"maxVisitsLow"`
-	MaxVisitsHigh   int `json:"maxVisitsHigh"`
-	Judgements      int `json:"judgements"`
-	Dispatches      int `json:"dispatches"`
 	ContextBytes    int `json:"contextBytes"`
+}
+
+// Defaults holds what a definition's budget options take when the definition leaves them out.
+type Defaults struct {
+	MaxVisits     int `json:"maxVisits"`
+	MaxJudgements int `json:"maxJudgements"`
+	MaxDispatches int `json:"maxDispatches"`
 }
 
 // Catalogue is the set of engine facts an editing client needs.
@@ -51,6 +52,7 @@ type Catalogue struct {
 	BindingSources   map[string][]BindingSource `json:"bindingSources"`
 	EdgeKinds        []EdgeKind                 `json:"edgeKinds"`
 	Limits           Limits                     `json:"limits"`
+	Defaults         Defaults                   `json:"defaults"`
 	MemberTypes      []MemberType               `json:"memberTypes"`
 	DataMembers      DataMembers                `json:"dataMembers"`
 	ReferenceRules   []ReferenceRule            `json:"referenceRules"`
@@ -112,6 +114,7 @@ func NewCatalogue() Catalogue {
 		ReferenceRules:  rules,
 		TransitionRules: map[string]TransitionRules{"1": transitionRules(stepKinds["1"], []string{}), "2": transitionRules(stepKinds["2"], []string{"name", "default"})},
 		FieldShapes:     fieldShapes(),
-		Limits:          Limits{Members: process.MaxMembers, Edges: process.MaxTransitions, DefinitionBytes: process.MaxDefinitionBytes, MaxVisitsLow: 1, MaxVisitsHigh: process.MaxVisits, Judgements: process.MaxJudgements, Dispatches: process.MaxDispatches, ContextBytes: process.MaxContextBytes},
+		Limits:          Limits{DefinitionBytes: process.MaxDefinitionBytes, ContextBytes: process.MaxContextBytes},
+		Defaults:        Defaults{MaxVisits: process.DefaultMaxVisits, MaxJudgements: process.DefaultMaxJudgements, MaxDispatches: process.DefaultMaxDispatches},
 	}
 }

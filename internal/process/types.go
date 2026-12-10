@@ -9,13 +9,18 @@ import (
 	"github.com/telmengedar/processor/internal/loop"
 )
 
-const MaxMembers = 128
-const MaxTransitions = 256
 const MaxDefinitionBytes = 1 << 20
-const MaxVisits = 32
-const MaxJudgements = 8
-const MaxDispatches = 16
+const DefaultMaxVisits = 32
+const DefaultMaxJudgements = 8
+const DefaultMaxDispatches = 16
 const MaxContextBytes = 32 << 10
+
+func orDefault(n, fallback int) int {
+	if n == 0 {
+		return fallback
+	}
+	return n
+}
 
 type Graph interface {
 	Node(context.Context, int64, loop.Filter) (loop.Anchor, bool, error)
@@ -43,6 +48,8 @@ type Declaration struct {
 
 type Definition struct {
 	MaxVisits         int                    `json:"maxVisits,omitempty"`
+	MaxJudgements     int                    `json:"maxJudgements,omitempty"`
+	MaxDispatches     int                    `json:"maxDispatches,omitempty"`
 	Exception         int64                  `json:"exception,omitempty"`
 	Version           int                    `json:"version"`
 	Entry             int64                  `json:"entry"`

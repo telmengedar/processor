@@ -64,10 +64,9 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 	var lastRound *selectedCall
 	var roundValue any
 	var previous int64
-	maxVisits := s.Definition.MaxVisits
-	if maxVisits == 0 {
-		maxVisits = MaxVisits
-	}
+	maxVisits := orDefault(s.Definition.MaxVisits, DefaultMaxVisits)
+	maxJudgements := orDefault(s.Definition.MaxJudgements, DefaultMaxJudgements)
+	maxDispatches := orDefault(s.Definition.MaxDispatches, DefaultMaxDispatches)
 	for visit := 0; visit < maxVisits; visit++ {
 		if ctx.Err() != nil {
 			response.Error = failure("process_cancelled", "process deadline or cancellation reached")
@@ -140,7 +139,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					err = failure("tool_input", "action input does not satisfy tool schema")
 					break
 				}
-				if dispatches >= MaxDispatches {
+				if dispatches >= maxDispatches {
 					err = failure("dispatch_limit", "tool dispatch bound reached")
 					break
 				}
@@ -157,7 +156,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 							err = failure("tool_not_allowed", "selected tool requires its exported originating capability")
 							break
 						}
-						if dispatches >= MaxDispatches {
+						if dispatches >= maxDispatches {
 							err = failure("dispatch_limit", "tool dispatch bound reached")
 							break
 						}
@@ -179,7 +178,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 						err = failure("tool_not_allowed", "selected tool has no valid originating judgement")
 						break
 					}
-					if dispatches >= MaxDispatches {
+					if dispatches >= maxDispatches {
 						err = failure("dispatch_limit", "tool dispatch bound reached")
 						break
 					}
@@ -207,7 +206,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 						break
 					}
 				}
-				if calls >= MaxJudgements {
+				if calls >= maxJudgements {
 					err = failure("judgement_limit", "judgement call bound reached")
 					break
 				}
@@ -299,11 +298,11 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 			}
 			var edge Edge
 			if step.codeID != 0 {
-				if _, err = boundedJSON(value); err == nil {
+				if err = encodable(value); err == nil {
 					local["result"] = jsonValue(value)
 				}
 				if err == nil {
-					_, err = boundedJSON(local)
+					err = encodable(local)
 				}
 				if err == nil {
 					var traversal scriptReply

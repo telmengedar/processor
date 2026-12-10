@@ -226,19 +226,21 @@ func TestExportLeavesNonMemberNumbersLiteral(t *testing.T) {
 }
 
 var memberFieldDecisions = map[string]string{
-	"Definition.MaxVisits": "literal",
-	"Definition.Exception": "member",
-	"Definition.Version":   "literal",
-	"Member.ID":            "definition",
-	"Definition.Entry":     "member",
-	"Step.Version":         "literal",
-	"Step.Tools":           "member",
-	"Step.Tool":            "member",
-	"ContextItem.Node":     "member",
-	"Tool.Version":         "literal",
-	"MemoryTarget.Root":    "member",
-	"MemoryTarget.Anchor":  "member",
-	"MemoryTarget.Access":  "literal",
+	"Definition.MaxVisits":     "literal",
+	"Definition.MaxJudgements": "literal",
+	"Definition.MaxDispatches": "literal",
+	"Definition.Exception":     "member",
+	"Definition.Version":       "literal",
+	"Member.ID":                "definition",
+	"Definition.Entry":         "member",
+	"Step.Version":             "literal",
+	"Step.Tools":               "member",
+	"Step.Tool":                "member",
+	"ContextItem.Node":         "member",
+	"Tool.Version":             "literal",
+	"MemoryTarget.Root":        "member",
+	"MemoryTarget.Anchor":      "member",
+	"MemoryTarget.Access":      "literal",
 }
 
 func integerFields(t reflect.Type, seen map[reflect.Type]bool, into map[string]bool) {
