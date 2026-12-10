@@ -2,6 +2,7 @@
 """Private Graph-input suitability adapter; credentials enter through stdin or Python objects."""
 
 import argparse
+import base64
 import copy
 import hashlib
 import ipaddress
@@ -14,6 +15,7 @@ import select
 import stat
 import sys
 import time
+import zlib
 from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError
@@ -184,6 +186,56 @@ def report_result(result, scrub):
         for key in ("job", "customer", "analog"):
             if key in value:
                 out["memoryStatus"][key] = pick(value[key], "ok error returned admitted excludedForBytes")
+        if "glossary" in value:
+            out["memoryStatus"]["glossary"] = glossary_evidence(value["glossary"], scrub)
+    return out
+
+
+def glossary_evidence(value, scrub):
+    runner.require(isinstance(value, dict), "glossary_evidence_shape")
+
+    def selected(row, names):
+        runner.require(isinstance(row, dict), "glossary_evidence_row")
+        return {key: copy.deepcopy(row[key]) for key in names.split() if key in row}
+
+    out = selected(value, "status error planSha256 contextSha256 ledgerSha256 index scope instruction lookupCount lookupsZlib")
+    out["entries"] = [selected(row, "term aliases relevantRefs status fallback scope source definition recognition")
+                      for row in value.get("entries", [])]
+    for row in out["entries"]:
+        if "source" in row:
+            row["source"] = selected(row["source"], "id sha256")
+    lookups = []
+    if "lookupsZlib" in value:
+        decoder = zlib.decompressobj()
+        raw = decoder.decompress(base64.b64decode(value["lookupsZlib"], validate=True), 65537)
+        runner.require(decoder.eof and len(raw) <= 65536 and not decoder.unused_data,
+                       "glossary_snapshot_bound")
+        lookups = json.loads(raw)
+        runner.require(len(lookups) == value["lookupCount"], "glossary_snapshot_count")
+        if "ledgerSha256" in value:
+            runner.require(hashlib.sha256(raw).hexdigest() == value["ledgerSha256"], "glossary_snapshot_hash")
+    out["lookups"] = []
+    for row in lookups:
+        item = selected(row, "term scope query ordinal status source")
+        if "source" in item:
+            item["source"] = selected(item["source"], "id sha256")
+        query = item["query"]
+        item["query"] = selected(query, "query maxBytes")
+        item["query"]["filter"] = selected(query["filter"], "type name linkedto")
+        observation = row["observation"]
+        item["observation"] = selected(observation, "ok error admission")
+        if isinstance(observation.get("error"), dict):
+            item["observation"]["error"] = selected(observation["error"], "code")
+        if "admission" in observation:
+            item["observation"]["admission"] = selected(observation["admission"],
+                "returned admitted excludedForBytes maxBytes")
+        if "value" in observation:
+            item["observation"]["value"] = [selected(candidate,
+                "RootNodeID DirectSubjectID ID Type Name Similarity Content Substance Created")
+                for candidate in observation["value"]]
+        out["lookups"].append(item)
+    raw = runner.compact(out)
+    runner.require(scrub(raw) == raw, "glossary_private_source_redaction")
     return out
 
 
@@ -375,6 +427,8 @@ def main(argv=None, evidence_sink=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qualify-only", action="store_true")
     parser.add_argument("--evidence-fd", type=int)
+    parser.add_argument("--glossary-bindings-node", type=int)
+    parser.add_argument("--glossary-bindings-sha256")
     args = parser.parse_args(argv)
     adapter = None
     try:
@@ -405,18 +459,38 @@ def main(argv=None, evidence_sink=None):
         runner.require(args.qualify_only or evidence_sink is not None, "private_evidence_sink_required")
         adapter = Adapter(config, control, evidence_sink=evidence_sink)
         adapter.prepare()
+        binding_packet = None
+        runner.require((args.glossary_bindings_node is None) == (args.glossary_bindings_sha256 is None),
+                       "glossary_bindings_pin")
+        if args.glossary_bindings_node is not None:
+            runner.require(runner.integer(args.glossary_bindings_node, 1)
+                           and sha(args.glossary_bindings_sha256), "glossary_bindings_pin")
+            raw = adapter.node(args.glossary_bindings_node)
+            runner.require(hashlib.sha256(raw).hexdigest() == args.glossary_bindings_sha256,
+                           "glossary_bindings_hash")
+            binding_packet = json.loads(raw)
+            import suitability_glossary
+            suitability_glossary.prepare(adapter, binding_packet)
         if args.qualify_only:
             print('{"qualified":true,"campaignStarted":false,"isolatedPublication":false}')
             return 0
-        adapter.run()
-        print(runner.compact({"summary": runner.summarize(adapter.records), "records": adapter.records,
-                              "isolatedPublication": False}), flush=True)
+        if binding_packet is None:
+            adapter.run()
+        else:
+            suitability_glossary.run(adapter, binding_packet)
+        print(runner.compact(public_status(adapter.records)), flush=True)
         return 0
     except (Exception, KeyboardInterrupt):
         records = [] if adapter is None else adapter.records
-        print(runner.compact({"stopped": True, "records": records, "isolatedPublication": False,
-                              "details": "unqualified_or_interrupted_no_automatic_replay"}), flush=True)
+        print(runner.compact(dict(public_status(records), stopped=True,
+                                 details="unqualified_or_interrupted_no_automatic_replay")), flush=True)
         return 1
+
+
+def public_status(records):
+    return {"recorded": len(records), "completed": sum(r.get("converged") is True for r in records),
+            "incomplete": sum(r.get("converged") is not True for r in records),
+            "isolatedPublication": False}
 
 
 def read_line(deadline=None):

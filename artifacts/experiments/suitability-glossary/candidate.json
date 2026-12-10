@@ -1,0 +1,3176 @@
+{
+  "version": 2,
+  "inputs": {
+    "case": {
+      "type": "object"
+    },
+    "caseRefs": {
+      "type": "array"
+    },
+    "exclude": {
+      "type": "array"
+    },
+    "jobRef": {
+      "type": "object"
+    }
+  },
+  "outputs": {
+    "result": {
+      "type": "object"
+    }
+  },
+  "name": "Suitability glossary-first experiment",
+  "entry": "prepare",
+  "exception": "limit",
+  "maxVisits": 384,
+  "maxJudgements": 192,
+  "nodes": [
+    {
+      "symbol": "recall",
+      "type": "process-tool",
+      "name": "recall",
+      "body": {
+        "builtin": "recall_bounded",
+        "description": "Recall experiment memory facts within a byte budget.",
+        "name": "recall",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "filter": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxBytes": {
+              "type": "integer"
+            },
+            "query": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "query",
+            "maxBytes"
+          ],
+          "type": "object"
+        },
+        "version": 2
+      }
+    },
+    {
+      "symbol": "p_crit",
+      "type": "process-prompt-template",
+      "name": "P-CRIT",
+      "body": "Assess one applicant for one job. Output only one JSON object, no fences or commentary.\n\nInput: read only case, memory and glossary; ignore input and other keys. case contains job requirements (Rn), applicant entries/form answers (Pn), and possibly distance/today. memory contains ref (Mn), scope (job/customer/analog), text; it may be empty.\n\nRules\n- Use only supplied evidence and valid refs. Cite each finding's support; for an unevidenced requirement cite its Rn alone.\n- CV entries are evidence; label form answers/self-declarations as self-declared. Absence of evidence is an informative gap, not contradiction or proven noncompliance.\n- Apply memory only within supported scope. Own-job facts apply to this job; customer-wide rules require explicit scope support. Recall channel alone proves no scope. Another job's fact, even at this customer, and ambiguous scope are informative only. Inapplicable facts yield nothing. Own-job rules override conflicting customer-wide rules.\n- Obtain qualification equivalences and job/customer exceptions from applicable memory, not assumptions. An analog fact cannot impose a requirement; independently stated job requirements stand on their own evidence.\n- positive = supported fit; negative = evidenced weakness/noncompliance; informative = uncertain or nondecisive. critical requires both an explicit applicable blocker and evidence of noncompliance; high = material weakness/strength without established exclusion; medium/low/minimal = decreasing consequence. A minor radius overrun alone is not a hard blocker.\n- Ignore age, sex, origin, religion, disability, family status and appearance. Write one short fit statement per point in the job's language, or English if absent; omit personal details.\n\nTask\nCheck each requirement, applicant constraint and applicable memory fact for material fit, gaps or contradictions. Cite applicable Mn with the Rn/Pn it concerns. Report each distinct point once; do not manufacture findings for coverage.\n\nOutput exactly:\n{\"findings\": [{\"direction\": \"positive\" | \"negative\" | \"informative\", \"level\": \"critical\" | \"high\" | \"medium\" | \"low\" | \"minimal\", \"statement\": string, \"refs\": [string]}]}\nAll keys required; refs nonempty. No ids or extra keys. findings may be [].\nUse glossary.instruction and each admitted glossary entry for interpretation. Preserve the existing schema.\n"
+    },
+    {
+      "symbol": "p_seek",
+      "type": "process-prompt-template",
+      "name": "P-SEEK",
+      "body": "Find genuinely missed points in an applicant/job assessment. Output only one JSON object, no fences or commentary.\n\nInput: read only case, memory and glossary; ignore input and other keys. case contains job requirements (Rn), applicant entries/form answers (Pn), and possibly distance/today. memory contains ref (Mn), scope (job/customer/analog), text; it may be empty.\nAlso read findings (existing points with ids Fn) and uncovered (refs no finding cites yet).\n\nRules\n- Use only supplied evidence and valid refs. Cite each finding's support; for an unevidenced requirement cite its Rn alone.\n- CV entries are evidence; label form answers/self-declarations as self-declared. Absence of evidence is an informative gap, not contradiction or proven noncompliance.\n- Apply memory only within supported scope. Own-job facts apply to this job; customer-wide rules require explicit scope support. Recall channel alone proves no scope. Another job's fact, even at this customer, and ambiguous scope are informative only. Inapplicable facts yield nothing. Own-job rules override conflicting customer-wide rules.\n- Obtain qualification equivalences and job/customer exceptions from applicable memory, not assumptions. An analog fact cannot impose a requirement; independently stated job requirements stand on their own evidence.\n- positive = supported fit; negative = evidenced weakness/noncompliance; informative = uncertain or nondecisive. critical requires both an explicit applicable blocker and evidence of noncompliance; high = material weakness/strength without established exclusion; medium/low/minimal = decreasing consequence. A minor radius overrun alone is not a hard blocker.\n- Ignore age, sex, origin, religion, disability, family status and appearance. Write one short fit statement per point in the job's language, or English if absent; omit personal details.\n\nTask\nExamine every uncovered ref, then relevant combinations, inconsistencies and unused memory, even when uncovered is empty.\nReturn only genuinely new propositions of any level. Paraphrases, changed direction/level alone and extra citations for the same proposition are not new. Retain genuinely new contrary evidence as a distinct finding whose statement identifies the conflict.\nDo not invent points to continue the loop or findings to cover refs. examined lists only refs actually examined and must include all uncovered refs; examine them before claiming coverage. findings: [] is correct after complete examination finds nothing new.\nThe native process validates coverage and merges findings. Only its zero accepted-new count can establish convergence; do not output a stop claim, count or flag.\n\nOutput exactly:\n{\"findings\": [{\"direction\": \"positive\" | \"negative\" | \"informative\", \"level\": \"critical\" | \"high\" | \"medium\" | \"low\" | \"minimal\", \"statement\": string, \"refs\": [string]}], \"examined\": [string]}\nAll keys required; refs nonempty. No ids or extra keys.\nUse glossary.instruction and each admitted glossary entry for interpretation. Preserve the existing schema.\n"
+    },
+    {
+      "symbol": "p_verd",
+      "type": "process-prompt-template",
+      "name": "P-VERD",
+      "body": "Decide suitability from existing findings. Output only one JSON object, no fences or commentary.\n\nInput: read case, memory, glossary and findings (points with ids Fn); ignore input and other keys. case supplies Rn requirements and Pn entries; memory supplies Mn facts with job/customer/analog scope and text. Use case/memory only to interpret findings, never to introduce evidence or findings.\n\nRules\n- Decide from supported positive/negative findings. Informative findings cannot raise or lower the verdict; their count/level adds no weight and their ids never belong in deciding. Missing evidence is a gap, not proven noncompliance.\n- Respect supported scope, not recall channel. Own-job rules override conflicting customer-wide rules; customer-wide use needs explicit support. Another job's fact, even at this customer, and ambiguous scope stay informative. Inapplicable facts carry no weight. Equivalences/exceptions require applicable memory, not assumptions.\n- critical requires an explicit applicable blocker plus evidence of noncompliance; high means material influence without established exclusion. A minor radius overrun alone is not a hard blocker. Reconcile contrary evidence on the same point before establishing a blocker; unrelated strengths cannot cancel it.\n- Ignore age, sex, origin, religion, disability, family status and appearance. Write in the job's language, or English if absent; omit personal details.\n\nTask\nverdict: 0 Unsuitable = clear supported hard fail; 1 Low = generally unsuitable, borderline gaps short of a clear hard fail; 2 Medium = generally suitable with meaningful gaps; 3 High = highly suitable, several strengths, no critical issue or accumulation of serious gaps; 4 Perfect = fully suitable, many strengths, no supported issues.\nA supported critical negative caps the verdict at 1; explicit required noncompliance or a hard blocker gives 0. Never exceed what the findings jointly support.\ndeciding: only existing Fn ids that determine the verdict, excluding informative points. Do not invent support.\nmessages: 2 to 6 short recruiter messages, one supported observation each, no refs or ids. Map positive to Beneficial, negative to Detrimental, informative to Neutral; capitalise the finding's level. Neutral messages add no verdict weight.\n\nOutput exactly:\n{\"verdict\": 0 | 1 | 2 | 3 | 4, \"deciding\": [string], \"messages\": [{\"Message\": string, \"Scope\": \"Beneficial\" | \"Detrimental\" | \"Neutral\", \"Level\": \"Minimal\" | \"Low\" | \"Medium\" | \"High\" | \"Critical\"}]}\nAll keys required; no extra keys.\nUse glossary.instruction and each admitted glossary entry for interpretation. Preserve the existing schema.\n"
+    },
+    {
+      "symbol": "prepare",
+      "type": "process-step",
+      "name": "prepare",
+      "body": {
+        "exports": {
+          "fa": {
+            "path": "fa",
+            "source": "result"
+          },
+          "fc": {
+            "path": "fc",
+            "source": "result"
+          },
+          "fj": {
+            "path": "fj",
+            "source": "result"
+          },
+          "qa": {
+            "path": "qa",
+            "source": "result"
+          },
+          "qc": {
+            "path": "qc",
+            "source": "result"
+          },
+          "qj": {
+            "path": "qj",
+            "source": "result"
+          }
+        },
+        "input": {
+          "exclude": {
+            "path": "exclude",
+            "source": "argument"
+          },
+          "jobRef": {
+            "path": "jobRef",
+            "source": "argument"
+          }
+        },
+        "key": "prepare",
+        "kind": "code",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "code_prepare",
+      "type": "process-step-code",
+      "name": "code_prepare",
+      "body": "ROOT = 1\n\ndef clip(text):\n    return text.encode('utf-8')[:240].decode('utf-8', 'ignore')\n\ndef execute(context):\n    ref = context['jobRef']\n    title = str(ref.get('title') or '').strip()\n    occupation = str(ref.get('occupation') or '').strip()\n    customer = str(ref.get('customer') or '').strip()\n    ids = list(context['exclude'])\n\n    def scoped(node):\n        f = {'type': 'fact', 'rootNodeId': ROOT, 'linkedto': node or ROOT}\n        if ids:\n            f['excludeId'] = ids\n        return f\n\n    analog = {'type': 'fact', 'rootNodeId': ROOT}\n    if ids:\n        analog['excludeId'] = ids\n    return {'mode': 'result', 'value': {\n        'qj': clip('Stelle %s bei %s: Anforderungen, Ausschlüsse, Präferenzen' % (title, customer)),\n        'fj': scoped(ref.get('jobNode')),\n        'qc': clip('%s: Anforderungen und Präferenzen für Stellen wie %s' % (customer, title)),\n        'fc': scoped(ref.get('customerNode')),\n        'qa': clip(('%s %s' % (title, occupation)).strip() or 'Stelle'),\n        'fa': analog}}\n"
+    },
+    {
+      "symbol": "recall_job",
+      "type": "process-step",
+      "name": "recall_job",
+      "body": {
+        "exports": {
+          "fa": {
+            "path": "fa",
+            "source": "transport"
+          },
+          "fc": {
+            "path": "fc",
+            "source": "transport"
+          },
+          "obsJob": {
+            "path": "",
+            "source": "result"
+          },
+          "qa": {
+            "path": "qa",
+            "source": "transport"
+          },
+          "qc": {
+            "path": "qc",
+            "source": "transport"
+          }
+        },
+        "input": {
+          "filter": {
+            "path": "fj",
+            "source": "transport"
+          },
+          "maxBytes": 4096,
+          "query": {
+            "path": "qj",
+            "source": "transport"
+          }
+        },
+        "key": "recall_job",
+        "kind": "action",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "recall_customer",
+      "type": "process-step",
+      "name": "recall_customer",
+      "body": {
+        "exports": {
+          "fa": {
+            "path": "fa",
+            "source": "transport"
+          },
+          "obsCustomer": {
+            "path": "",
+            "source": "result"
+          },
+          "obsJob": {
+            "path": "obsJob",
+            "source": "transport"
+          },
+          "qa": {
+            "path": "qa",
+            "source": "transport"
+          }
+        },
+        "input": {
+          "filter": {
+            "path": "fc",
+            "source": "transport"
+          },
+          "maxBytes": 4096,
+          "query": {
+            "path": "qc",
+            "source": "transport"
+          }
+        },
+        "key": "recall_customer",
+        "kind": "action",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "recall_analog",
+      "type": "process-step",
+      "name": "recall_analog",
+      "body": {
+        "exports": {
+          "obsAnalog": {
+            "path": "",
+            "source": "result"
+          },
+          "obsCustomer": {
+            "path": "obsCustomer",
+            "source": "transport"
+          },
+          "obsJob": {
+            "path": "obsJob",
+            "source": "transport"
+          }
+        },
+        "input": {
+          "filter": {
+            "path": "fa",
+            "source": "transport"
+          },
+          "maxBytes": 4096,
+          "query": {
+            "path": "qa",
+            "source": "transport"
+          }
+        },
+        "key": "recall_analog",
+        "kind": "action",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "memory",
+      "type": "process-step",
+      "name": "memory",
+      "body": {
+        "exports": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "result"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "result"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "result"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "result"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "result"
+          },
+          "round": {
+            "path": "round",
+            "source": "result"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "result"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "result"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "result"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "result"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "result"
+          }
+        },
+        "input": {
+          "analog": {
+            "path": "obsAnalog",
+            "source": "transport"
+          },
+          "customer": {
+            "path": "obsCustomer",
+            "source": "transport"
+          },
+          "job": {
+            "path": "obsJob",
+            "source": "transport"
+          },
+          "jobRef": {
+            "source": "argument",
+            "path": "jobRef"
+          },
+          "currentJob": {
+            "source": "transport",
+            "path": "obsCurrentJob"
+          },
+          "currentCustomer": {
+            "source": "transport",
+            "path": "obsCurrentCustomer"
+          }
+        },
+        "key": "memory",
+        "kind": "code",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "code_memory",
+      "type": "process-step-code",
+      "name": "code_memory",
+      "body": "import json\nimport re\n\nBUDGET = 8192\nFIELDS = ('Polarität', 'Geltungsbereich', 'Kategorie', 'Herkunft', 'Unterstützung', 'Kunde', 'Job')\n\ndef integer(text):\n    return int(text) if re.fullmatch(r'[1-9][0-9]*', text) else None\n\ndef parenthesized(text):\n    match = re.fullmatch(r'.+ \\(([1-9][0-9]*)\\)', text)\n    return int(match.group(1)) if match else None\n\ndef anchor(observation, expected, entity):\n    if not isinstance(expected, int) or isinstance(expected, bool) or expected <= 0:\n        return None\n    if not isinstance(observation, dict) or observation.get('ok') is not True:\n        return None\n    value = observation.get('value')\n    if not isinstance(value, dict) or not isinstance(value.get('id'), int) or isinstance(value.get('id'), bool) or value.get('id') != expected or value.get('type') != entity:\n        return None\n    content = value.get('content')\n    return content if isinstance(content, str) else None\n\ndef identities(context):\n    ref = context['jobRef']\n    job = anchor(context['currentJob'], ref.get('jobNode'), 'job')\n    customer = anchor(context['currentCustomer'], ref.get('customerNode'), 'customer')\n    jid = cid = job_customer = None\n    if job is not None:\n        ids = [line for line in job.splitlines() if line.startswith('Job-ID:')]\n        customers = [line for line in job.splitlines() if line.startswith('Kunde:')]\n        if len(ids) == 1 and len(customers) == 1:\n            match = re.fullmatch(r'Job-ID: ([1-9][0-9]*)', ids[0])\n            jid = int(match.group(1)) if match else None\n            job_customer = parenthesized(customers[0][len('Kunde: '):]) if customers[0].startswith('Kunde: ') else None\n            if job_customer is None:\n                jid = None\n    if customer is not None:\n        ids = [line for line in customer.splitlines() if line.startswith('Kunde ')]\n        if len(ids) == 1:\n            match = re.fullmatch(r'Kunde ([1-9][0-9]*)\\.', ids[0])\n            cid = int(match.group(1)) if match else None\n    conflict = job_customer is not None and cid is not None and job_customer != cid\n    if conflict:\n        jid = cid = None\n    return {'job': jid, 'customer': cid, 'conflict': conflict}\n\ndef project(content, current):\n    if not isinstance(content, str) or not content.strip():\n        return None\n    parts = content.strip().split('\\n\\n', 1)\n    statement = parts[0].strip()\n    metadata = {}\n    retained = []\n    ambiguous = False\n    for line in parts[1].splitlines() if len(parts) == 2 else []:\n        for field in FIELDS:\n            if line.startswith(field + ':'):\n                if field in metadata or not line.startswith(field + ': ') or not line[len(field) + 2:]:\n                    ambiguous = True\n                metadata[field] = line[len(field) + 2:]\n                retained.append(line)\n                break\n    if any(field not in metadata for field in FIELDS if field != 'Job'):\n        ambiguous = True\n    customer = parenthesized(metadata.get('Kunde', ''))\n    job = parenthesized(metadata.get('Job', '')) if 'Job' in metadata else None\n    declared = metadata.get('Geltungsbereich')\n    if customer is None or declared not in ('job', 'customer'):\n        ambiguous = True\n    if declared == 'job' and job is None or declared == 'customer' and 'Job' in metadata:\n        ambiguous = True\n    scope = 'analog'\n    reason = 'ambiguous source metadata or unresolved current identity'\n    if not ambiguous and not current['conflict']:\n        if declared == 'job' and current['job'] == job and (current['customer'] is None or current['customer'] == customer):\n            scope = 'job'\n            reason = 'matched current source job id %d' % job\n        elif declared == 'customer' and current['customer'] == customer:\n            scope = 'customer'\n            reason = 'matched explicit customer-wide source id %d' % customer\n        else:\n            reason = 'other source job/customer or unresolved current identity; informative only'\n    text = statement + '\\n\\n' + '\\n'.join(retained) + '\\nApplicability: ' + reason + '.'\n    return scope, text\n\ndef execute(context):\n    out = []\n    nodes = {}\n    current = identities(context)\n    status = {'sourceIdentity': current}\n    seen = set()\n    dups = dropped = unresolved = 0\n    for channel in (() if context['jobRef'].get('glossarySynthetic') is True else ('job', 'customer', 'analog')):\n        obs = context[channel]\n        if not isinstance(obs, dict) or obs.get('ok') is not True:\n            err = obs.get('error') if isinstance(obs, dict) else None\n            status[channel] = {'ok': False, 'error': (err.get('code') if isinstance(err, dict) else None) or 'unavailable'}\n            continue\n        adm = obs.get('admission') or {}\n        status[channel] = {'ok': True, 'returned': adm.get('returned'), 'admitted': adm.get('admitted'), 'excludedForBytes': adm.get('excludedForBytes')}\n        for row in obs.get('value') or []:\n            nid = row.get('ID')\n            if nid in seen:\n                dups += 1\n                continue\n            seen.add(nid)\n            projected = project(row.get('Content'), current)\n            if projected is None:\n                continue\n            scope, text = projected\n            unresolved += int(scope == 'analog')\n            item = {'ref': 'M%d' % (len(out) + 1), 'scope': scope, 'text': text}\n            if len(json.dumps(out + [item], ensure_ascii=False).encode('utf-8')) > BUDGET:\n                dropped += 1\n                continue\n            out.append(item)\n            nodes[item['ref']] = nid\n    status['duplicates'] = dups\n    status['droppedForBudget'] = dropped\n    status['unresolvedScope'] = unresolved\n    status['nodes'] = nodes\n    return {'mode': 'result', 'value': {\n        'memory': out, 'memoryStatus': status, 'tries': {'crit': 0, 'verd': 0}, 'contractFailures': [],\n        'findings': [], 'uncovered': [], 'round': 0, 'rounds': [], 'earlyVerdict': None, 'stop': None, 'verdict': None}}\n"
+    },
+    {
+      "symbol": "criteria",
+      "type": "process-step",
+      "name": "criteria",
+      "body": {
+        "context": [
+          {
+            "key": "case",
+            "required": true,
+            "value": {
+              "path": "case",
+              "source": "argument"
+            }
+          },
+          {
+            "key": "memory",
+            "required": true,
+            "value": {
+              "path": "memory",
+              "source": "transport"
+            }
+          },
+          {
+            "key": "glossary",
+            "required": true,
+            "value": {
+              "instruction": {
+                "source": "transport",
+                "path": "memoryStatus.glossary.instruction"
+              },
+              "entries": {
+                "source": "transport",
+                "path": "memoryStatus.glossary.entries"
+              }
+            }
+          }
+        ],
+        "exports": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "transport"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "transport"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "transport"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "transport"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "transport"
+          },
+          "reply": {
+            "path": "reply",
+            "source": "result"
+          },
+          "round": {
+            "path": "round",
+            "source": "transport"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "transport"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "transport"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "transport"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "transport"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "transport"
+          }
+        },
+        "input": {},
+        "key": "criteria",
+        "kind": "judgement",
+        "thinking": "xhigh",
+        "version": 2,
+        "noAnswerRetry": {
+          "attempts": 1,
+          "thinking": "medium"
+        }
+      }
+    },
+    {
+      "symbol": "parse_criteria",
+      "type": "process-step",
+      "name": "parse_criteria",
+      "body": {
+        "exports": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "result"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "result"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "result"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "result"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "result"
+          },
+          "round": {
+            "path": "round",
+            "source": "result"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "result"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "result"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "result"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "result"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "result"
+          }
+        },
+        "input": {
+          "caseRefs": {
+            "path": "caseRefs",
+            "source": "argument"
+          },
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "transport"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "transport"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "transport"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "transport"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "transport"
+          },
+          "reply": {
+            "path": "reply",
+            "source": "transport"
+          },
+          "round": {
+            "path": "round",
+            "source": "transport"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "transport"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "transport"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "transport"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "transport"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "transport"
+          }
+        },
+        "key": "parse_criteria",
+        "kind": "code",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "code_parse_criteria",
+      "type": "process-step-code",
+      "name": "code_parse_criteria",
+      "body": "import json\nDIRS = ('positive', 'negative', 'informative')\nLEVELS = ('critical', 'high', 'medium', 'low', 'minimal')\nSTATE = ('memory', 'memoryStatus', 'tries', 'contractFailures', 'findings', 'uncovered', 'round', 'rounds', 'earlyVerdict', 'stop', 'verdict')\n\ndef parse(text):\n    s = text.strip()\n    if s.startswith('```'):\n        s = s.split('\\n', 1)[1] if '\\n' in s else ''\n        s = s.rstrip()\n        if s.endswith('```'):\n            s = s[:-3]\n    try:\n        v = json.loads(s)\n    except Exception:\n        return None\n    return v if isinstance(v, dict) else None\n\ndef findings_of(items, valid):\n    if not isinstance(items, list):\n        return None, 'findings is not a list'\n    out = []\n    for f in items:\n        if not isinstance(f, dict):\n            return None, 'finding is not an object'\n        if f.get('direction') not in DIRS:\n            return None, 'direction is not allowed'\n        if f.get('level') not in LEVELS:\n            return None, 'level is not allowed'\n        statement = f.get('statement')\n        if not isinstance(statement, str) or not statement.strip():\n            return None, 'statement is empty'\n        refs = f.get('refs')\n        if not isinstance(refs, list) or not refs:\n            return None, 'refs is empty'\n        for r in refs:\n            if not isinstance(r, str) or r not in valid:\n                return None, 'ref is unknown'\n        out.append({'direction': f['direction'], 'level': f['level'], 'statement': statement, 'refs': list(dict.fromkeys(refs))})\n    return out, None\n\ndef refs_of(context):\n    return list(context['caseRefs']) + [m['ref'] for m in context['memory']]\n\ndef execute(context):\n    state = {k: context[k] for k in STATE}\n    valid = set(refs_of(context))\n    obj = parse(context['reply'])\n    if obj is None:\n        items, reason = None, 'reply is not a JSON object'\n    else:\n        items, reason = findings_of(obj.get('findings'), valid)\n    if reason is not None:\n        tries = dict(context['tries'])\n        tries['crit'] += 1\n        state['tries'] = tries\n        state['contractFailures'] = context['contractFailures'] + [{'step': 'criteria', 'attempt': tries['crit'], 'reason': reason}]\n        state['route'] = 'retry' if tries['crit'] < 2 else 'fail'\n        return {'mode': 'result', 'value': state}\n    findings = [dict(f, id='F%d' % (i + 1), origin='criteria') for i, f in enumerate(items)]\n    covered = set(r for f in findings for r in f['refs'])\n    state['findings'] = findings\n    state['uncovered'] = [r for r in refs_of(context) if r not in covered]\n    state['route'] = 'ok'\n    return {'mode': 'result', 'value': state}\n\ndef traversal(context):\n    return context['result']['route']\n"
+    },
+    {
+      "symbol": "retry_criteria",
+      "type": "process-step",
+      "name": "retry_criteria",
+      "body": {
+        "exports": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "result"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "result"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "result"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "result"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "result"
+          },
+          "round": {
+            "path": "round",
+            "source": "result"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "result"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "result"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "result"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "result"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "result"
+          }
+        },
+        "input": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "transport"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "transport"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "transport"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "transport"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "transport"
+          },
+          "round": {
+            "path": "round",
+            "source": "transport"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "transport"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "transport"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "transport"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "transport"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "transport"
+          }
+        },
+        "key": "retry_criteria",
+        "kind": "code",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "code_retry_criteria",
+      "type": "process-step-code",
+      "name": "code_retry_criteria",
+      "body": "STATE = ('memory', 'memoryStatus', 'tries', 'contractFailures', 'findings', 'uncovered', 'round', 'rounds', 'earlyVerdict', 'stop', 'verdict')\n\ndef execute(context):\n    return {'mode': 'result', 'value': {k: context[k] for k in STATE}}\n"
+    },
+    {
+      "symbol": "early_verdict",
+      "type": "process-step",
+      "name": "early_verdict",
+      "body": {
+        "context": [
+          {
+            "key": "case",
+            "required": true,
+            "value": {
+              "path": "case",
+              "source": "argument"
+            }
+          },
+          {
+            "key": "memory",
+            "required": true,
+            "value": {
+              "path": "memory",
+              "source": "transport"
+            }
+          },
+          {
+            "key": "findings",
+            "required": true,
+            "value": {
+              "path": "findings",
+              "source": "transport"
+            }
+          },
+          {
+            "key": "glossary",
+            "required": true,
+            "value": {
+              "instruction": {
+                "source": "transport",
+                "path": "memoryStatus.glossary.instruction"
+              },
+              "entries": {
+                "source": "transport",
+                "path": "memoryStatus.glossary.entries"
+              }
+            }
+          }
+        ],
+        "exports": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "transport"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "transport"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "transport"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "transport"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "transport"
+          },
+          "reply": {
+            "path": "reply",
+            "source": "result"
+          },
+          "round": {
+            "path": "round",
+            "source": "transport"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "transport"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "transport"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "transport"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "transport"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "transport"
+          }
+        },
+        "input": {},
+        "key": "early_verdict",
+        "kind": "judgement",
+        "thinking": "xhigh",
+        "version": 2,
+        "noAnswerRetry": {
+          "attempts": 1,
+          "thinking": "medium"
+        }
+      }
+    },
+    {
+      "symbol": "parse_early",
+      "type": "process-step",
+      "name": "parse_early",
+      "body": {
+        "exports": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "result"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "result"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "result"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "result"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "result"
+          },
+          "round": {
+            "path": "round",
+            "source": "result"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "result"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "result"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "result"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "result"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "result"
+          }
+        },
+        "input": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "transport"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "transport"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "transport"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "transport"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "transport"
+          },
+          "reply": {
+            "path": "reply",
+            "source": "transport"
+          },
+          "round": {
+            "path": "round",
+            "source": "transport"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "transport"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "transport"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "transport"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "transport"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "transport"
+          }
+        },
+        "key": "parse_early",
+        "kind": "code",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "code_parse_early",
+      "type": "process-step-code",
+      "name": "code_parse_early",
+      "body": "import json\nDIRS = ('positive', 'negative', 'informative')\nLEVELS = ('critical', 'high', 'medium', 'low', 'minimal')\nSTATE = ('memory', 'memoryStatus', 'tries', 'contractFailures', 'findings', 'uncovered', 'round', 'rounds', 'earlyVerdict', 'stop', 'verdict')\n\ndef parse(text):\n    s = text.strip()\n    if s.startswith('```'):\n        s = s.split('\\n', 1)[1] if '\\n' in s else ''\n        s = s.rstrip()\n        if s.endswith('```'):\n            s = s[:-3]\n    try:\n        v = json.loads(s)\n    except Exception:\n        return None\n    return v if isinstance(v, dict) else None\n\ndef findings_of(items, valid):\n    if not isinstance(items, list):\n        return None, 'findings is not a list'\n    out = []\n    for f in items:\n        if not isinstance(f, dict):\n            return None, 'finding is not an object'\n        if f.get('direction') not in DIRS:\n            return None, 'direction is not allowed'\n        if f.get('level') not in LEVELS:\n            return None, 'level is not allowed'\n        statement = f.get('statement')\n        if not isinstance(statement, str) or not statement.strip():\n            return None, 'statement is empty'\n        refs = f.get('refs')\n        if not isinstance(refs, list) or not refs:\n            return None, 'refs is empty'\n        for r in refs:\n            if not isinstance(r, str) or r not in valid:\n                return None, 'ref is unknown'\n        out.append({'direction': f['direction'], 'level': f['level'], 'statement': statement, 'refs': list(dict.fromkeys(refs))})\n    return out, None\n\ndef refs_of(context):\n    return list(context['caseRefs']) + [m['ref'] for m in context['memory']]\n\nSCOPES = ('Beneficial', 'Detrimental', 'Neutral')\nMLEVELS = ('Minimal', 'Low', 'Medium', 'High', 'Critical')\n\ndef verdict_of(obj, ids):\n    v = obj.get('verdict')\n    if isinstance(v, bool) or not isinstance(v, int) or v < 0 or v > 4:\n        return None, 'verdict is out of range'\n    d = obj.get('deciding')\n    if not isinstance(d, list):\n        return None, 'deciding is not a list'\n    for x in d:\n        if not isinstance(x, str) or x not in ids:\n            return None, 'deciding names an unknown finding'\n    m = obj.get('messages')\n    if not isinstance(m, list) or not 2 <= len(m) <= 6:\n        return None, 'messages is not a list'\n    msgs = []\n    for x in m:\n        if not isinstance(x, dict) or not isinstance(x.get('Message'), str) or not x['Message'].strip():\n            return None, 'message is invalid'\n        if x.get('Scope') not in SCOPES or x.get('Level') not in MLEVELS:\n            return None, 'message scope or level is not allowed'\n        msgs.append({'Message': x['Message'], 'Scope': x['Scope'], 'Level': x['Level']})\n    return {'verdict': v, 'deciding': list(d), 'messages': msgs}, None\n\ndef execute(context):\n    state = {k: context[k] for k in STATE}\n    obj = parse(context['reply'])\n    if obj is None:\n        early, reason = None, 'reply is not a JSON object'\n    else:\n        early, reason = verdict_of(obj, set(f['id'] for f in context['findings'] if f['direction'] != 'informative'))\n    state['earlyVerdict'] = early\n    if reason is not None:\n        state['contractFailures'] = context['contractFailures'] + [{'step': 'early_verdict', 'reason': reason}]\n    return {'mode': 'result', 'value': state}\n"
+    },
+    {
+      "symbol": "seek_new",
+      "type": "process-step",
+      "name": "seek_new",
+      "body": {
+        "context": [
+          {
+            "key": "case",
+            "required": true,
+            "value": {
+              "path": "case",
+              "source": "argument"
+            }
+          },
+          {
+            "key": "memory",
+            "required": true,
+            "value": {
+              "path": "memory",
+              "source": "transport"
+            }
+          },
+          {
+            "key": "findings",
+            "required": true,
+            "value": {
+              "path": "findings",
+              "source": "transport"
+            }
+          },
+          {
+            "key": "uncovered",
+            "required": true,
+            "value": {
+              "path": "uncovered",
+              "source": "transport"
+            }
+          },
+          {
+            "key": "glossary",
+            "required": true,
+            "value": {
+              "instruction": {
+                "source": "transport",
+                "path": "memoryStatus.glossary.instruction"
+              },
+              "entries": {
+                "source": "transport",
+                "path": "memoryStatus.glossary.entries"
+              }
+            }
+          }
+        ],
+        "exports": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "transport"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "transport"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "transport"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "transport"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "transport"
+          },
+          "reply": {
+            "path": "reply",
+            "source": "result"
+          },
+          "round": {
+            "path": "round",
+            "source": "transport"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "transport"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "transport"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "transport"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "transport"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "transport"
+          }
+        },
+        "input": {},
+        "key": "seek_new",
+        "kind": "judgement",
+        "thinking": "xhigh",
+        "version": 2,
+        "noAnswerRetry": {
+          "attempts": 1,
+          "thinking": "medium"
+        }
+      }
+    },
+    {
+      "symbol": "merge",
+      "type": "process-step",
+      "name": "merge",
+      "body": {
+        "exports": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "result"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "result"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "result"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "result"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "result"
+          },
+          "round": {
+            "path": "round",
+            "source": "result"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "result"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "result"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "result"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "result"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "result"
+          }
+        },
+        "input": {
+          "caseRefs": {
+            "path": "caseRefs",
+            "source": "argument"
+          },
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "transport"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "transport"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "transport"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "transport"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "transport"
+          },
+          "reply": {
+            "path": "reply",
+            "source": "transport"
+          },
+          "round": {
+            "path": "round",
+            "source": "transport"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "transport"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "transport"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "transport"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "transport"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "transport"
+          }
+        },
+        "key": "merge",
+        "kind": "code",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "code_merge",
+      "type": "process-step-code",
+      "name": "code_merge",
+      "body": "import json\nimport unicodedata\nDIRS = ('positive', 'negative', 'informative')\nLEVELS = ('critical', 'high', 'medium', 'low', 'minimal')\nSTATE = ('memory', 'memoryStatus', 'tries', 'contractFailures', 'findings', 'uncovered', 'round', 'rounds', 'earlyVerdict', 'stop', 'verdict')\n\ndef parse(text):\n    s = text.strip()\n    if s.startswith('```'):\n        s = s.split('\\n', 1)[1] if '\\n' in s else ''\n        s = s.rstrip()\n        if s.endswith('```'):\n            s = s[:-3]\n    try:\n        v = json.loads(s)\n    except Exception:\n        return None\n    return v if isinstance(v, dict) else None\n\ndef findings_of(items, valid):\n    if not isinstance(items, list):\n        return None, 'findings is not a list'\n    out = []\n    for f in items:\n        if not isinstance(f, dict):\n            return None, 'finding is not an object'\n        if f.get('direction') not in DIRS:\n            return None, 'direction is not allowed'\n        if f.get('level') not in LEVELS:\n            return None, 'level is not allowed'\n        statement = f.get('statement')\n        if not isinstance(statement, str) or not statement.strip():\n            return None, 'statement is empty'\n        refs = f.get('refs')\n        if not isinstance(refs, list) or not refs:\n            return None, 'refs is empty'\n        for r in refs:\n            if not isinstance(r, str) or r not in valid:\n                return None, 'ref is unknown'\n        out.append({'direction': f['direction'], 'level': f['level'], 'statement': statement, 'refs': list(dict.fromkeys(refs))})\n    return out, None\n\ndef refs_of(context):\n    return list(context['caseRefs']) + [m['ref'] for m in context['memory']]\n\nVISIT_BUDGET = 384\nJUDGEMENT_BUDGET = 192\nFINAL_VISITS = 9\nFINAL_JUDGEMENTS = 4\n\ndef normalized(statement):\n    return ' '.join(unicodedata.normalize('NFC', statement).casefold().split())\n\ndef execute(context):\n    state = {k: context[k] for k in STATE}\n    rnd = context['round'] + 1\n    valid = set(refs_of(context))\n    uncovered = list(context['uncovered'])\n    entry = {'round': rnd, 'uncoveredBefore': len(uncovered)}\n    obj = parse(context['reply'])\n    items = None\n    examined = None\n    reason = 'reply is not a JSON object'\n    if obj is not None:\n        items, reason = findings_of(obj.get('findings'), valid)\n        examined = obj.get('examined')\n    if reason is None and (not isinstance(examined, list) or any(not isinstance(x, str) or x not in valid for x in examined)):\n        reason = 'examined is not a list of refs'\n    covers = reason is None and all(u in examined for u in uncovered)\n    if reason is None and not covers:\n        reason = 'examined omits uncovered refs'\n    if reason is not None:\n        entry.update(accepted=0, duplicates=0, contractFailure=True)\n        state['contractFailures'] = context['contractFailures'] + [{'step': 'seek_new', 'round': rnd, 'reason': reason}]\n        state['stop'] = 'contract_failure'\n    else:\n        findings = [dict(g, refs=list(g['refs'])) for g in context['findings']]\n        accepted = 0\n        dups = 0\n        for f in items:\n            statement = normalized(f['statement'])\n            existing = next((g for g in findings if normalized(g['statement']) == statement), None)\n            if existing is not None:\n                if (existing['direction'], existing['level']) != (f['direction'], f['level']):\n                    reason = 'same statement has inconsistent direction or level'\n                    break\n                existing['refs'] = list(dict.fromkeys(existing['refs'] + f['refs']))\n                dups += 1\n                continue\n            findings.append(dict(f, id='F%d' % (len(findings) + 1), origin='round %d' % rnd))\n            accepted += 1\n        covered = set(r for g in findings for r in g['refs'])\n        state['findings'] = findings if reason is None else context['findings']\n        state['uncovered'] = [r for r in refs_of(context) if r not in covered] if reason is None else context['uncovered']\n        entry.update(proposed=len(items), accepted=accepted, duplicates=dups, examinedCovers=covers, uncoveredAfter=len(state['uncovered']))\n        if reason is not None:\n            entry.update(accepted=0, duplicates=0, contractFailure=True)\n            state['contractFailures'] = context['contractFailures'] + [{'step': 'seek_new', 'round': rnd, 'reason': reason}]\n            state['stop'] = 'contract_failure'\n        else:\n            state['stop'] = 'nothing_new' if accepted == 0 else None\n            used_visits = 14 + 3 * context['memoryStatus']['glossary']['lookupCount'] + 4 * rnd + 4 * context['tries']['crit']\n            used_judgements = 6 + 2 * rnd\n            if accepted > 0 and (used_visits + 4 + FINAL_VISITS > VISIT_BUDGET or used_judgements + 2 + FINAL_JUDGEMENTS > JUDGEMENT_BUDGET):\n                state['stop'] = 'budget_exhausted'\n    state['round'] = rnd\n    state['rounds'] = context['rounds'] + [entry]\n    state['route'] = 'again' if state['stop'] is None else 'done'\n    return {'mode': 'result', 'value': state}\n\ndef traversal(context):\n    return context['result']['route']\n"
+    },
+    {
+      "symbol": "next_round",
+      "type": "process-step",
+      "name": "next_round",
+      "body": {
+        "exports": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "result"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "result"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "result"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "result"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "result"
+          },
+          "round": {
+            "path": "round",
+            "source": "result"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "result"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "result"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "result"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "result"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "result"
+          }
+        },
+        "input": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "transport"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "transport"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "transport"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "transport"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "transport"
+          },
+          "round": {
+            "path": "round",
+            "source": "transport"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "transport"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "transport"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "transport"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "transport"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "transport"
+          }
+        },
+        "key": "next_round",
+        "kind": "code",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "code_next_round",
+      "type": "process-step-code",
+      "name": "code_next_round",
+      "body": "STATE = ('memory', 'memoryStatus', 'tries', 'contractFailures', 'findings', 'uncovered', 'round', 'rounds', 'earlyVerdict', 'stop', 'verdict')\n\ndef execute(context):\n    return {'mode': 'result', 'value': {k: context[k] for k in STATE}}\n"
+    },
+    {
+      "symbol": "verdict",
+      "type": "process-step",
+      "name": "verdict",
+      "body": {
+        "context": [
+          {
+            "key": "case",
+            "required": true,
+            "value": {
+              "path": "case",
+              "source": "argument"
+            }
+          },
+          {
+            "key": "memory",
+            "required": true,
+            "value": {
+              "path": "memory",
+              "source": "transport"
+            }
+          },
+          {
+            "key": "findings",
+            "required": true,
+            "value": {
+              "path": "findings",
+              "source": "transport"
+            }
+          },
+          {
+            "key": "glossary",
+            "required": true,
+            "value": {
+              "instruction": {
+                "source": "transport",
+                "path": "memoryStatus.glossary.instruction"
+              },
+              "entries": {
+                "source": "transport",
+                "path": "memoryStatus.glossary.entries"
+              }
+            }
+          }
+        ],
+        "exports": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "transport"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "transport"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "transport"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "transport"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "transport"
+          },
+          "reply": {
+            "path": "reply",
+            "source": "result"
+          },
+          "round": {
+            "path": "round",
+            "source": "transport"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "transport"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "transport"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "transport"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "transport"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "transport"
+          }
+        },
+        "input": {},
+        "key": "verdict",
+        "kind": "judgement",
+        "thinking": "xhigh",
+        "version": 2,
+        "noAnswerRetry": {
+          "attempts": 1,
+          "thinking": "medium"
+        }
+      }
+    },
+    {
+      "symbol": "parse_verdict",
+      "type": "process-step",
+      "name": "parse_verdict",
+      "body": {
+        "exports": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "result"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "result"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "result"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "result"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "result"
+          },
+          "round": {
+            "path": "round",
+            "source": "result"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "result"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "result"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "result"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "result"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "result"
+          }
+        },
+        "input": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "transport"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "transport"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "transport"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "transport"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "transport"
+          },
+          "reply": {
+            "path": "reply",
+            "source": "transport"
+          },
+          "round": {
+            "path": "round",
+            "source": "transport"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "transport"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "transport"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "transport"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "transport"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "transport"
+          }
+        },
+        "key": "parse_verdict",
+        "kind": "code",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "code_parse_verdict",
+      "type": "process-step-code",
+      "name": "code_parse_verdict",
+      "body": "import json\nDIRS = ('positive', 'negative', 'informative')\nLEVELS = ('critical', 'high', 'medium', 'low', 'minimal')\nSTATE = ('memory', 'memoryStatus', 'tries', 'contractFailures', 'findings', 'uncovered', 'round', 'rounds', 'earlyVerdict', 'stop', 'verdict')\n\ndef parse(text):\n    s = text.strip()\n    if s.startswith('```'):\n        s = s.split('\\n', 1)[1] if '\\n' in s else ''\n        s = s.rstrip()\n        if s.endswith('```'):\n            s = s[:-3]\n    try:\n        v = json.loads(s)\n    except Exception:\n        return None\n    return v if isinstance(v, dict) else None\n\ndef findings_of(items, valid):\n    if not isinstance(items, list):\n        return None, 'findings is not a list'\n    out = []\n    for f in items:\n        if not isinstance(f, dict):\n            return None, 'finding is not an object'\n        if f.get('direction') not in DIRS:\n            return None, 'direction is not allowed'\n        if f.get('level') not in LEVELS:\n            return None, 'level is not allowed'\n        statement = f.get('statement')\n        if not isinstance(statement, str) or not statement.strip():\n            return None, 'statement is empty'\n        refs = f.get('refs')\n        if not isinstance(refs, list) or not refs:\n            return None, 'refs is empty'\n        for r in refs:\n            if not isinstance(r, str) or r not in valid:\n                return None, 'ref is unknown'\n        out.append({'direction': f['direction'], 'level': f['level'], 'statement': statement, 'refs': list(dict.fromkeys(refs))})\n    return out, None\n\ndef refs_of(context):\n    return list(context['caseRefs']) + [m['ref'] for m in context['memory']]\n\nSCOPES = ('Beneficial', 'Detrimental', 'Neutral')\nMLEVELS = ('Minimal', 'Low', 'Medium', 'High', 'Critical')\n\ndef verdict_of(obj, ids):\n    v = obj.get('verdict')\n    if isinstance(v, bool) or not isinstance(v, int) or v < 0 or v > 4:\n        return None, 'verdict is out of range'\n    d = obj.get('deciding')\n    if not isinstance(d, list):\n        return None, 'deciding is not a list'\n    for x in d:\n        if not isinstance(x, str) or x not in ids:\n            return None, 'deciding names an unknown finding'\n    m = obj.get('messages')\n    if not isinstance(m, list) or not 2 <= len(m) <= 6:\n        return None, 'messages is not a list'\n    msgs = []\n    for x in m:\n        if not isinstance(x, dict) or not isinstance(x.get('Message'), str) or not x['Message'].strip():\n            return None, 'message is invalid'\n        if x.get('Scope') not in SCOPES or x.get('Level') not in MLEVELS:\n            return None, 'message scope or level is not allowed'\n        msgs.append({'Message': x['Message'], 'Scope': x['Scope'], 'Level': x['Level']})\n    return {'verdict': v, 'deciding': list(d), 'messages': msgs}, None\n\ndef execute(context):\n    state = {k: context[k] for k in STATE}\n    obj = parse(context['reply'])\n    if obj is None:\n        final, reason = None, 'reply is not a JSON object'\n    else:\n        final, reason = verdict_of(obj, set(f['id'] for f in context['findings'] if f['direction'] != 'informative'))\n    if reason is None:\n        state['verdict'] = final\n        state['route'] = 'finish'\n        return {'mode': 'result', 'value': state}\n    tries = dict(context['tries'])\n    tries['verd'] += 1\n    state['tries'] = tries\n    state['contractFailures'] = context['contractFailures'] + [{'step': 'verdict', 'attempt': tries['verd'], 'reason': reason}]\n    state['route'] = 'retry' if tries['verd'] < 2 else 'finish'\n    return {'mode': 'result', 'value': state}\n\ndef traversal(context):\n    return context['result']['route']\n"
+    },
+    {
+      "symbol": "retry_verdict",
+      "type": "process-step",
+      "name": "retry_verdict",
+      "body": {
+        "exports": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "result"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "result"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "result"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "result"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "result"
+          },
+          "round": {
+            "path": "round",
+            "source": "result"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "result"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "result"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "result"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "result"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "result"
+          }
+        },
+        "input": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "transport"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "transport"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "transport"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "transport"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "transport"
+          },
+          "round": {
+            "path": "round",
+            "source": "transport"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "transport"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "transport"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "transport"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "transport"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "transport"
+          }
+        },
+        "key": "retry_verdict",
+        "kind": "code",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "code_retry_verdict",
+      "type": "process-step-code",
+      "name": "code_retry_verdict",
+      "body": "STATE = ('memory', 'memoryStatus', 'tries', 'contractFailures', 'findings', 'uncovered', 'round', 'rounds', 'earlyVerdict', 'stop', 'verdict')\n\ndef execute(context):\n    return {'mode': 'result', 'value': {k: context[k] for k in STATE}}\n"
+    },
+    {
+      "symbol": "assemble",
+      "type": "process-step",
+      "name": "assemble",
+      "body": {
+        "exports": {
+          "result": {
+            "path": "final",
+            "source": "result"
+          }
+        },
+        "input": {
+          "contractFailures": {
+            "path": "contractFailures",
+            "source": "transport"
+          },
+          "earlyVerdict": {
+            "path": "earlyVerdict",
+            "source": "transport"
+          },
+          "findings": {
+            "path": "findings",
+            "source": "transport"
+          },
+          "memory": {
+            "path": "memory",
+            "source": "transport"
+          },
+          "memoryStatus": {
+            "path": "memoryStatus",
+            "source": "transport"
+          },
+          "round": {
+            "path": "round",
+            "source": "transport"
+          },
+          "rounds": {
+            "path": "rounds",
+            "source": "transport"
+          },
+          "stop": {
+            "path": "stop",
+            "source": "transport"
+          },
+          "tries": {
+            "path": "tries",
+            "source": "transport"
+          },
+          "uncovered": {
+            "path": "uncovered",
+            "source": "transport"
+          },
+          "verdict": {
+            "path": "verdict",
+            "source": "transport"
+          }
+        },
+        "key": "assemble",
+        "kind": "code",
+        "version": 2
+      }
+    },
+    {
+      "symbol": "code_assemble",
+      "type": "process-step-code",
+      "name": "code_assemble",
+      "body": "def execute(context):\n    cited = set(r for f in context['findings'] for r in f['refs'])\n    nodes = context['memoryStatus'].get('nodes') or {}\n    memory = [{'ref': m['ref'], 'scope': m['scope'], 'node': nodes.get(m['ref']), 'cited': m['ref'] in cited} for m in context['memory']]\n    memory_status = {k: v for k, v in context['memoryStatus'].items() if k != 'nodes'}\n    return {'mode': 'result', 'value': {'final': {\n        'status': ('completed' if context['stop'] == 'nothing_new' else 'incomplete') if context['verdict'] is not None else 'contract_failure',\n        'earlyVerdict': context['earlyVerdict'],\n        'verdict': context['verdict'],\n        'findings': context['findings'],\n        'memory': memory,\n        'memoryStatus': memory_status,\n        'rounds': {'count': context['round'], 'stop': context['stop'], 'log': context['rounds']},\n        'uncovered': context['uncovered'],\n        'contractFailures': context['contractFailures']}}}\n"
+    },
+    {
+      "symbol": "done",
+      "type": "process-step",
+      "name": "done",
+      "body": {
+        "key": "done",
+        "kind": "return",
+        "output": {
+          "result": {
+            "path": "result",
+            "source": "transport"
+          }
+        },
+        "version": 2
+      }
+    },
+    {
+      "symbol": "limit",
+      "type": "process-step",
+      "name": "limit",
+      "body": {
+        "key": "limit",
+        "kind": "return",
+        "output": {
+          "result": {
+            "exception": {
+              "path": "",
+              "source": "exception"
+            },
+            "status": "incomplete",
+            "transport": {
+              "path": "",
+              "source": "transport"
+            },
+            "stop": "budget_exhausted"
+          }
+        },
+        "version": 2
+      }
+    },
+    {
+      "symbol": "read_source",
+      "type": "process-tool",
+      "name": "read_source",
+      "body": {
+        "version": 2,
+        "name": "read_source",
+        "description": "Read the supplied frozen job or customer anchor.",
+        "builtin": "read_node",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "symbol": "code_source_job",
+      "type": "process-step-code",
+      "name": "code_source_job",
+      "body": "CARRIED = ('obsJob', 'obsCustomer', 'obsAnalog')\nFIELD = 'jobNode'\nOBS = 'obsCurrentJob'\n\ndef execute(context):\n    out = {k: context[k] for k in CARRIED}\n    node = context['jobRef'].get(FIELD)\n    valid = isinstance(node, int) and not isinstance(node, bool) and node > 0\n    out[OBS] = {'ok': False, 'error': {'code': 'anchor_absent' if node is None else 'anchor_invalid'}}\n    out['sourceNode'] = node if valid else None\n    out['route'] = 'read' if valid else 'skip'\n    return {'mode': 'result', 'value': out}\n\ndef traversal(context):\n    return context['result']['route']\n"
+    },
+    {
+      "symbol": "source_job",
+      "type": "process-step",
+      "name": "source_job",
+      "body": {
+        "version": 2,
+        "key": "source_job",
+        "kind": "code",
+        "input": {
+          "obsJob": {
+            "source": "transport",
+            "path": "obsJob"
+          },
+          "obsCustomer": {
+            "source": "transport",
+            "path": "obsCustomer"
+          },
+          "obsAnalog": {
+            "source": "transport",
+            "path": "obsAnalog"
+          },
+          "jobRef": {
+            "source": "argument",
+            "path": "jobRef"
+          }
+        },
+        "exports": {
+          "obsJob": {
+            "source": "result",
+            "path": "obsJob"
+          },
+          "obsCustomer": {
+            "source": "result",
+            "path": "obsCustomer"
+          },
+          "obsAnalog": {
+            "source": "result",
+            "path": "obsAnalog"
+          },
+          "obsCurrentJob": {
+            "source": "result",
+            "path": "obsCurrentJob"
+          },
+          "sourceNode": {
+            "source": "result",
+            "path": "sourceNode"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "read_current_job",
+      "type": "process-step",
+      "name": "read_current_job",
+      "body": {
+        "version": 2,
+        "key": "read_current_job",
+        "kind": "action",
+        "input": {
+          "id": {
+            "source": "transport",
+            "path": "sourceNode"
+          }
+        },
+        "exports": {
+          "obsJob": {
+            "source": "transport",
+            "path": "obsJob"
+          },
+          "obsCustomer": {
+            "source": "transport",
+            "path": "obsCustomer"
+          },
+          "obsAnalog": {
+            "source": "transport",
+            "path": "obsAnalog"
+          },
+          "obsCurrentJob": {
+            "source": "result",
+            "path": ""
+          }
+        }
+      }
+    },
+    {
+      "symbol": "code_source_customer",
+      "type": "process-step-code",
+      "name": "code_source_customer",
+      "body": "CARRIED = ('obsJob', 'obsCustomer', 'obsAnalog', 'obsCurrentJob')\nFIELD = 'customerNode'\nOBS = 'obsCurrentCustomer'\n\ndef execute(context):\n    out = {k: context[k] for k in CARRIED}\n    node = context['jobRef'].get(FIELD)\n    valid = isinstance(node, int) and not isinstance(node, bool) and node > 0\n    out[OBS] = {'ok': False, 'error': {'code': 'anchor_absent' if node is None else 'anchor_invalid'}}\n    out['sourceNode'] = node if valid else None\n    out['route'] = 'read' if valid else 'skip'\n    return {'mode': 'result', 'value': out}\n\ndef traversal(context):\n    return context['result']['route']\n"
+    },
+    {
+      "symbol": "source_customer",
+      "type": "process-step",
+      "name": "source_customer",
+      "body": {
+        "version": 2,
+        "key": "source_customer",
+        "kind": "code",
+        "input": {
+          "obsJob": {
+            "source": "transport",
+            "path": "obsJob"
+          },
+          "obsCustomer": {
+            "source": "transport",
+            "path": "obsCustomer"
+          },
+          "obsAnalog": {
+            "source": "transport",
+            "path": "obsAnalog"
+          },
+          "obsCurrentJob": {
+            "source": "transport",
+            "path": "obsCurrentJob"
+          },
+          "jobRef": {
+            "source": "argument",
+            "path": "jobRef"
+          }
+        },
+        "exports": {
+          "obsJob": {
+            "source": "result",
+            "path": "obsJob"
+          },
+          "obsCustomer": {
+            "source": "result",
+            "path": "obsCustomer"
+          },
+          "obsAnalog": {
+            "source": "result",
+            "path": "obsAnalog"
+          },
+          "obsCurrentJob": {
+            "source": "result",
+            "path": "obsCurrentJob"
+          },
+          "obsCurrentCustomer": {
+            "source": "result",
+            "path": "obsCurrentCustomer"
+          },
+          "sourceNode": {
+            "source": "result",
+            "path": "sourceNode"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "read_current_customer",
+      "type": "process-step",
+      "name": "read_current_customer",
+      "body": {
+        "version": 2,
+        "key": "read_current_customer",
+        "kind": "action",
+        "input": {
+          "id": {
+            "source": "transport",
+            "path": "sourceNode"
+          }
+        },
+        "exports": {
+          "obsJob": {
+            "source": "transport",
+            "path": "obsJob"
+          },
+          "obsCustomer": {
+            "source": "transport",
+            "path": "obsCustomer"
+          },
+          "obsAnalog": {
+            "source": "transport",
+            "path": "obsAnalog"
+          },
+          "obsCurrentJob": {
+            "source": "transport",
+            "path": "obsCurrentJob"
+          },
+          "obsCurrentCustomer": {
+            "source": "result",
+            "path": ""
+          }
+        }
+      }
+    },
+    {
+      "symbol": "code_glossary",
+      "type": "process-step-code",
+      "name": "code_glossary",
+      "body": "import hashlib\nimport base64\nimport zlib\nimport json\nimport re\n\nTERMS = ('Quereinsteiger', 'Oder vergleichbar', 'Evidenzstatus', 'Berufsausbildung', 'Staplerschein', 'Standort und Mobilität', 'Schichtbereitschaft', 'Fachkenntnisse')\nSTATE = ('memory', 'memoryStatus', 'tries', 'contractFailures', 'findings', 'uncovered', 'round', 'rounds', 'earlyVerdict', 'stop', 'verdict')\nALIASES = {'Quereinsteiger': ['Quereinstieg', 'Quereinsteiger ausgeschlossen', 'keine Quereinsteiger', 'career changer', 'career change'], 'Oder vergleichbar': ['oder vergleichbar', 'vergleichbare Ausbildung', 'vergleichbare Qualifikation', 'or comparable', 'equivalent qualification'], 'Evidenzstatus': ['keine Angabe', 'nicht angegeben', 'nicht erwähnt', 'ausdrücklich nicht vorhanden', 'nicht vorhanden', 'unstated', 'explicitly absent'], 'Berufsausbildung': ['abgeschlossene Berufsausbildung', 'Ausbildung', 'Umschulung', 'vocational qualification', 'apprenticeship', 'retraining'], 'Staplerschein': ['Gabelstaplerschein', 'Flurfördermittelschein', 'Staplerführerschein', 'forklift licence', 'forklift license'], 'Standort und Mobilität': ['Wohnort', 'Arbeitsort', 'Umkreis', 'Entfernung', 'Pendeln', 'Umzugsbereitschaft', 'eigenes Fahrzeug', 'location', 'commute', 'relocation', 'mobility'], 'Schichtbereitschaft': ['Schichtarbeit', 'Zweischicht', '2-Schicht', 'Nachtschicht', 'keine Nachtschicht', 'shift readiness', 'two-shift', 'night shift'], 'Fachkenntnisse': ['Berufserfahrung', 'SAP', 'SAP-Kenntnisse', 'Zollkenntnisse', 'Englischkenntnisse', 'Zeichnungslesen', 'domain knowledge', 'professional experience', 'language skills']}\n\n\ndef compact(value):\n    return json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False)\n\n\ndef digest(value):\n    return hashlib.sha256(value.encode('utf-8')).hexdigest()\n\n\ndef positive(value):\n    return type(value) is int and value > 0\n\n\ndef require(value, reason):\n    if not value:\n        raise ValueError(reason)\n\n\ndef normalized(value):\n    return ' '.join(value.casefold().split())\n\n\ndef validate_plan(plan, ref, refs):\n    require(isinstance(plan, dict) and set(plan) == {'customer', 'terms'}, 'plan_shape')\n    customer = plan['customer']\n    require(isinstance(customer, dict) and set(customer) == {'node', 'qualified', 'receipt'}, 'customer_binding')\n    require(customer['qualified'] is True and isinstance(customer['receipt'], str) and customer['receipt'].strip(), 'customer_unqualified')\n    require(customer['node'] is None or positive(customer['node']), 'customer_binding')\n    require(customer['node'] == ref.get('customerNode'), 'customer_conflict')\n    require(isinstance(plan['terms'], list) and [t.get('term') for t in plan['terms']] == list(TERMS), 'term_inventory')\n    aliases = set()\n    for term in plan['terms']:\n        require(set(term) == {'term', 'aliases', 'relevantRefs', 'general', 'customer'}, 'term_shape')\n        require(term['aliases'] == ALIASES[term['term']], 'aliases')\n        names = {normalized(a) for a in [term['term']] + term['aliases']}\n        require(not names.intersection(aliases), 'alias_conflict')\n        aliases.update(names)\n        query = ' '.join([term['term']] + term['aliases'])\n        require(len(query.encode()) <= 256, 'query_bound')\n        require(isinstance(term['relevantRefs'], list) and len(set(term['relevantRefs'])) == len(term['relevantRefs']) and all(r in refs and re.fullmatch(r'R[0-9]+', r) for r in term['relevantRefs']), 'relevant_refs')\n        require((term['customer'] is None) == (customer['node'] is None), 'customer_scope_missing')\n        for scope in ('general', 'customer'):\n            spec = term[scope]\n            if spec is None:\n                continue\n            require(isinstance(spec, dict) and set(spec) == {'collection', 'sources', 'absenceQualified', 'receipt'}, 'scope_shape')\n            require(positive(spec['collection']) and isinstance(spec['receipt'], str) and spec['receipt'].strip(), 'scope_unqualified')\n            require(type(spec['absenceQualified']) is bool and isinstance(spec['sources'], list) and len(spec['sources']) <= 1, 'source_ambiguity')\n            require(bool(spec['sources']) != spec['absenceQualified'], 'absence_unqualified')\n            for source in spec['sources']:\n                require(isinstance(source, dict) and set(source) == {'id', 'sha256'} and positive(source['id']) and isinstance(source['sha256'], str) and re.fullmatch(r'[0-9a-f]{64}', source['sha256']), 'source_pin')\n        if term['customer'] is not None:\n            require(term['general']['collection'] != term['customer']['collection'], 'scope_collection_conflict')\n\n\ndef next_query(g):\n    term = g['plan']['terms'][g['index']]\n    scope = g['scope']\n    spec = term[scope]\n    return {'query': ' '.join([term['term']] + term['aliases']), 'filter': {'type': 'definition', 'linkedto': spec['collection'], 'name': term['term']}, 'maxBytes': 2048}\n\n\ndef pack(g):\n    if 'lookups' in g:\n        g['lookupCount'] = len(g['lookups'])\n        g['lookupsZlib'] = base64.b64encode(zlib.compress(compact(g.pop('lookups')).encode('utf-8'))).decode('ascii')\n\n\ndef unpack(g):\n    if 'lookupsZlib' in g:\n        decoder = zlib.decompressobj()\n        raw = decoder.decompress(base64.b64decode(g['lookupsZlib'], validate=True), 65537)\n        require(decoder.eof and len(raw) <= 65536 and not decoder.unused_data, 'snapshot_bound')\n        g['lookups'] = json.loads(raw)\n\n\ndef wire(value):\n    return compact(value).replace('<', '\\\\u003c').replace('>', '\\\\u003e').replace('&', '\\\\u0026').replace('\\u2028', '\\\\u2028').replace('\\u2029', '\\\\u2029')\n\n\ndef admit(g, obs):\n    term = g['plan']['terms'][g['index']]\n    scope = g['scope']\n    spec = term[scope]\n    query = next_query(g)\n    row = {'term': term['term'], 'scope': scope, 'query': query, 'ordinal': len(g['lookups']) + 1, 'observation': obs}\n    g['lookups'].append(row)\n    require(isinstance(obs, dict) and obs.get('ok') is True, 'lookup_error')\n    values, adm = obs.get('value'), obs.get('admission')\n    require(isinstance(values, list) and isinstance(adm, dict) and set(adm) == {'returned', 'admitted', 'excludedForBytes', 'maxBytes'}, 'admission_missing')\n    require(all(type(v) is int and v >= 0 for v in adm.values()), 'admission_invalid')\n    require(adm['maxBytes'] == query['maxBytes'] and adm['excludedForBytes'] == 0 and adm['returned'] == adm['admitted'] == len(values) and adm['returned'] < 6, 'lookup_incomplete')\n    require(len(compact(obs).encode()) <= query['maxBytes'], 'observation_bound')\n    require(len(values) == len(spec['sources']), 'source_set_changed')\n    if not values:\n        require(spec['absenceQualified'], 'absence_unqualified')\n        row['status'] = 'qualified_absence'\n        return\n    source = values[0]\n    pin = spec['sources'][0]\n    require(isinstance(source, dict) and source.get('ID') == pin['id'] and type(source.get('ID')) is int and source.get('Type') == 'definition' and source.get('Name') == term['term'], 'source_identity')\n    content = source.get('Content')\n    require(isinstance(content, str) and digest(content) == pin['sha256'], 'source_hash')\n    definition = json.loads(content)\n    require(isinstance(definition, dict) and set(definition) == {'term', 'aliases', 'scope', 'customerNode', 'definition', 'recognition'}, 'definition_shape')\n    require(definition['term'] == term['term'] and definition['aliases'] == term['aliases'] and definition['scope'] == scope and definition['customerNode'] == (None if scope == 'general' else g['plan']['customer']['node']), 'definition_scope')\n    require(all(isinstance(definition[k], str) and definition[k].strip() for k in ('definition', 'recognition')), 'definition_empty')\n    row['status'] = 'admitted'\n    row['source'] = {'id': pin['id'], 'sha256': pin['sha256']}\n\n\ndef select_entry(g):\n    term = g['plan']['terms'][g['index']]\n    rows = [r for r in g['lookups'] if r['term'] == term['term']]\n    chosen = next((r for r in reversed(rows) if r['status'] == 'admitted'), None)\n    entry = {'term': term['term'], 'aliases': term['aliases'], 'relevantRefs': term['relevantRefs']}\n    if chosen is None:\n        entry.update({'status': 'not_found', 'fallback': 'No definition in the frozen owner-qualified applicable glossary. General understanding allowed only for this term.'})\n    else:\n        source = chosen['observation']['value'][0]\n        definition = json.loads(source['Content'])\n        entry.update({'status': 'selected', 'scope': chosen['scope'], 'source': chosen['source'], 'definition': definition['definition'], 'recognition': definition['recognition']})\n    g['entries'].append(entry)\n\n\ndef context_value(g):\n    return {'instruction': g['instruction'], 'entries': g['entries']}\n\n\ndef execute(context):\n    state = {k: context[k] for k in STATE}\n    operation = context['operation']\n    g = state['memoryStatus'].get('glossary')\n    try:\n        if isinstance(g, dict):\n            unpack(g)\n        if operation != 'init' and isinstance(g, dict):\n            g['plan'] = context['jobRef'].get('glossary')\n        if operation == 'init':\n            require(g is None, 'duplicate_initialization')\n            plan = context['jobRef'].get('glossary')\n            g = {'status': 'pending', 'error': None, 'plan': plan, 'planSha256': digest(compact(plan)), 'lookups': [], 'entries': [], 'index': 0, 'scope': 'general', 'instruction': context['instruction']}\n            state['memoryStatus']['glossary'] = g\n            validate_plan(plan, context['jobRef'], context['caseRefs'])\n            require(isinstance(g['instruction'], str) and g['instruction'].strip(), 'instruction_missing')\n        elif operation == 'admit':\n            require(isinstance(g, dict) and g['status'] == 'pending', 'lookup_bypass')\n            require(g['planSha256'] == digest(compact(g['plan'])), 'plan_changed')\n            admit(g, context['observation'])\n            if g['scope'] == 'general' and g['plan']['customer']['node'] is not None:\n                g['scope'] = 'customer'\n            else:\n                select_entry(g)\n                g['index'] += 1\n                g['scope'] = 'general'\n            if g['index'] == len(TERMS):\n                g['status'] = 'ready'\n                g['contextSha256'] = digest(compact(context_value(g)))\n                g['ledgerSha256'] = digest(compact(g['lookups']))\n        else:\n            require(operation == 'guard' and isinstance(g, dict) and g['status'] == 'ready', 'lookup_bypass')\n            validate_plan(g['plan'], context['jobRef'], context['caseRefs'])\n            require(g['planSha256'] == digest(compact(g['plan'])), 'plan_changed')\n            require(g['contextSha256'] == digest(compact(context_value(g))) and g['ledgerSha256'] == digest(compact(g['lookups'])), 'context_changed')\n            require(len(g['lookups']) == len(TERMS) * (2 if g['plan']['customer']['node'] is not None else 1) and len(g['entries']) == len(TERMS), 'lookup_bypass')\n            for row in g['lookups']:\n                if 'source' in row:\n                    require(digest(row['observation']['value'][0]['Content']) == row['source']['sha256'], 'source_changed')\n            data = {'input': {}, 'case': context['case'], 'memory': state['memory'], 'glossary': context_value(g)}\n            for key in context['contextKeys']:\n                if key not in data:\n                    data[key] = state[key]\n            saved_plan = g.pop('plan')\n            pack(g)\n            transport = state\n            messages = [{'role': 'system', 'content': context['prompt']}, {'role': 'user', 'content': wire(data)}]\n            size = len(wire(messages).encode()) + len(wire(transport).encode())\n            unpack(g)\n            g['plan'] = saved_plan\n            require(size <= 32768, 'context_bound')\n        route = 'ready' if g['status'] == 'ready' else 'lookup'\n    except (ValueError, KeyError, TypeError, IndexError, zlib.error):\n        if not isinstance(g, dict):\n            g = {'status': 'failed', 'lookups': [], 'entries': []}\n            state['memoryStatus']['glossary'] = g\n        g['status'] = 'failed'\n        g['error'] = 'glossary_admission_failed'\n        state['stop'] = 'contract_failure'\n        state['contractFailures'].append({'step': 'glossary', 'round': state['round'], 'attempt': 1, 'reason': 'glossary admission or required context failed'})\n        route = 'fail'\n    state['route'] = route\n    state['queryArgs'] = next_query(g) if route == 'lookup' else {}\n    g.pop('plan', None)\n    pack(g)\n    return {'mode': 'result', 'value': state}\n\n\ndef traversal(context):\n    return context['result']['route']\n"
+    },
+    {
+      "symbol": "glossary_init",
+      "type": "process-step",
+      "name": "glossary_init",
+      "body": {
+        "version": 2,
+        "key": "glossary_init",
+        "kind": "code",
+        "input": {
+          "contractFailures": {
+            "source": "transport",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "transport",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "transport",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "transport",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "transport",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "transport",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "transport",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "transport",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "transport",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "transport",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "transport",
+            "path": "verdict"
+          },
+          "operation": "init",
+          "jobRef": {
+            "source": "argument",
+            "path": "jobRef"
+          },
+          "caseRefs": {
+            "source": "argument",
+            "path": "caseRefs"
+          },
+          "instruction": "Interpret every declared key term using the supplied admitted glossary meaning, not assumed familiarity. Use its qualified customer definition before the general one; use general understanding only for a term explicitly marked qualified-not-found. Definitions explain evidence; they do not create applicant facts. Apply recognition to the actual R/P evidence, including work history. In finding-producing steps, give affected points one concise statement naming the term, actual selected definition source ID and recognition result, with existing R/P refs; a lookup citation alone proves no application. Do not repeat a proposition merely to add a glossary citation. In verdict steps, interpret existing findings only; add no findings, fields or source IDs to recruiter messages. Preserve the existing output schema and evidence/scope rules. For qualified-not-found terms, name the fallback in the affected finding statement; never invent a source ID."
+        },
+        "exports": {
+          "contractFailures": {
+            "source": "result",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "result",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "result",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "result",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "result",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "result",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "result",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "result",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "result",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "result",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "result",
+            "path": "verdict"
+          },
+          "queryArgs": {
+            "source": "result",
+            "path": "queryArgs"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "glossary_admit",
+      "type": "process-step",
+      "name": "glossary_admit",
+      "body": {
+        "version": 2,
+        "key": "glossary_admit",
+        "kind": "code",
+        "input": {
+          "contractFailures": {
+            "source": "transport",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "transport",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "transport",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "transport",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "transport",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "transport",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "transport",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "transport",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "transport",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "transport",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "transport",
+            "path": "verdict"
+          },
+          "operation": "admit",
+          "jobRef": {
+            "source": "argument",
+            "path": "jobRef"
+          },
+          "caseRefs": {
+            "source": "argument",
+            "path": "caseRefs"
+          },
+          "observation": {
+            "source": "transport",
+            "path": "observation"
+          }
+        },
+        "exports": {
+          "contractFailures": {
+            "source": "result",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "result",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "result",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "result",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "result",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "result",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "result",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "result",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "result",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "result",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "result",
+            "path": "verdict"
+          },
+          "queryArgs": {
+            "source": "result",
+            "path": "queryArgs"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "guard_criteria",
+      "type": "process-step",
+      "name": "guard_criteria",
+      "body": {
+        "version": 2,
+        "key": "guard_criteria",
+        "kind": "code",
+        "input": {
+          "contractFailures": {
+            "source": "transport",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "transport",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "transport",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "transport",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "transport",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "transport",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "transport",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "transport",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "transport",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "transport",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "transport",
+            "path": "verdict"
+          },
+          "operation": "guard",
+          "jobRef": {
+            "source": "argument",
+            "path": "jobRef"
+          },
+          "caseRefs": {
+            "source": "argument",
+            "path": "caseRefs"
+          },
+          "case": {
+            "source": "argument",
+            "path": "case"
+          },
+          "prompt": "Assess one applicant for one job. Output only one JSON object, no fences or commentary.\n\nInput: read only case, memory and glossary; ignore input and other keys. case contains job requirements (Rn), applicant entries/form answers (Pn), and possibly distance/today. memory contains ref (Mn), scope (job/customer/analog), text; it may be empty.\n\nRules\n- Use only supplied evidence and valid refs. Cite each finding's support; for an unevidenced requirement cite its Rn alone.\n- CV entries are evidence; label form answers/self-declarations as self-declared. Absence of evidence is an informative gap, not contradiction or proven noncompliance.\n- Apply memory only within supported scope. Own-job facts apply to this job; customer-wide rules require explicit scope support. Recall channel alone proves no scope. Another job's fact, even at this customer, and ambiguous scope are informative only. Inapplicable facts yield nothing. Own-job rules override conflicting customer-wide rules.\n- Obtain qualification equivalences and job/customer exceptions from applicable memory, not assumptions. An analog fact cannot impose a requirement; independently stated job requirements stand on their own evidence.\n- positive = supported fit; negative = evidenced weakness/noncompliance; informative = uncertain or nondecisive. critical requires both an explicit applicable blocker and evidence of noncompliance; high = material weakness/strength without established exclusion; medium/low/minimal = decreasing consequence. A minor radius overrun alone is not a hard blocker.\n- Ignore age, sex, origin, religion, disability, family status and appearance. Write one short fit statement per point in the job's language, or English if absent; omit personal details.\n\nTask\nCheck each requirement, applicant constraint and applicable memory fact for material fit, gaps or contradictions. Cite applicable Mn with the Rn/Pn it concerns. Report each distinct point once; do not manufacture findings for coverage.\n\nOutput exactly:\n{\"findings\": [{\"direction\": \"positive\" | \"negative\" | \"informative\", \"level\": \"critical\" | \"high\" | \"medium\" | \"low\" | \"minimal\", \"statement\": string, \"refs\": [string]}]}\nAll keys required; refs nonempty. No ids or extra keys. findings may be [].\nUse glossary.instruction and each admitted glossary entry for interpretation. Preserve the existing schema.\n",
+          "contextKeys": [
+            "case",
+            "memory"
+          ]
+        },
+        "exports": {
+          "contractFailures": {
+            "source": "result",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "result",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "result",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "result",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "result",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "result",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "result",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "result",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "result",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "result",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "result",
+            "path": "verdict"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "guard_early_verdict",
+      "type": "process-step",
+      "name": "guard_early_verdict",
+      "body": {
+        "version": 2,
+        "key": "guard_early_verdict",
+        "kind": "code",
+        "input": {
+          "contractFailures": {
+            "source": "transport",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "transport",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "transport",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "transport",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "transport",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "transport",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "transport",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "transport",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "transport",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "transport",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "transport",
+            "path": "verdict"
+          },
+          "operation": "guard",
+          "jobRef": {
+            "source": "argument",
+            "path": "jobRef"
+          },
+          "caseRefs": {
+            "source": "argument",
+            "path": "caseRefs"
+          },
+          "case": {
+            "source": "argument",
+            "path": "case"
+          },
+          "prompt": "Decide suitability from existing findings. Output only one JSON object, no fences or commentary.\n\nInput: read case, memory, glossary and findings (points with ids Fn); ignore input and other keys. case supplies Rn requirements and Pn entries; memory supplies Mn facts with job/customer/analog scope and text. Use case/memory only to interpret findings, never to introduce evidence or findings.\n\nRules\n- Decide from supported positive/negative findings. Informative findings cannot raise or lower the verdict; their count/level adds no weight and their ids never belong in deciding. Missing evidence is a gap, not proven noncompliance.\n- Respect supported scope, not recall channel. Own-job rules override conflicting customer-wide rules; customer-wide use needs explicit support. Another job's fact, even at this customer, and ambiguous scope stay informative. Inapplicable facts carry no weight. Equivalences/exceptions require applicable memory, not assumptions.\n- critical requires an explicit applicable blocker plus evidence of noncompliance; high means material influence without established exclusion. A minor radius overrun alone is not a hard blocker. Reconcile contrary evidence on the same point before establishing a blocker; unrelated strengths cannot cancel it.\n- Ignore age, sex, origin, religion, disability, family status and appearance. Write in the job's language, or English if absent; omit personal details.\n\nTask\nverdict: 0 Unsuitable = clear supported hard fail; 1 Low = generally unsuitable, borderline gaps short of a clear hard fail; 2 Medium = generally suitable with meaningful gaps; 3 High = highly suitable, several strengths, no critical issue or accumulation of serious gaps; 4 Perfect = fully suitable, many strengths, no supported issues.\nA supported critical negative caps the verdict at 1; explicit required noncompliance or a hard blocker gives 0. Never exceed what the findings jointly support.\ndeciding: only existing Fn ids that determine the verdict, excluding informative points. Do not invent support.\nmessages: 2 to 6 short recruiter messages, one supported observation each, no refs or ids. Map positive to Beneficial, negative to Detrimental, informative to Neutral; capitalise the finding's level. Neutral messages add no verdict weight.\n\nOutput exactly:\n{\"verdict\": 0 | 1 | 2 | 3 | 4, \"deciding\": [string], \"messages\": [{\"Message\": string, \"Scope\": \"Beneficial\" | \"Detrimental\" | \"Neutral\", \"Level\": \"Minimal\" | \"Low\" | \"Medium\" | \"High\" | \"Critical\"}]}\nAll keys required; no extra keys.\nUse glossary.instruction and each admitted glossary entry for interpretation. Preserve the existing schema.\n",
+          "contextKeys": [
+            "case",
+            "memory",
+            "findings"
+          ]
+        },
+        "exports": {
+          "contractFailures": {
+            "source": "result",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "result",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "result",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "result",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "result",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "result",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "result",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "result",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "result",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "result",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "result",
+            "path": "verdict"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "guard_seek_new",
+      "type": "process-step",
+      "name": "guard_seek_new",
+      "body": {
+        "version": 2,
+        "key": "guard_seek_new",
+        "kind": "code",
+        "input": {
+          "contractFailures": {
+            "source": "transport",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "transport",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "transport",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "transport",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "transport",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "transport",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "transport",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "transport",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "transport",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "transport",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "transport",
+            "path": "verdict"
+          },
+          "operation": "guard",
+          "jobRef": {
+            "source": "argument",
+            "path": "jobRef"
+          },
+          "caseRefs": {
+            "source": "argument",
+            "path": "caseRefs"
+          },
+          "case": {
+            "source": "argument",
+            "path": "case"
+          },
+          "prompt": "Find genuinely missed points in an applicant/job assessment. Output only one JSON object, no fences or commentary.\n\nInput: read only case, memory and glossary; ignore input and other keys. case contains job requirements (Rn), applicant entries/form answers (Pn), and possibly distance/today. memory contains ref (Mn), scope (job/customer/analog), text; it may be empty.\nAlso read findings (existing points with ids Fn) and uncovered (refs no finding cites yet).\n\nRules\n- Use only supplied evidence and valid refs. Cite each finding's support; for an unevidenced requirement cite its Rn alone.\n- CV entries are evidence; label form answers/self-declarations as self-declared. Absence of evidence is an informative gap, not contradiction or proven noncompliance.\n- Apply memory only within supported scope. Own-job facts apply to this job; customer-wide rules require explicit scope support. Recall channel alone proves no scope. Another job's fact, even at this customer, and ambiguous scope are informative only. Inapplicable facts yield nothing. Own-job rules override conflicting customer-wide rules.\n- Obtain qualification equivalences and job/customer exceptions from applicable memory, not assumptions. An analog fact cannot impose a requirement; independently stated job requirements stand on their own evidence.\n- positive = supported fit; negative = evidenced weakness/noncompliance; informative = uncertain or nondecisive. critical requires both an explicit applicable blocker and evidence of noncompliance; high = material weakness/strength without established exclusion; medium/low/minimal = decreasing consequence. A minor radius overrun alone is not a hard blocker.\n- Ignore age, sex, origin, religion, disability, family status and appearance. Write one short fit statement per point in the job's language, or English if absent; omit personal details.\n\nTask\nExamine every uncovered ref, then relevant combinations, inconsistencies and unused memory, even when uncovered is empty.\nReturn only genuinely new propositions of any level. Paraphrases, changed direction/level alone and extra citations for the same proposition are not new. Retain genuinely new contrary evidence as a distinct finding whose statement identifies the conflict.\nDo not invent points to continue the loop or findings to cover refs. examined lists only refs actually examined and must include all uncovered refs; examine them before claiming coverage. findings: [] is correct after complete examination finds nothing new.\nThe native process validates coverage and merges findings. Only its zero accepted-new count can establish convergence; do not output a stop claim, count or flag.\n\nOutput exactly:\n{\"findings\": [{\"direction\": \"positive\" | \"negative\" | \"informative\", \"level\": \"critical\" | \"high\" | \"medium\" | \"low\" | \"minimal\", \"statement\": string, \"refs\": [string]}], \"examined\": [string]}\nAll keys required; refs nonempty. No ids or extra keys.\nUse glossary.instruction and each admitted glossary entry for interpretation. Preserve the existing schema.\n",
+          "contextKeys": [
+            "case",
+            "memory",
+            "findings",
+            "uncovered"
+          ]
+        },
+        "exports": {
+          "contractFailures": {
+            "source": "result",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "result",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "result",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "result",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "result",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "result",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "result",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "result",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "result",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "result",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "result",
+            "path": "verdict"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "guard_verdict",
+      "type": "process-step",
+      "name": "guard_verdict",
+      "body": {
+        "version": 2,
+        "key": "guard_verdict",
+        "kind": "code",
+        "input": {
+          "contractFailures": {
+            "source": "transport",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "transport",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "transport",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "transport",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "transport",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "transport",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "transport",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "transport",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "transport",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "transport",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "transport",
+            "path": "verdict"
+          },
+          "operation": "guard",
+          "jobRef": {
+            "source": "argument",
+            "path": "jobRef"
+          },
+          "caseRefs": {
+            "source": "argument",
+            "path": "caseRefs"
+          },
+          "case": {
+            "source": "argument",
+            "path": "case"
+          },
+          "prompt": "Decide suitability from existing findings. Output only one JSON object, no fences or commentary.\n\nInput: read case, memory, glossary and findings (points with ids Fn); ignore input and other keys. case supplies Rn requirements and Pn entries; memory supplies Mn facts with job/customer/analog scope and text. Use case/memory only to interpret findings, never to introduce evidence or findings.\n\nRules\n- Decide from supported positive/negative findings. Informative findings cannot raise or lower the verdict; their count/level adds no weight and their ids never belong in deciding. Missing evidence is a gap, not proven noncompliance.\n- Respect supported scope, not recall channel. Own-job rules override conflicting customer-wide rules; customer-wide use needs explicit support. Another job's fact, even at this customer, and ambiguous scope stay informative. Inapplicable facts carry no weight. Equivalences/exceptions require applicable memory, not assumptions.\n- critical requires an explicit applicable blocker plus evidence of noncompliance; high means material influence without established exclusion. A minor radius overrun alone is not a hard blocker. Reconcile contrary evidence on the same point before establishing a blocker; unrelated strengths cannot cancel it.\n- Ignore age, sex, origin, religion, disability, family status and appearance. Write in the job's language, or English if absent; omit personal details.\n\nTask\nverdict: 0 Unsuitable = clear supported hard fail; 1 Low = generally unsuitable, borderline gaps short of a clear hard fail; 2 Medium = generally suitable with meaningful gaps; 3 High = highly suitable, several strengths, no critical issue or accumulation of serious gaps; 4 Perfect = fully suitable, many strengths, no supported issues.\nA supported critical negative caps the verdict at 1; explicit required noncompliance or a hard blocker gives 0. Never exceed what the findings jointly support.\ndeciding: only existing Fn ids that determine the verdict, excluding informative points. Do not invent support.\nmessages: 2 to 6 short recruiter messages, one supported observation each, no refs or ids. Map positive to Beneficial, negative to Detrimental, informative to Neutral; capitalise the finding's level. Neutral messages add no verdict weight.\n\nOutput exactly:\n{\"verdict\": 0 | 1 | 2 | 3 | 4, \"deciding\": [string], \"messages\": [{\"Message\": string, \"Scope\": \"Beneficial\" | \"Detrimental\" | \"Neutral\", \"Level\": \"Minimal\" | \"Low\" | \"Medium\" | \"High\" | \"Critical\"}]}\nAll keys required; no extra keys.\nUse glossary.instruction and each admitted glossary entry for interpretation. Preserve the existing schema.\n",
+          "contextKeys": [
+            "case",
+            "memory",
+            "findings"
+          ]
+        },
+        "exports": {
+          "contractFailures": {
+            "source": "result",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "result",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "result",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "result",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "result",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "result",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "result",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "result",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "result",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "result",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "result",
+            "path": "verdict"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "glossary_recall",
+      "type": "process-step",
+      "name": "glossary_recall",
+      "body": {
+        "version": 2,
+        "key": "glossary_recall",
+        "kind": "action",
+        "input": {
+          "source": "transport",
+          "path": "queryArgs"
+        },
+        "exports": {
+          "contractFailures": {
+            "source": "transport",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "transport",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "transport",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "transport",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "transport",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "transport",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "transport",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "transport",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "transport",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "transport",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "transport",
+            "path": "verdict"
+          },
+          "observation": {
+            "source": "result",
+            "path": ""
+          }
+        }
+      }
+    },
+    {
+      "symbol": "glossary_failed",
+      "type": "process-step",
+      "name": "glossary_failed",
+      "body": {
+        "version": 2,
+        "key": "glossary_failed",
+        "kind": "return",
+        "output": {
+          "result": {
+            "status": "incomplete",
+            "stop": "contract_failure",
+            "earlyVerdict": null,
+            "verdict": null,
+            "findings": {
+              "source": "transport",
+              "path": "findings"
+            },
+            "memory": [],
+            "memoryStatus": {
+              "source": "transport",
+              "path": "memoryStatus"
+            },
+            "rounds": {
+              "count": {
+                "source": "transport",
+                "path": "round"
+              },
+              "stop": "contract_failure",
+              "log": {
+                "source": "transport",
+                "path": "rounds"
+              }
+            },
+            "uncovered": {
+              "source": "transport",
+              "path": "uncovered"
+            },
+            "contractFailures": {
+              "source": "transport",
+              "path": "contractFailures"
+            }
+          }
+        }
+      }
+    },
+    {
+      "symbol": "code_glossary_next",
+      "type": "process-step-code",
+      "name": "code_glossary_next",
+      "body": "def execute(context):\n    return {'mode': 'result', 'value': context}\n"
+    },
+    {
+      "symbol": "glossary_next",
+      "type": "process-step",
+      "name": "glossary_next",
+      "body": {
+        "version": 2,
+        "key": "glossary_next",
+        "kind": "code",
+        "input": {
+          "contractFailures": {
+            "source": "transport",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "transport",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "transport",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "transport",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "transport",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "transport",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "transport",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "transport",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "transport",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "transport",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "transport",
+            "path": "verdict"
+          },
+          "queryArgs": {
+            "source": "transport",
+            "path": "queryArgs"
+          }
+        },
+        "exports": {
+          "contractFailures": {
+            "source": "result",
+            "path": "contractFailures"
+          },
+          "earlyVerdict": {
+            "source": "result",
+            "path": "earlyVerdict"
+          },
+          "findings": {
+            "source": "result",
+            "path": "findings"
+          },
+          "memory": {
+            "source": "result",
+            "path": "memory"
+          },
+          "memoryStatus": {
+            "source": "result",
+            "path": "memoryStatus"
+          },
+          "round": {
+            "source": "result",
+            "path": "round"
+          },
+          "rounds": {
+            "source": "result",
+            "path": "rounds"
+          },
+          "stop": {
+            "source": "result",
+            "path": "stop"
+          },
+          "tries": {
+            "source": "result",
+            "path": "tries"
+          },
+          "uncovered": {
+            "source": "result",
+            "path": "uncovered"
+          },
+          "verdict": {
+            "source": "result",
+            "path": "verdict"
+          },
+          "queryArgs": {
+            "source": "result",
+            "path": "queryArgs"
+          }
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "prepare",
+      "to": "recall_job",
+      "default": true
+    },
+    {
+      "from": "recall_job",
+      "to": "recall_customer",
+      "default": true
+    },
+    {
+      "from": "recall_customer",
+      "to": "recall_analog",
+      "default": true
+    },
+    {
+      "from": "recall_analog",
+      "to": "source_job",
+      "default": true
+    },
+    {
+      "from": "memory",
+      "to": "glossary_init",
+      "default": true
+    },
+    {
+      "from": "criteria",
+      "to": "parse_criteria",
+      "default": true
+    },
+    {
+      "from": "parse_criteria",
+      "to": "guard_early_verdict",
+      "name": "ok"
+    },
+    {
+      "from": "parse_criteria",
+      "to": "retry_criteria",
+      "name": "retry"
+    },
+    {
+      "from": "parse_criteria",
+      "to": "assemble",
+      "name": "fail"
+    },
+    {
+      "from": "retry_criteria",
+      "to": "guard_criteria",
+      "default": true
+    },
+    {
+      "from": "early_verdict",
+      "to": "parse_early",
+      "default": true
+    },
+    {
+      "from": "parse_early",
+      "to": "guard_seek_new",
+      "default": true
+    },
+    {
+      "from": "seek_new",
+      "to": "merge",
+      "default": true
+    },
+    {
+      "from": "merge",
+      "to": "next_round",
+      "name": "again"
+    },
+    {
+      "from": "merge",
+      "to": "guard_verdict",
+      "name": "done"
+    },
+    {
+      "from": "next_round",
+      "to": "guard_seek_new",
+      "default": true
+    },
+    {
+      "from": "verdict",
+      "to": "parse_verdict",
+      "default": true
+    },
+    {
+      "from": "parse_verdict",
+      "to": "retry_verdict",
+      "name": "retry"
+    },
+    {
+      "from": "parse_verdict",
+      "to": "assemble",
+      "name": "finish"
+    },
+    {
+      "from": "retry_verdict",
+      "to": "guard_verdict",
+      "default": true
+    },
+    {
+      "from": "assemble",
+      "to": "done",
+      "default": true
+    },
+    {
+      "from": "code_prepare",
+      "to": "prepare",
+      "role": "code"
+    },
+    {
+      "from": "recall",
+      "to": "recall_job",
+      "role": "tool"
+    },
+    {
+      "from": "recall",
+      "to": "recall_customer",
+      "role": "tool"
+    },
+    {
+      "from": "recall",
+      "to": "recall_analog",
+      "role": "tool"
+    },
+    {
+      "from": "code_memory",
+      "to": "memory",
+      "role": "code"
+    },
+    {
+      "from": "p_crit",
+      "to": "criteria",
+      "role": "prompt"
+    },
+    {
+      "from": "code_parse_criteria",
+      "to": "parse_criteria",
+      "role": "code"
+    },
+    {
+      "from": "code_retry_criteria",
+      "to": "retry_criteria",
+      "role": "code"
+    },
+    {
+      "from": "p_verd",
+      "to": "early_verdict",
+      "role": "prompt"
+    },
+    {
+      "from": "code_parse_early",
+      "to": "parse_early",
+      "role": "code"
+    },
+    {
+      "from": "p_seek",
+      "to": "seek_new",
+      "role": "prompt"
+    },
+    {
+      "from": "code_merge",
+      "to": "merge",
+      "role": "code"
+    },
+    {
+      "from": "code_next_round",
+      "to": "next_round",
+      "role": "code"
+    },
+    {
+      "from": "p_verd",
+      "to": "verdict",
+      "role": "prompt"
+    },
+    {
+      "from": "code_parse_verdict",
+      "to": "parse_verdict",
+      "role": "code"
+    },
+    {
+      "from": "code_retry_verdict",
+      "to": "retry_verdict",
+      "role": "code"
+    },
+    {
+      "from": "code_assemble",
+      "to": "assemble",
+      "role": "code"
+    },
+    {
+      "from": "code_source_job",
+      "to": "source_job",
+      "role": "code"
+    },
+    {
+      "from": "read_source",
+      "to": "read_current_job",
+      "role": "tool"
+    },
+    {
+      "from": "source_job",
+      "to": "read_current_job",
+      "name": "read"
+    },
+    {
+      "from": "code_source_customer",
+      "to": "source_customer",
+      "role": "code"
+    },
+    {
+      "from": "read_source",
+      "to": "read_current_customer",
+      "role": "tool"
+    },
+    {
+      "from": "source_customer",
+      "to": "read_current_customer",
+      "name": "read"
+    },
+    {
+      "from": "source_job",
+      "to": "source_customer",
+      "name": "skip"
+    },
+    {
+      "from": "read_current_job",
+      "to": "source_customer",
+      "default": true
+    },
+    {
+      "from": "source_customer",
+      "to": "memory",
+      "name": "skip"
+    },
+    {
+      "from": "read_current_customer",
+      "to": "memory",
+      "default": true
+    },
+    {
+      "from": "code_glossary",
+      "to": "glossary_init",
+      "role": "code"
+    },
+    {
+      "from": "glossary_init",
+      "to": "glossary_failed",
+      "name": "fail"
+    },
+    {
+      "from": "glossary_init",
+      "to": "glossary_recall",
+      "name": "lookup"
+    },
+    {
+      "from": "glossary_init",
+      "to": "guard_criteria",
+      "name": "ready"
+    },
+    {
+      "from": "code_glossary",
+      "to": "glossary_admit",
+      "role": "code"
+    },
+    {
+      "from": "glossary_admit",
+      "to": "glossary_failed",
+      "name": "fail"
+    },
+    {
+      "from": "glossary_admit",
+      "to": "glossary_next",
+      "name": "lookup"
+    },
+    {
+      "from": "glossary_admit",
+      "to": "guard_criteria",
+      "name": "ready"
+    },
+    {
+      "from": "code_glossary",
+      "to": "guard_criteria",
+      "role": "code"
+    },
+    {
+      "from": "guard_criteria",
+      "to": "glossary_failed",
+      "name": "fail"
+    },
+    {
+      "from": "guard_criteria",
+      "to": "criteria",
+      "name": "ready"
+    },
+    {
+      "from": "code_glossary",
+      "to": "guard_early_verdict",
+      "role": "code"
+    },
+    {
+      "from": "guard_early_verdict",
+      "to": "glossary_failed",
+      "name": "fail"
+    },
+    {
+      "from": "guard_early_verdict",
+      "to": "early_verdict",
+      "name": "ready"
+    },
+    {
+      "from": "code_glossary",
+      "to": "guard_seek_new",
+      "role": "code"
+    },
+    {
+      "from": "guard_seek_new",
+      "to": "glossary_failed",
+      "name": "fail"
+    },
+    {
+      "from": "guard_seek_new",
+      "to": "seek_new",
+      "name": "ready"
+    },
+    {
+      "from": "code_glossary",
+      "to": "guard_verdict",
+      "role": "code"
+    },
+    {
+      "from": "guard_verdict",
+      "to": "glossary_failed",
+      "name": "fail"
+    },
+    {
+      "from": "guard_verdict",
+      "to": "verdict",
+      "name": "ready"
+    },
+    {
+      "from": "recall",
+      "to": "glossary_recall",
+      "role": "tool"
+    },
+    {
+      "from": "glossary_recall",
+      "to": "glossary_admit",
+      "default": true
+    },
+    {
+      "from": "code_glossary_next",
+      "to": "glossary_next",
+      "role": "code"
+    },
+    {
+      "from": "glossary_next",
+      "to": "glossary_recall",
+      "default": true
+    }
+  ],
+  "maxDispatches": 21
+}

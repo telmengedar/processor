@@ -218,7 +218,8 @@ def safe_attempt(value):
 
 
 def make_record(label, repeat, http_status, response, prod, qualification, elapsed_ms):
-    require(label in LABELS and repeat in (1, 2), "record_label")
+    require((label in LABELS and repeat in (1, 2)) or
+            (isinstance(label, str) and re.fullmatch(r"S0[1-9]", label) and repeat == 1), "record_label")
     require(isinstance(response, dict), "response_shape")
     status = response.get("status")
     require(isinstance(status, str) and status in STATUSES, "response_status")
@@ -322,12 +323,13 @@ def run_campaign(adapter, cases, qualification, emit):
                                      dict(cases[label], label=label), read_prod))
 
 
-def run_prepared_campaign(adapter, prepared, qualification, emit, read_prod, capture=None):
-    require(isinstance(prepared, dict) and set(prepared) == set(LABELS), "prepared_labels")
+def run_prepared_campaign(adapter, prepared, qualification, emit, read_prod, capture=None, schedule=None):
+    schedule = SCHEDULE if schedule is None else schedule
+    require(isinstance(prepared, dict) and set(prepared) == {label for label, _ in schedule}, "prepared_labels")
     prepared = copy.deepcopy(prepared)
     consecutive_failures = 0
     records = []
-    for label, repeat in SCHEDULE:
+    for label, repeat in schedule:
         require(adapter.health() is True, "host_health_pause")
         arguments, prod = prepared[label]
         current_prod = read_prod(label, repeat)
