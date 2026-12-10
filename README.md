@@ -773,7 +773,7 @@ reason other than `length` fails the run with code `no_answer` (HTTP 422, as `in
 was). The message names the evidence and never text: `model ended its turn without an answer
 (finish stop, reasoning 12827 bytes)`. A `length` finish, more than one tool call and a call
 without an id stay `invalid_decision`. The engine adds no cap on tokens, time or output and
-does not retry.
+does not retry unless the judgement authors a `noAnswerRetry` policy.
 
 Every judgement entry in the trace, successful or not, carries `finishReason` (the endpoint's
 raw stop reason, `done_reason` or `finish_reason`), `reasoningBytes` (the size of the reasoning
@@ -789,6 +789,37 @@ measurement of a degenerate repetition loop and never stops or shortens a call.
 
 The reasoning text is measured and dropped. It is in no trace, run record, HTTP response, error
 message or log line.
+
+## Authored no-answer recovery
+
+A judgement in v1 or v2 can set `noAnswerRetry: {"attempts": 1, "thinking": "medium"}`.
+`attempts` is a positive integer with no product ceiling. At least one of
+`temperature`, `frequencyPenalty` and `thinking` is required. Temperature is finite
+and at least zero, frequency penalty is any finite number, and thinking is a boolean
+or exact nonblank level name. The adapter checks supported thinking controls as usual.
+Other step kinds reject the policy. Omitting it leaves a `no_answer` unretried.
+
+Only `no_answer` triggers another call, up to `attempts` further calls. The engine
+keeps the same messages, tools and model, overrides only the settings named in the
+policy, and charges every call to the existing judgement and operator budgets.
+It adds no time, token or retry ceiling. Exhausting the judgement budget ends with
+`judgement_limit`; exhausting unsuccessful retries ends with `no_answer`. Other
+failures are never retried. For example, an xhigh judgement can retry once at medium
+without changing its temperature or penalty.
+
+When more than one call was made, the trace has an ordered `attempts` list with each
+call's outcome (`completed` or its error code), usage, effective temperature,
+frequency penalty, thinking control, finish reason, reasoning byte count and, only
+on `no_answer`, repetition signature. A transport failure has no reported wire
+settings or response diagnostics. Top-level usage sums the reported usages;
+top-level diagnostics describe the last call with a response (or are absent if the
+last call failed before returning one). One call keeps the ordinary trace shape.
+Reasoning text is never retained. Ollama reports the existing `think:false` wire
+value when thinking is omitted; explicit controls keep their metadata validation.
+OpenAI-compatible calls report false for their fixed `reasoning_effort:"none"`.
+Validation warns about unchanged greedy retry sampling at temperature zero; an
+omitted initial temperature makes that warning conditional on the deployment default.
+The catalogue exposes the policy through the editor's existing JSON field control.
 
 ## Native workflow model selection
 

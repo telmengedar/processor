@@ -49,6 +49,10 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 	for _, tool := range in.Tools {
 		tools = append(tools, wireTool{Type: "function", Function: wireFunction{Name: tool.Name, Description: tool.Description, Parameters: tool.Parameters}})
 	}
+	thinking := in.Thinking
+	if thinking.IsZero() {
+		thinking = completion.BoolThinking(false)
+	}
 	temperature := c.sampling.Temperature
 	if in.Temperature != nil {
 		temperature = in.Temperature
@@ -60,7 +64,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		Stream   bool                `json:"stream"`
 		Think    completion.Thinking `json:"think"`
 		Options  wireOptions         `json:"options"`
-	}{c.modelID, messages, tools, false, in.Thinking, wireOptions{NumPredict: in.MaxTokens, Temperature: temperature, TopP: c.sampling.TopP, FrequencyPenalty: in.FrequencyPenalty}})
+	}{c.modelID, messages, tools, false, thinking, wireOptions{NumPredict: in.MaxTokens, Temperature: temperature, TopP: c.sampling.TopP, FrequencyPenalty: in.FrequencyPenalty}})
 	if err != nil {
 		return completion.Result{}, err
 	}
@@ -88,7 +92,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 	if err = json.Unmarshal(raw, &wire); err != nil {
 		return completion.Result{}, fmt.Errorf("decode completion: %w", err)
 	}
-	result := completion.Result{Text: wire.Message.Content, Reasoning: wire.Message.Thinking, Temperature: temperature, FrequencyPenalty: in.FrequencyPenalty, FinishReason: wire.DoneReason, Usage: translateUsage(wire.PromptEvalCount, wire.EvalCount), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatRoute)}}
+	result := completion.Result{Thinking: thinking, Text: wire.Message.Content, Reasoning: wire.Message.Thinking, Temperature: temperature, FrequencyPenalty: in.FrequencyPenalty, FinishReason: wire.DoneReason, Usage: translateUsage(wire.PromptEvalCount, wire.EvalCount), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatRoute)}}
 	for i, call := range wire.Message.ToolCalls {
 		id := call.ID
 		if id == "" {

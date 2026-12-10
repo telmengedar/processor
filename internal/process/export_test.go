@@ -234,6 +234,7 @@ var memberFieldDecisions = map[string]string{
 	"Member.ID":                "definition",
 	"Definition.Entry":         "member",
 	"Step.Version":             "literal",
+	"RetryPolicy.Attempts":     "literal",
 	"Step.Tools":               "member",
 	"Step.Tool":                "member",
 	"ContextItem.Node":         "member",

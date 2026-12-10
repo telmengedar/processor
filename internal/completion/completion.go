@@ -37,6 +37,7 @@ type Request struct {
 }
 
 type Result struct {
+	Thinking     Thinking
 	Text         string
 	Calls        []Call
 	FinishReason string
