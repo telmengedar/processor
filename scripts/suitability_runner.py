@@ -2,6 +2,7 @@
 """Serial suitability campaign driver; private host adapter supplies qualified reads/transport."""
 
 import argparse
+import copy
 import hashlib
 import importlib.util
 import json
@@ -65,7 +66,10 @@ def graph_verdict(value):
 
 
 def load_manifest(path, case_map, expected_hash=MANIFEST_SHA256):
-    raw = Path(path).read_bytes()
+    return load_manifest_bytes(Path(path).read_bytes(), case_map, expected_hash)
+
+
+def load_manifest_bytes(raw, case_map, expected_hash=MANIFEST_SHA256):
     require(hashlib.sha256(raw).hexdigest() == expected_hash, "manifest_hash")
     manifest = json.loads(raw)
     require(set(manifest) == {"cases", "contradiction_stats", "seed", "spread_rule"},
@@ -313,21 +317,33 @@ def run_campaign(adapter, cases, qualification, emit):
         bundle = adapter.read_case(private_case, read_prod)
         arguments = build_arguments(bundle, private_case)
         prepared[label] = (arguments, bundle["prod"])
+    return run_prepared_campaign(adapter, prepared, qualification, emit,
+                                 lambda label, repeat: adapter.read_prod(
+                                     dict(cases[label], label=label), read_prod))
+
+
+def run_prepared_campaign(adapter, prepared, qualification, emit, read_prod, capture=None):
+    require(isinstance(prepared, dict) and set(prepared) == set(LABELS), "prepared_labels")
+    prepared = copy.deepcopy(prepared)
     consecutive_failures = 0
     records = []
     for label, repeat in SCHEDULE:
         require(adapter.health() is True, "host_health_pause")
         arguments, prod = prepared[label]
-        current_prod = adapter.read_prod(dict(cases[label], label=label), read_prod)
+        current_prod = read_prod(label, repeat)
         require(current_prod == prod, "prod_changed_since_freeze")
+        require(adapter.health() is True, "host_health_pause")
         start = time.monotonic()
         status, response = adapter.request("processor", "POST", "/process-runs",
-                                           {"processId": qualification["processId"], "arguments": arguments}, {})
+                                           {"processId": qualification["processId"],
+                                            "arguments": copy.deepcopy(arguments)}, {})
         record = make_record(label, repeat, status, response, prod, qualification,
                              round((time.monotonic() - start) * 1000))
         record["inputSha256"] = digest(arguments)
         record["runnerSha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
         emit(record)
+        if capture is not None:
+            capture(record, response)
         records.append(record)
         consecutive_failures = consecutive_failures + 1 if record["status"] == "failed" else 0
         require(consecutive_failures < 3, "consecutive_engine_failures")
