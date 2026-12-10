@@ -21,13 +21,13 @@ func TestLimitsAreZeroWhereTheDeploymentOverridesNone(t *testing.T) {
 func TestLimitsCarryTheValuesTheDeploymentSet(t *testing.T) {
 	t.Parallel()
 
-	env := validEnv(map[string]string{envRunBound: "1h30m", envModelTimeout: "900s", envContextBytes: "98304"})
+	env := validEnv(map[string]string{envRunBound: "1h30m", envModelTimeout: "900s", envContextBytes: "98304", envShutdownGrace: "20m"})
 
 	limits, err := loadLimits(fixedLookup(env))
 	if err != nil {
 		t.Fatalf("loadLimits: %v", err)
 	}
-	want := LimitsConfig{RunBound: 90 * time.Minute, ModelTimeout: 15 * time.Minute, ContextBytes: 98304}
+	want := LimitsConfig{RunBound: 90 * time.Minute, ModelTimeout: 15 * time.Minute, ContextBytes: 98304, ShutdownGrace: 20 * time.Minute}
 	if limits != want {
 		t.Fatalf("limits = %+v, want %+v", limits, want)
 	}
@@ -46,6 +46,10 @@ func TestAnInvalidLimitIsAStartupErrorNamingItsVariable(t *testing.T) {
 		{envModelTimeout, "soon"},
 		{envModelTimeout, "0"},
 		{envModelTimeout, "-1s"},
+		{envShutdownGrace, ""},
+		{envShutdownGrace, "soon"},
+		{envShutdownGrace, "0s"},
+		{envShutdownGrace, "-1m"},
 		{envContextBytes, ""},
 		{envContextBytes, "large"},
 		{envContextBytes, "96KiB"},

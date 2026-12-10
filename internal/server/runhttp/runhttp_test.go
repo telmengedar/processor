@@ -142,3 +142,18 @@ func TestARunInFlightWhenTheDrainGraceExpiresAnswersShutdown(t *testing.T) {
 		t.Fatalf("a run cut by shutdown answers %d, want %d", got, http.StatusServiceUnavailable)
 	}
 }
+
+func TestARunThatCompletedIsNotRelabelledShutdownWhenTheGraceExpiredAroundIt(t *testing.T) {
+	t.Parallel()
+
+	parent, cancel := context.WithCancelCause(context.Background())
+	cancel(ErrShutdown)
+	if context.Cause(parent) != ErrShutdown {
+		t.Fatal("scenario broken: the parent does not carry the shutdown cause")
+	}
+
+	completed := process.Response{Status: "completed"}
+	if got := answerShutdown(parent, completed); got.Error != nil || got.Status != "completed" {
+		t.Fatalf("a completed run answered %+v under a shutdown cause, want it untouched", got)
+	}
+}

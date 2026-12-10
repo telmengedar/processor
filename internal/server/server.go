@@ -25,14 +25,17 @@ type httpServer interface {
 	Shutdown(ctx context.Context) error
 }
 
-// Serve runs handler on the already-bound listener ln until ctx is cancelled, then drains and closes ln before returning.
-func Serve(ctx context.Context, ln net.Listener, handler http.Handler, logger *slog.Logger) error {
+// Serve runs handler on the already-bound listener ln until ctx is cancelled, then drains for grace (zero means the default of 11 min 15 s), cancels the runs still in flight and closes ln before returning.
+func Serve(ctx context.Context, ln net.Listener, handler http.Handler, logger *slog.Logger, grace time.Duration) error {
+	if grace == 0 {
+		grace = shutdownGrace
+	}
 	srv, cancelRuns := newServer(handler)
 	defer cancelRuns(nil)
 
 	logger.Info("listening", "addr", ln.Addr().String())
 
-	return serve(ctx, ln, srv, logger, shutdownGrace, cancelRuns)
+	return serve(ctx, ln, srv, logger, grace, cancelRuns)
 }
 
 func newServer(handler http.Handler) (*http.Server, context.CancelCauseFunc) {

@@ -185,7 +185,7 @@ func TestAShutdownAfterTheReplyWaitsForTheFiling(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	served := make(chan error, 1)
-	go func() { served <- Serve(ctx, ln, NewHandler(heldFilingTurn(graph)), discardLogger()) }()
+	go func() { served <- Serve(ctx, ln, NewHandler(heldFilingTurn(graph)), discardLogger(), 0) }()
 
 	resp, err := postOver("http://"+ln.Addr().String(), "/runs")
 	if err != nil {

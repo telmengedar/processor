@@ -192,7 +192,7 @@ func run(human io.Writer) int {
 	}
 	workflowRoutes := workflowapi.New(workflowToken, reader, runs, loops, engine)
 	main, lan := wireEndpoints(ln, lanAddr, lanEnabled, workflowRoutes, server.NewHandlerWithRuns(ctx, turn, runs, engine), logger)
-	if serveErr := serveAndDrain(ctx, main, lan, runs, logger); serveErr != nil {
+	if serveErr := serveAndDrain(ctx, main, lan, runs, logger, limits.ShutdownGrace); serveErr != nil {
 		logger.Error("serve", "error", serveErr)
 		return 1
 	}
@@ -238,7 +238,7 @@ func listenLAN(addr string, handler http.Handler, logger *slog.Logger) *endpoint
 	return &endpoint{ln, handler}
 }
 
-func serveAndDrain(ctx context.Context, main endpoint, lan *endpoint, runs *workflow.Runs, logger *slog.Logger) error {
+func serveAndDrain(ctx context.Context, main endpoint, lan *endpoint, runs *workflow.Runs, logger *slog.Logger, grace time.Duration) error {
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
 
@@ -247,13 +247,13 @@ func serveAndDrain(ctx context.Context, main endpoint, lan *endpoint, runs *work
 		lanDone = make(chan struct{})
 		go func() {
 			defer close(lanDone)
-			if err := server.Serve(serveCtx, lan.ln, lan.handler, logger); err != nil {
+			if err := server.Serve(serveCtx, lan.ln, lan.handler, logger, grace); err != nil {
 				logger.Error("lan serve", "error", err)
 			}
 		}()
 	}
 
-	err := server.Serve(serveCtx, main.ln, main.handler, logger)
+	err := server.Serve(serveCtx, main.ln, main.handler, logger, grace)
 	stopServing()
 	if lanDone != nil {
 		<-lanDone

@@ -43,7 +43,10 @@ func Run(parent context.Context, engine *process.Engine, request process.Request
 		ctx, cancel = context.WithTimeout(parent, engine.RunBound)
 		defer cancel()
 	}
-	response := engine.Run(ctx, request)
+	return answerShutdown(parent, engine.Run(ctx, request))
+}
+
+func answerShutdown(parent context.Context, response process.Response) process.Response {
 	if response.Error != nil && errors.Is(context.Cause(parent), ErrShutdown) {
 		response.Error = &process.Error{Code: "shutdown", Message: "the service shut down before the run finished"}
 	}

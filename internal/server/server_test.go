@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/server/runhttp"
+	"github.com/telmengedar/processor/internal/workflow"
 )
 
 func discardLogger() *slog.Logger {
@@ -36,7 +39,7 @@ func TestServeServesThenShutsDownCleanly(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- Serve(ctx, ln, NewHandler(newTestTurn(stubGraph{})), discardLogger())
+		done <- Serve(ctx, ln, NewHandler(newTestTurn(stubGraph{})), discardLogger(), 0)
 	}()
 
 	resp, err := http.Get("http://" + addr + "/health")
@@ -166,7 +169,7 @@ func TestServeOnUnusableListenerReturnsNonNilError(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	err = Serve(context.Background(), ln, NewHandler(newTestTurn(stubGraph{})), discardLogger())
+	err = Serve(context.Background(), ln, NewHandler(newTestTurn(stubGraph{})), discardLogger(), 0)
 	if err == nil {
 		t.Fatal("Serve returned nil for an already-closed listener, want a non-nil error")
 	}
@@ -345,5 +348,107 @@ func TestARunStillInFlightWhenTheGraceExpiresIsCancelledAndAnsweredShutdown(t *t
 	}
 	if err := <-served; err != nil {
 		t.Fatalf("serve returned %v after cancelling the runs, want nil", err)
+	}
+}
+
+func TestServeDoesNotReturnWhileACancelledRunsHandlerIsStillRecording(t *testing.T) {
+	t.Parallel()
+
+	graph := &holdingGraph{reached: make(chan struct{})}
+	engine := &process.Engine{Graph: graph}
+	answered := make(chan struct{})
+	release := make(chan struct{})
+	recorded := make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		response := runhttp.Run(r.Context(), engine, process.Request{Process: "p", Arguments: map[string]any{}})
+		w.WriteHeader(runhttp.Status(response))
+		close(answered)
+		<-release
+		close(recorded)
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	srv, cancelRuns := newServer(handler)
+	ctx, stop := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- serve(ctx, ln, srv, discardLogger(), 50*time.Millisecond, cancelRuns) }()
+	go func() {
+		if resp, err := http.Post("http://"+ln.Addr().String()+"/", "application/json", strings.NewReader("{}")); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+
+	select {
+	case <-graph.reached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run never reached the graph, so none was in flight at shutdown")
+	}
+	stop()
+	select {
+	case <-answered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run was not cancelled after the grace expired, so the handler never reached its recording")
+	}
+
+	select {
+	case err := <-served:
+		t.Fatalf("serve returned %v while the cancelled run's handler was still recording", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	close(release)
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatalf("serve returned %v once the handler finished, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve did not return after the handler finished")
+	}
+	select {
+	case <-recorded:
+	default:
+		t.Fatal("serve returned before the handler finished recording")
+	}
+}
+
+func TestARunCutByShutdownIsRecordedWithTheShutdownError(t *testing.T) {
+	t.Parallel()
+
+	g := newWorkflowGraph()
+	id := strconv.FormatInt(echoProcess(t, g), 10)
+	store := &runStore{}
+	runs := workflow.NewRuns(store, 77, nil)
+	t.Cleanup(func() { runs.Close(context.Background()) })
+	h := runsHandler(g, runs)
+	body := `{"processId":` + id + `,"arguments":{"text":"hello"}}`
+
+	for _, route := range []struct{ path, token, via string }{
+		{"/process-runs", "", workflow.ViaProcessRuns},
+		{"/workflow/runs", "Bearer " + workflowToken, workflow.ViaWorkflow},
+	} {
+		store.mu.Lock()
+		store.writes = nil
+		store.mu.Unlock()
+
+		parent, cancel := context.WithCancelCause(context.Background())
+		cancel(runhttp.ErrShutdown)
+		request := httptest.NewRequest(http.MethodPost, route.path, strings.NewReader(body)).WithContext(parent)
+		if route.token != "" {
+			request.Header.Set("Authorization", route.token)
+		}
+		reply := httptest.NewRecorder()
+		h.ServeHTTP(reply, request)
+
+		if reply.Code != http.StatusServiceUnavailable || !strings.Contains(reply.Body.String(), `"code":"shutdown"`) {
+			t.Fatalf("%s answered %d %s, want 503 with the shutdown error", route.path, reply.Code, reply.Body.String())
+		}
+		waitWritten(t, store, 1)
+		record := recordOf(t, store.written()[0])
+		if record.Via != route.via || record.Error == nil || record.Error.Code != "shutdown" {
+			t.Fatalf("%s recorded %+v, want a record of %s carrying the shutdown error", route.path, record, route.via)
+		}
 	}
 }
