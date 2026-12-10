@@ -25,6 +25,8 @@ def fixture():
     original_http = host.http
     sources = {}
     def http(method, url, token, body=None):
+        if method == 'GET' and '/api/nodes?' in url:
+            return 200, b'{"result":[]}'
         if method == 'GET' and url.endswith('/api/nodes/1220/content'):
             return 200, fixtures.wire(host.packet)
         for nid, raw in sources.items():
@@ -114,7 +116,7 @@ class GlossaryRouteTests(unittest.TestCase):
                 self.assertEqual(result['result']['status'], 'completed')
                 self.assertEqual(calls, 4)
                 self.assertEqual(trace.count('glossary_recall'), 16)
-                retained = adapter.report_result(result['result'], lambda text: text)['memoryStatus']['glossary']
+                retained = adapter.report_result(result['result'], lambda text: text, args['jobRef']['glossaryContext'], value.glossary_sources)['memoryStatus']['glossary']
                 self.assertEqual(len(retained['lookups']), 16)
                 for row in retained['lookups']:
                     for source in row['observation']['value']:
@@ -175,10 +177,10 @@ class GlossaryRouteTests(unittest.TestCase):
         g['secretExtra'] = 'unreviewed-marker'
         expected = copy.deepcopy(g)
         glossary.hooks()['unpack'](expected)
-        captured = adapter.report_result(raw, lambda text: text)
+        captured = adapter.report_result(raw, lambda text: text, args['jobRef']['glossaryContext'], observe.sources)
         actual = captured['memoryStatus']['glossary']
         self.assertEqual(actual['lookups'][0]['observation']['admission'], expected['lookups'][0]['observation']['admission'])
-        self.assertEqual(actual['lookups'][0]['observation']['value'][0]['Content'], expected['lookups'][0]['observation']['value'][0]['Content'])
+        self.assertEqual(actual['lookups'][0]['observation']['value'][0]['Content'], observe.sources[str(expected['lookups'][0]['observation']['value'][0]['ID'])])
         self.assertEqual(actual['contextSha256'], g['contextSha256'])
         self.assertNotIn('unreviewed-marker', runner.compact(captured))
         public = adapter.public_status([{'case': 'private-case', 'lastscreenedat': 'private-date', 'converged': True}])
@@ -189,7 +191,7 @@ class GlossaryRouteTests(unittest.TestCase):
         args, _, observe = graph.fixture(customer=False)
         result, _, _ = graph.base.walk(graph.replies, args, observations=observe)
         with self.assertRaisesRegex(runner.GateError, 'glossary_private_source_redaction'):
-            adapter.report_result(result['result'], lambda text: text.replace('Synthetic', '[redacted]'))
+            adapter.report_result(result['result'], lambda text: text.replace('Synthetic', '[redacted]'), args['jobRef']['glossaryContext'], observe.sources)
 
 
 if __name__ == '__main__':

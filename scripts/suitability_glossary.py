@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+from urllib.parse import urlencode
 
 import suitability_runner as runner
 
@@ -22,9 +23,9 @@ def candidate():
     return json.loads((HERE / 'candidate.json').read_text())
 
 
-def hooks():
+def hooks(symbol='code_glossary'):
     namespace = {}
-    source = next(n['body'] for n in candidate()['nodes'] if n['symbol'] == 'code_glossary')
+    source = next(n['body'] for n in candidate()['nodes'] if n['symbol'] == symbol)
     exec(compile(source, 'reviewed_glossary_hook', 'exec'), namespace)
     return namespace
 
@@ -84,8 +85,60 @@ def prepare(adapter, binding_packet):
         left['jobRef'].pop('glossary')
         right['jobRef'].pop('glossary')
         runner.require(left == right, 'synthetic_pair_changed')
-    qualify_sources(adapter, prepared)
+    sources = qualify_sources(adapter, prepared)
+    adapter.glossary_sources = {str(nid): raw.decode('utf-8') for nid, raw in sources.items()}
+    instruction = next(n['body']['input']['instruction'] for n in candidate()['nodes'] if n['symbol'] == 'glossary_init')
+    build_context = hooks()['reference_context']
+    for args, _ in prepared.values():
+        args['jobRef']['glossaryContext'] = build_context(args['jobRef']['glossary'], adapter.glossary_sources, instruction)
+        args['jobRef']['feedbackContext'] = prepare_feedback(adapter, args)
+    adapter.glossary_contexts = {label: args['jobRef']['glossaryContext'] for label, (args, _) in prepared.items()}
     return prepared, metadata
+
+
+def prepare_feedback(adapter, args):
+    ref = args['jobRef']
+    empty = {'ok': True, 'value': []}
+    context = {'jobRef': ref, 'job': empty, 'customer': empty, 'analog': empty,
+               'currentJob': None, 'currentCustomer': None}
+    if not ref.get('glossarySynthetic'):
+        queries = hooks('code_prepare')['execute']({'jobRef': ref, 'exclude': args['exclude']})['value']
+        wire = hooks()['wire']
+        for channel, suffix in (('job', 'j'), ('customer', 'c'), ('analog', 'a')):
+            query = {'query': queries['q' + suffix], 'count': 6,
+                     'fields': 'id,type,name,similarity,content,substance', 'excludeName': 'processor-run%'}
+            query.update(queries['f' + suffix])
+            code, raw = adapter.fetch('graph', '/api/nodes?' + urlencode(query, doseq=True))
+            runner.require(code == 200, 'feedback_recall')
+            rows = json.loads(raw)['result']
+            values = []
+            observation = {'ok': True, 'value': values, 'admission': {
+                'returned': len(rows), 'admitted': 0, 'excludedForBytes': len(rows), 'maxBytes': 4096}}
+            for row in rows:
+                similarity = row.get('similarity', 0)
+                if isinstance(similarity, float) and similarity.is_integer():
+                    similarity = int(similarity)
+                item = {'RootNodeID': 0, 'DirectSubjectID': 0, 'ID': row['id'], 'Type': row.get('type', ''),
+                        'Name': row.get('name', ''), 'Similarity': similarity, 'Content': row.get('content', ''),
+                        'Substance': row.get('substance') or '', 'Created': False, 'SelfProduced': False,
+                        'Read': False, 'Sources': None}
+                observation['value'] = values + [item]
+                observation['admission'].update(admitted=len(values) + 1, excludedForBytes=len(rows) - len(values) - 1)
+                if len(wire(observation).encode()) <= 4096:
+                    values.append(item)
+            observation['value'] = values
+            observation['admission'].update(admitted=len(values), excludedForBytes=len(rows) - len(values))
+            context[channel] = observation
+        for key, field in (('jobNode', 'currentJob'), ('customerNode', 'currentCustomer')):
+            if ref[key] is None:
+                continue
+            query = {'id': ref[key], 'fields': 'id,type,name,content,substance,rootNodeId'}
+            code, raw = adapter.fetch('graph', '/api/nodes?' + urlencode(query))
+            runner.require(code == 200, 'feedback_anchor')
+            row = next((r for r in json.loads(raw)['result'] if r['id'] == ref[key]), None)
+            context[field] = {'ok': False, 'error': {'code': 'node_not_found'}} if row is None else {
+                'ok': True, 'value': {k: row.get(k, '') for k in ('id', 'type', 'name', 'content')}}
+    return hooks('code_memory')['execute'](context)['value']['memory']
 
 
 def qualify_sources(adapter, prepared):
@@ -126,6 +179,7 @@ def qualify_sources(adapter, prepared):
                                    and body.get('scope') == scope and body.get('customerNode') ==
                                    (args['jobRef']['customerNode'] if scope == 'customer' else None),
                                    'glossary_source_scope')
+    return raw_sources
 
 
 def run(adapter, binding_packet):

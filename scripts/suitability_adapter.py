@@ -141,7 +141,7 @@ def prepare_packets(raw_manifest, packets, label_field, expected_hash=runner.MAN
     return prepared, messages
 
 
-def report_result(result, scrub):
+def report_result(result, scrub, glossary_context=None, glossary_sources=None):
     runner.require(isinstance(result, dict), "report_result_shape")
 
     def leaf(value):
@@ -187,11 +187,12 @@ def report_result(result, scrub):
             if key in value:
                 out["memoryStatus"][key] = pick(value[key], "ok error returned admitted excludedForBytes")
         if "glossary" in value:
-            out["memoryStatus"]["glossary"] = glossary_evidence(value["glossary"], scrub)
+            out["memoryStatus"]["glossary"] = glossary_evidence(value["glossary"], scrub,
+                                                               glossary_context, glossary_sources)
     return out
 
 
-def glossary_evidence(value, scrub):
+def glossary_evidence(value, scrub, context=None, sources=None):
     runner.require(isinstance(value, dict), "glossary_evidence_shape")
 
     def selected(row, names):
@@ -204,6 +205,11 @@ def glossary_evidence(value, scrub):
     for row in out["entries"]:
         if "source" in row:
             row["source"] = selected(row["source"], "id sha256")
+    if value.get("status") == "ready":
+        runner.require(isinstance(context, dict) and runner.digest(context) == value["contextSha256"],
+                       "glossary_context_sidecar")
+        out["instruction"] = copy.deepcopy(context["instruction"])
+        out["entries"] = copy.deepcopy(context["entries"])
     lookups = []
     if "lookupsZlib" in value:
         decoder = zlib.decompressobj()
@@ -231,8 +237,16 @@ def glossary_evidence(value, scrub):
                 "returned admitted excludedForBytes maxBytes")
         if "value" in observation:
             item["observation"]["value"] = [selected(candidate,
-                "RootNodeID DirectSubjectID ID Type Name Similarity Content Substance Created")
+                "RootNodeID DirectSubjectID ID Type Name Similarity Content ContentSha256 Substance Created")
                 for candidate in observation["value"]]
+            for candidate in item["observation"]["value"]:
+                if "ContentSha256" in candidate:
+                    key = str(candidate["ID"])
+                    runner.require(isinstance(sources, dict) and key in sources, "glossary_source_sidecar")
+                    raw = sources[key]
+                    runner.require(isinstance(raw, str) and hashlib.sha256(raw.encode()).hexdigest()
+                                   == candidate["ContentSha256"], "glossary_source_sidecar_hash")
+                    candidate["Content"] = raw
         out["lookups"].append(item)
     raw = runner.compact(out)
     runner.require(scrub(raw) == raw, "glossary_private_source_redaction")
@@ -401,7 +415,9 @@ class Adapter:
             return redact(value)
 
         result = response.get("output", {}).get("result", {})
-        evidence = {"record": copy.deepcopy(record), "result": report_result(result, scrub),
+        context = getattr(self, "glossary_contexts", {}).get(record["case"])
+        evidence = {"record": copy.deepcopy(record), "result": report_result(result, scrub, context,
+                    getattr(self, "glossary_sources", None)),
                     "prodMessages": [scrub(v) for v in self.messages[record["case"]]],
                     "attemptMetrics": copy.deepcopy(record["attemptMetrics"]), "isolatedPublication": False}
         self.evidence.append(evidence)
