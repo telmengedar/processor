@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/telmengedar/processor/internal/divoid"
 	"github.com/telmengedar/processor/internal/loop"
+	"github.com/telmengedar/processor/internal/process"
+	"github.com/telmengedar/processor/internal/server/runhttp"
 )
 
 func discardLogger() *slog.Logger {
@@ -99,7 +102,7 @@ func TestServeCancellationBranchPropagatesGenuineServeError(t *testing.T) {
 	defer func() { _ = ln.Close() }()
 
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, ln, fake, discardLogger()) }()
+	go func() { done <- serve(ctx, ln, fake, discardLogger(), shutdownGrace, func(error) {}) }()
 
 	cancel()
 
@@ -133,7 +136,7 @@ func TestServeCancellationBranchSwallowsShutdownSentinel(t *testing.T) {
 	defer func() { _ = ln.Close() }()
 
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, ln, fake, discardLogger()) }()
+	go func() { done <- serve(ctx, ln, fake, discardLogger(), shutdownGrace, func(error) {}) }()
 
 	cancel()
 
@@ -243,23 +246,11 @@ func TestTheWriteBackIssuesFourGraphCallsUnlessTheCreateOrTheContentWriteFails(t
 	}
 }
 
-func TestTheDrainGraceIsTheRunBoundPlusTheMeasuredWriteBackCeilingPlusAStatedMargin(t *testing.T) {
+func TestTheDrainGraceIsElevenMinutesAndAQuarterWhateverTheRunBoundIs(t *testing.T) {
 	t.Parallel()
 
-	const wantRunBound = 10 * time.Minute
-	const wantGrace = 11*time.Minute + 15*time.Second
-
-	if RunBound != wantRunBound {
-		t.Fatalf("RunBound = %v, want %v", RunBound, wantRunBound)
-	}
-	if shutdownGrace != wantGrace {
-		t.Fatalf("shutdownGrace = %v, want %v", shutdownGrace, wantGrace)
-	}
-
-	calls := writeBackGraphCallCeiling()
-	allowance := time.Duration(calls) * divoid.DefaultTimeout
-	if derived := RunBound + allowance + graceMargin; derived != shutdownGrace {
-		t.Fatalf("RunBound %v + a measured write-back ceiling of %d graph calls at %v each (%v) + margin %v = %v, but shutdownGrace is %v", RunBound, calls, divoid.DefaultTimeout, allowance, graceMargin, derived, shutdownGrace)
+	if want := 11*time.Minute + 15*time.Second; shutdownGrace != want {
+		t.Fatalf("shutdownGrace = %v, want %v", shutdownGrace, want)
 	}
 }
 
@@ -272,5 +263,87 @@ func TestTheDrainGraceKeepsAPositiveMarginOverTheBoundItMustCover(t *testing.T) 
 	covered := RunBound + time.Duration(writeBackGraphCallCeiling())*divoid.DefaultTimeout
 	if shutdownGrace <= covered {
 		t.Fatalf("shutdownGrace = %v, but a run plus its write-back can take %v — the grace sits on its own bound with no headroom", shutdownGrace, covered)
+	}
+}
+
+type holdingGraph struct {
+	reached chan struct{}
+}
+
+func (g *holdingGraph) FindNodes(ctx context.Context, _, _ string) ([]loop.Anchor, error) {
+	close(g.reached)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (g *holdingGraph) Node(context.Context, int64, loop.Filter) (loop.Anchor, bool, error) {
+	return loop.Anchor{}, false, errors.New("unexpected")
+}
+
+func (g *holdingGraph) Recall(context.Context, loop.RecallRequest) ([]loop.Candidate, error) {
+	return nil, errors.New("unexpected")
+}
+
+func (g *holdingGraph) Links(context.Context, int64) ([]process.Edge, error) {
+	return nil, errors.New("unexpected")
+}
+
+func TestARunStillInFlightWhenTheGraceExpiresIsCancelledAndAnsweredShutdown(t *testing.T) {
+	t.Parallel()
+
+	graph := &holdingGraph{reached: make(chan struct{})}
+	engine := &process.Engine{Graph: graph}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		response := runhttp.Run(r.Context(), engine, process.Request{Process: "p", Arguments: map[string]any{}})
+		w.WriteHeader(runhttp.Status(response))
+		_ = json.NewEncoder(w).Encode(response)
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	srv, cancelRuns := newServer(handler)
+	ctx, stop := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- serve(ctx, ln, srv, discardLogger(), 50*time.Millisecond, cancelRuns) }()
+
+	type reply struct {
+		status int
+		body   process.Response
+		err    error
+	}
+	replied := make(chan reply, 1)
+	go func() {
+		resp, err := http.Post("http://"+ln.Addr().String()+"/", "application/json", strings.NewReader("{}"))
+		if err != nil {
+			replied <- reply{err: err}
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var body process.Response
+		err = json.NewDecoder(resp.Body).Decode(&body)
+		replied <- reply{status: resp.StatusCode, body: body, err: err}
+	}()
+
+	select {
+	case <-graph.reached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run never reached the graph, so none was in flight at shutdown")
+	}
+	stop()
+
+	select {
+	case got := <-replied:
+		if got.err != nil {
+			t.Fatalf("the run in flight was lost at shutdown: %v", got.err)
+		}
+		if got.status != http.StatusServiceUnavailable || got.body.Error == nil || got.body.Error.Code != "shutdown" {
+			t.Fatalf("the run answered %d %+v, want 503 with the shutdown error", got.status, got.body.Error)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run in flight was not answered after the grace expired")
+	}
+	if err := <-served; err != nil {
+		t.Fatalf("serve returned %v after cancelling the runs, want nil", err)
 	}
 }

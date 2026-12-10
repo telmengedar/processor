@@ -11,11 +11,12 @@ import (
 	"github.com/telmengedar/processor/internal/server/runhttp"
 )
 
-// RunBound is the deadline one run is given, and the bound every model call inside it ultimately shares.
-const RunBound = runhttp.Bound
+// RunBound is the deadline one legacy run or task-route run is given, and the bound every model call inside it ultimately shares.
+const RunBound = 10 * time.Minute
 
 const (
 	shutdownGrace     = 11*time.Minute + 15*time.Second
+	shutdownSettle    = 10 * time.Second
 	readHeaderTimeout = 5 * time.Second
 )
 
@@ -26,17 +27,24 @@ type httpServer interface {
 
 // Serve runs handler on the already-bound listener ln until ctx is cancelled, then drains and closes ln before returning.
 func Serve(ctx context.Context, ln net.Listener, handler http.Handler, logger *slog.Logger) error {
-	srv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: readHeaderTimeout,
-	}
+	srv, cancelRuns := newServer(handler)
+	defer cancelRuns(nil)
 
 	logger.Info("listening", "addr", ln.Addr().String())
 
-	return serve(ctx, ln, srv, logger)
+	return serve(ctx, ln, srv, logger, shutdownGrace, cancelRuns)
 }
 
-func serve(ctx context.Context, ln net.Listener, srv httpServer, logger *slog.Logger) error {
+func newServer(handler http.Handler) (*http.Server, context.CancelCauseFunc) {
+	runs, cancelRuns := context.WithCancelCause(context.Background())
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		BaseContext:       func(net.Listener) context.Context { return runs },
+	}, cancelRuns
+}
+
+func serve(ctx context.Context, ln net.Listener, srv httpServer, logger *slog.Logger, grace time.Duration, cancelRuns context.CancelCauseFunc) error {
 	serveErr := make(chan error, 1)
 	go func() {
 		serveErr <- srv.Serve(ln)
@@ -50,11 +58,7 @@ func serve(ctx context.Context, ln net.Listener, srv httpServer, logger *slog.Lo
 
 	logger.Info("shutdown started")
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
-	defer cancel()
-
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("shutdown incomplete", "error", err)
+	if err := drain(srv, logger, grace, cancelRuns); err != nil {
 		return err
 	}
 
@@ -64,4 +68,21 @@ func serve(ctx context.Context, ln net.Listener, srv httpServer, logger *slog.Lo
 
 	logger.Info("shutdown complete")
 	return nil
+}
+
+func drain(srv httpServer, logger *slog.Logger, grace time.Duration, cancelRuns context.CancelCauseFunc) error {
+	graceCtx, cancelGrace := context.WithTimeout(context.Background(), grace)
+	defer cancelGrace()
+	err := srv.Shutdown(graceCtx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		logger.Warn("drain grace expired, cancelling runs in flight", "grace", grace.String())
+		cancelRuns(runhttp.ErrShutdown)
+		settleCtx, cancelSettle := context.WithTimeout(context.Background(), shutdownSettle)
+		defer cancelSettle()
+		err = srv.Shutdown(settleCtx)
+	}
+	if err != nil {
+		logger.Error("shutdown incomplete", "error", err)
+	}
+	return err
 }

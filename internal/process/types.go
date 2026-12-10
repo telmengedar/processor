@@ -243,7 +243,7 @@ type Engine struct {
 	Python   Python
 	// ContextBytes overrides the byte ceiling on a v2 judgement's rendered messages with the transport, and on the transport itself; zero leaves MaxContextBytes.
 	ContextBytes int
-	// RunBound overrides the deadline of one run; zero leaves the server's default.
+	// RunBound is the deadline a deployment sets on one run; zero leaves the run without one.
 	RunBound time.Duration
 }
 
