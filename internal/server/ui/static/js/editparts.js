@@ -9,11 +9,13 @@ import { CALLERS_TEXT } from "./loopmodel.js";
  * @param options.mapped The findings mapped to symbols.
  * @param options.outdated Whether the findings belong to an earlier version of the draft.
  * @param options.unreachable The steps the graph draws as not reachable from the entry, named when the loader reports an unreachable step.
- * @param options.onSelect Called with a symbol to select.
+ * @param options.onSelect Called with a symbol to select, and with "refusal" as the second argument to focus the control the server refused.
  */
 export function findingsBlock({ mapped, outdated, unreachable, onSelect }) {
   const named = unreachable.length === 0 ? null : h("p", {}, "The graph shows these steps as not reachable from the entry: ", ...unreachable.flatMap((symbol, index) => [index > 0 ? ", " : null, h("button", { type: "button", class: "link", onclick: () => onSelect(symbol) }, symbol)]), ".");
-  const banner = mapped.error ? h("section", { class: "error loader-banner", role: "alert" }, h("h2", { tabindex: "-1" }, "The server rejects this draft"), h("p", {}, h("code", {}, mapped.error.code), `: ${mapped.error.message}`), named) : null;
+  const where = mapped.refusal;
+  const refusal = where ? h("p", {}, where.text, " ", where.placed ? h("button", { type: "button", class: "link", onclick: () => onSelect(where.symbol, "refusal") }, `Show ${where.symbol}`) : null) : null;
+  const banner = mapped.error ? h("section", { class: "error loader-banner", role: "alert" }, h("h2", { tabindex: "-1" }, "The server rejects this draft"), h("p", {}, h("code", {}, mapped.error.code), `: ${mapped.error.message}`), refusal, named) : null;
   if (mapped.all.length === 0) return h("div", {}, banner);
   const items = [...mapped.all].sort((a, b) => (a.group === b.group ? 0 : a.group === "lint" ? -1 : 1)).map((finding) =>
     h(

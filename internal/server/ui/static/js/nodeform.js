@@ -26,6 +26,15 @@ function shapeBody({ shape, symbol, field, value, invalid, shapes, disabled, han
   return memoryForm({ ...base, memberList: shapes.members || [] });
 }
 
+function refusalNote(field) {
+  return h("p", { class: "refusal-note", role: "status", id: `${fieldId(field)}-refusal` });
+}
+
+function marked(shapes, field, area, note, missing = false) {
+  shapes.marks.push({ field, area, note, missing });
+  return area;
+}
+
 function fieldArea({ symbol, field, body, invalid, disabled, handlers, note, onType, owner, shapes }) {
   const pending = invalid[fieldKey(symbol, field)];
   const text = pending !== undefined ? pending : JSON.stringify(body[field], null, 2);
@@ -41,10 +50,11 @@ function fieldArea({ symbol, field, body, invalid, disabled, handlers, note, onT
   const title = TITLES[field] || field;
   const about = facts ? h("p", { class: "muted field-hint", id: `${id}-about` }, facts.description) : null;
   const heading = [title, h("code", { class: "muted field-key" }, ` ${field}`), note ? h("span", { class: "muted" }, ` ${note}`) : null];
+  const refusal = refusalNote(field);
   const remove = h("button", { type: "button", disabled, "aria-label": `Remove field ${field}`, onclick: () => handlers.onFieldRemove(symbol, field) }, "Remove");
   if (asForm) {
     const switchJson = h("button", { type: "button", id: `${id}-switch`, "data-focus": `${id}-switch`, "data-switch": field, disabled: disabled || held, "aria-label": `Edit ${field} as JSON`, onclick: () => handlers.onFieldJson(symbol, field, true) }, "Edit as JSON");
-    return h("div", { class: "field-area shaped", role: "group", "aria-labelledby": `${id}-title`, "aria-describedby": `${id}-about` }, h("span", { class: "label", id: `${id}-title` }, ...heading), about, shapeBody({ shape: facts.shape, symbol, field, value, invalid, shapes, disabled, handlers }), h("div", { class: "actions" }, switchJson, remove), h("p", { class: "muted field-hint", "data-hold-hint": field }, holdReason(invalid, symbol, field)));
+    return marked(shapes, field, h("div", { class: "field-area shaped", role: "group", "aria-labelledby": `${id}-title`, "aria-describedby": `${id}-about` }, h("span", { class: "label", id: `${id}-title` }, ...heading), refusal, about, shapeBody({ shape: facts.shape, symbol, field, value, invalid, shapes, disabled, handlers }), h("div", { class: "actions" }, switchJson, remove), h("p", { class: "muted field-hint", "data-hold-hint": field }, holdReason(invalid, symbol, field))), refusal);
   }
   const error = fieldError(`${id}-error`, typed ? parseFieldText(pending).error : "");
   const hint = h("p", { class: "muted field-hint", id: `${id}-hint`, hidden: pending === undefined || typed }, EMPTY_HINT);
@@ -65,7 +75,7 @@ function fieldArea({ symbol, field, body, invalid, disabled, handlers, note, onT
   area.value = text;
   const reason = shaped && !verdict.ok && verdict.reason ? h("p", { class: "muted field-hint", id: `${id}-reason` }, verdict.reason) : null;
   const switchForm = shaped && verdict.ok ? h("button", { type: "button", id: `${id}-switch`, "data-focus": `${id}-switch`, disabled, "aria-label": `Edit ${field} as a form`, onclick: () => handlers.onFieldJson(symbol, field, false) }, "Edit as form") : null;
-  return h("div", { class: "field-area" }, h("label", { for: id }, ...heading), about, area, hint, error, reason, h("div", { class: "actions" }, switchForm, remove));
+  return marked(shapes, field, h("div", { class: "field-area" }, h("label", { for: id }, ...heading), refusal, about, area, hint, error, reason, h("div", { class: "actions" }, switchForm, remove)), refusal);
 }
 
 function removedCard({ symbol, field, disabled, handlers }) {
@@ -91,7 +101,7 @@ function section(title, hint, areas) {
  * @param options.catalogue The catalogue the server published.
  * @param options.version The blueprint version.
  * @param options.kinds The kind names to offer.
- * @param options.shapes What the field forms need: the catalogue, the fields shown as JSON, the legal sources of a field and the data members.
+ * @param options.shapes What the field forms need: the catalogue, the fields shown as JSON, the legal sources of a field, the data members and `marks`, the list every field control adds itself to so a refusal can mark it.
  * @param options.invalid The pending texts that are not valid yet, by key.
  * @param options.removed The fields removed from this step in this visit, by field name, that can still be restored.
  * @param options.disabled Whether the controls are held.
@@ -114,20 +124,25 @@ export function stepForm({ entry, catalogue, version, kinds, shapes, invalid, re
     if (inForm.includes(field)) return [area(field, plan.required.includes(field) ? "(required)" : "")];
     if (gone.includes(field)) return [card(field)];
     if (!plan.required.includes(field)) return [];
-    return [missingCard(symbol, field, disabled, handlers)];
+    return [missingCard(symbol, field, shapes, disabled, handlers)];
   });
   const optional = plan.allowed.filter((field) => !plan.required.includes(field) && !inForm.includes(field) && !gone.includes(field));
   return h(
     "div",
     { class: "node-form", role: "group", "aria-label": `Fields of step ${symbol}` },
     h("p", { class: "muted" }, "Step key ", h("code", {}, symbol), ": fixed, it is the symbol above."),
-    h("div", { class: "form-row" }, h("label", { for: "node-kind" }, "Kind"), select),
+    kindRow(shapes, select),
     kindNote({ catalogue, version, kind, kinds, entry }),
     section("Fields", plan.known ? "" : "This kind is not in the catalogue, so no field can be offered for it.", rows),
     addButtons(symbol, optional, disabled, handlers),
     section(`Not allowed for ${kind}`, "The server rejects these fields for this kind. They stay until you remove them.", [...blocked.map((field) => area(field)), ...gone.filter((field) => plan.known && plan.forbidden.includes(field)).map(card)]),
     section("Other fields", "The catalogue does not name these fields for any kind.", [...others.map((field) => area(field)), ...gone.filter((field) => !plan.known || !plan.named.includes(field)).map(card)]),
   );
+}
+
+function kindRow(shapes, select) {
+  const refusal = refusalNote("kind");
+  return marked(shapes, "kind", h("div", { class: "form-row" }, h("label", { for: "node-kind" }, "Kind"), select, refusal), refusal);
 }
 
 function kindNote({ catalogue, version, kind, kinds, entry }) {
@@ -140,20 +155,27 @@ function kindNote({ catalogue, version, kind, kinds, entry }) {
   return h("div", { class: "kind-note", role: "status", id: "kind-note" }, about ? h("p", { class: "muted" }, about) : null, all, needs.length > 0 ? h("p", { class: "kind-needs" }, `${needs.join("; ")}. This editor cannot attach members yet.`.replace(/^an? /, (article) => `${article[0].toUpperCase()}${article.slice(1)}`)) : null);
 }
 
+function builtinRow(shapes, select) {
+  const refusal = refusalNote("builtin");
+  return marked(shapes, "builtin", h("div", { class: "form-row" }, h("label", { for: "nf-builtin" }, "What the tool does ", h("code", { class: "muted field-key" }, "builtin")), select, refusal), refusal);
+}
+
 function builtinLabel(tool) {
   const flags = [tool.effectful ? "effectful" : "", tool.needsCaller ? "needs caller" : "", tool.operatorOnly ? "operator only" : ""].filter(Boolean);
   return flags.length > 0 ? `${tool.name} (${flags.join(", ")})` : tool.name;
 }
 
-function missingCard(symbol, field, disabled, handlers) {
-  return h("div", { class: "field-area missing" }, h("span", { class: "label" }, TITLES[field] || field, h("code", { class: "muted field-key" }, ` ${field}`), h("span", { class: "muted" }, " (required)")), h("p", { class: "muted" }, "Required, not set."), h("button", { type: "button", disabled, "data-focus": `add-${fieldId(field)}`, onclick: () => handlers.onFieldAdd(symbol, field) }, `Add ${field}`));
+function missingCard(symbol, field, shapes, disabled, handlers) {
+  const note = refusalNote(field);
+  return marked(shapes, field, h("div", { class: "field-area missing" }, h("span", { class: "label" }, TITLES[field] || field, h("code", { class: "muted field-key" }, ` ${field}`), h("span", { class: "muted" }, " (required)")), note, h("p", { class: "muted" }, "Required, not set."), h("button", { type: "button", disabled, "data-focus": `add-${fieldId(field)}`, onclick: () => handlers.onFieldAdd(symbol, field) }, `Add ${field}`)), note, true);
 }
 
-function textRow(symbol, body, field, label, explanation, disabled, handlers) {
+function textRow(symbol, body, field, label, explanation, shapes, disabled, handlers) {
   const id = fieldId(field);
   const input = h("input", { type: "text", id, "data-focus": id, autocomplete: "off", spellcheck: "false", disabled, "aria-describedby": `${id}-explain`, oninput: () => handlers.onNodeText(symbol, field, input.value) });
   input.value = typeof body[field] === "string" ? body[field] : "";
-  return h("div", { class: "form-row" }, h("label", { for: id }, label), input, h("p", { class: "muted field-hint", id: `${id}-explain` }, explanation));
+  const refusal = refusalNote(field);
+  return marked(shapes, field, h("div", { class: "form-row" }, h("label", { for: id }, label), input, refusal, h("p", { class: "muted field-hint", id: `${id}-explain` }, explanation)), refusal);
 }
 
 /**
@@ -163,7 +185,7 @@ function textRow(symbol, body, field, label, explanation, disabled, handlers) {
  * @param options.entry The model entry of the tool.
  * @param options.catalogue The catalogue the server published.
  * @param options.builtins The builtin tools the catalogue offers for the version.
- * @param options.shapes What the field forms need: the catalogue, the fields shown as JSON, the legal sources of a field and the data members.
+ * @param options.shapes What the field forms need: the catalogue, the fields shown as JSON, the legal sources of a field, the data members and `marks`, the list every field control adds itself to so a refusal can mark it.
  * @param options.invalid The pending texts that are not valid yet, by key.
  * @param options.removed The fields removed from this tool in this visit, by field name, that can still be restored.
  * @param options.disabled Whether the controls are held.
@@ -191,7 +213,7 @@ export function toolForm({ entry, catalogue, builtins, shapes, invalid, removed,
   const gone = [...removed.keys()].filter((field) => !have.includes(field));
   const blocked = (field) => open(field) && toolFieldBlocked(catalogue, body, field);
   const missing = (field) => !open(field) && !gone.includes(field) && plan !== null && plan.required.includes(field);
-  const slot = (field) => (blocked(field) ? null : open(field) ? area(field) : gone.includes(field) ? card(field) : missing(field) ? missingCard(symbol, field, disabled, handlers) : null);
+  const slot = (field) => (blocked(field) ? null : open(field) ? area(field) : gone.includes(field) ? card(field) : missing(field) ? missingCard(symbol, field, shapes, disabled, handlers) : null);
   const schemaPending = invalid[fieldKey(symbol, "schema")];
   mount(fillSlot, fillFor(Boolean(facts && facts.builtin.schema && schemaPending === undefined && Object.hasOwn(body, "schema") && sameValue(body.schema, facts.builtin.schema))));
   const named = ["schema", "memory"];
@@ -201,9 +223,9 @@ export function toolForm({ entry, catalogue, builtins, shapes, invalid, removed,
   return h(
     "div",
     { class: "node-form", role: "group", "aria-label": `Fields of tool ${symbol}` },
-    textRow(symbol, body, "name", "Tool name", "The name the model uses to call this tool. It is not the member name shown above.", disabled, handlers),
-    textRow(symbol, body, "description", "Description", "What the model is told this tool does.", disabled, handlers),
-    h("div", { class: "form-row" }, h("label", { for: "nf-builtin" }, "What the tool does ", h("code", { class: "muted field-key" }, "builtin")), select),
+    textRow(symbol, body, "name", "Tool name", "The name the model uses to call this tool. It is not the member name shown above.", shapes, disabled, handlers),
+    textRow(symbol, body, "description", "Description", "What the model is told this tool does.", shapes, disabled, handlers),
+    builtinRow(shapes, select),
     h("p", { class: "muted builtin-note", id: "nf-builtin-note" }, facts ? facts.description : chosen === "" ? "A version 2 tool needs a builtin." : "The catalogue does not list this builtin.", " ", ...toolBadges(facts)),
     slot("schema"),
     fillSlot,

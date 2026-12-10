@@ -359,6 +359,7 @@ a.button-link { display: inline-block; padding: 6px 12px; border: 1px solid var(
 .editor .actions { align-items: center; }
 .finding-list { margin: 4px 0; padding-left: 20px; }
 .finding.lint strong { color: var(--bad); }
+.finding.refusal p { margin: 2px 0 0; }
 .finding.warning strong { color: var(--warn); }
 .findings { margin: 8px 0; }
 .findings summary { cursor: pointer; font-weight: 600; }
@@ -440,6 +441,11 @@ html { scroll-padding-top: 220px; }
 .chips-list li { display: flex; align-items: center; gap: 6px; }
 .chip-note { font-size: 12px; }
 .field-area.removed { border-style: dashed; }
+.field-area.refused { border: 2px solid var(--bad); }
+.refusal-note { color: var(--bad); font-weight: 600; font-size: 13px; }
+.refusal-note:empty { display: none; }
+.node-form .form-row .refusal-note { grid-column: 1 / -1; margin: 0; }
+.form-row.refused { padding: 6px; border: 2px solid var(--bad); border-radius: 6px; }
 .node-form .form-row .field-hint { grid-column: 1 / -1; margin: 0; }
 .field-area .field-hint { margin: 0; font-size: 13px; }
 .tool-actions { justify-self: start; }

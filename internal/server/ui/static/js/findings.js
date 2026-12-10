@@ -12,13 +12,28 @@ export function mentions(message, symbol) {
 }
 
 /**
+ * Words where the server says it refused the draft, from the location's own fields and nothing else.
+ * @param location The location the validation answered: a symbol, a field, a declaration name, each optional; with a symbol the declaration is the input a binding selects.
+ * @param noun What the symbol's node is called, "step" or "member".
+ */
+export function locationText(location, noun) {
+  if (!location.symbol) return `The server refused the declared name "${location.declaration}".`;
+  const field = location.field ? ` at its field "${location.field}"` : "";
+  const input = location.declaration ? `, for the input "${location.declaration}"` : "";
+  return `The server refused ${noun} ${location.symbol}${field}${input}.`;
+}
+
+/**
  * Sorts the result of a validation by where it belongs: per node symbol, as a draft-level list for symbols no node carries, and as the loader's own verdict.
- * Lint is kept apart from warnings throughout.
+ * A located refusal is kept as `refusal`, `placed` when its symbol names a node of the draft; lint stays apart from warnings.
  * @param validation The validation body, or null when there is none.
  * @param blueprint The blueprint that was validated.
  */
 export function mapFindings(validation, blueprint) {
   const symbols = new Set(blueprint.nodes.map((node) => node.symbol));
+  const located = validation && validation.error && validation.location ? validation.location : null;
+  const refusal = located ? { symbol: located.symbol || "", field: located.field || "", declaration: located.declaration || "", placed: symbols.has(located.symbol) } : null;
+  if (refusal) refusal.text = locationText(refusal, blueprint.nodes.find((node) => node.symbol === refusal.symbol)?.type === "process-step" ? "step" : "member");
   const bySymbol = new Map();
   const unplaced = [];
   const all = [];
@@ -35,7 +50,7 @@ export function mapFindings(validation, blueprint) {
       else unplaced.push(entry);
     }
   }
-  return { bySymbol, unplaced, all, error: validation && validation.error ? validation.error : null };
+  return { bySymbol, unplaced, all, error: validation && validation.error ? validation.error : null, refusal };
 }
 
 /**
