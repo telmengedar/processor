@@ -116,12 +116,23 @@ engine failures pause; failures are recorded once, never retried by this runner.
 New output files are exclusive-create; no resume/replay mechanism. Any transport,
 schema or record error stops the driver. If a submission's outcome is unknown,
 resolve it through the host owner before deciding anything about another attempt.
+Only qualified records are emitted. Unknown error codes, HTTP/envelope mismatches,
+missing successful results and contradictory completion/stop data pause after
+that submission, before another inference. Successful envelopes require HTTP200
+and no error; recognized failed envelopes require HTTP422 (HTTP400 for
+`invalid_definition`). No-answer and engine-limit failures may omit output;
+an engine-limit handler result must remain incomplete/budget-exhausted. These
+failures retain their error code and never enter agreement or repeat counts.
 
 Record parsing matches graph candidate `48be44f`/PR265: nested
-`earlyVerdict.verdict` and `verdict.verdict`, result status `completed/incomplete`,
+`earlyVerdict.verdict` and `verdict.verdict`, result status
+`completed/incomplete/contract_failure`,
 `rounds.log[].accepted`, optional `examinedCovers`, and limit-result `stop`.
 Convergence requires a completed result with a final valid coverage-checked zero.
 Budget/contract failures stay incomplete; a provisional verdict is not completion.
+The graph's `contract_failure` status is retained explicitly. Agreement and
+repeat selection require qualified, error-free HTTP200 completed records with
+`nothing_new`, a final coverage-checked zero and a final verdict.
 These are static interface checks, not native graph/N3 acceptance.
 
 Only numeric metrics, fixed enums, dates, labels and revision hashes are written.

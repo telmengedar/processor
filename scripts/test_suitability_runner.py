@@ -195,6 +195,7 @@ class SuitabilityRunnerTests(unittest.TestCase):
             with self.assertRaisesRegex(runner.GateError, "false_convergence"):
                 runner.make_record("C01", 1, 200, value, bundle()["prod"], qualification(), 1)
         value = response(stop="budget_exhausted", accepted=[3, 2, 1, 1])
+        value["output"]["result"]["status"] = "incomplete"
         record = runner.make_record("C01", 1, 200, value, bundle()["prod"], qualification(), 1)
         self.assertFalse(record["converged"])
         self.assertFalse(record["uncertainty"]["semanticFixedPointProven"])
@@ -213,6 +214,168 @@ class SuitabilityRunnerTests(unittest.TestCase):
         self.assertEqual(record["stop"], "budget_exhausted")
         self.assertIsNone(record["final"])
         self.assertNotIn("profile", runner.compact(record))
+
+    def test_cf1_unqualified_responses_pause_after_one_submission(self):
+        for mode in ("http500", "missing_result", "unknown_error", "inconsistent_stop"):
+            with self.subTest(mode=mode):
+                host = FakeHost()
+                request = host.request
+                observed = []
+
+                def perturb(*args):
+                    code, value = request(*args)
+                    if args[0] == "processor":
+                        if mode == "http500":
+                            code = 500
+                        elif mode == "missing_result":
+                            value["output"] = {}
+                        elif mode == "unknown_error":
+                            code = 422
+                            value.update(status="failed", output={}, error={"code": "foreign_schema"})
+                        else:
+                            value["output"]["result"]["rounds"]["stop"] = "budget_exhausted"
+                        observed.append((code, copy.deepcopy(value)))
+                    return code, value
+
+                host.request = perturb
+                records = []
+                stopped = False
+                try:
+                    runner.run_campaign(host, dict.fromkeys(runner.LABELS, {}), qualification(), records.append)
+                except runner.GateError:
+                    stopped = True
+                self.assertTrue(observed)
+                if mode == "http500":
+                    self.assertEqual(observed[0][0], 500)
+                elif mode == "missing_result":
+                    self.assertEqual(observed[0][1]["output"], {})
+                elif mode == "unknown_error":
+                    self.assertEqual(observed[0][1]["error"]["code"], "foreign_schema")
+                else:
+                    self.assertEqual(observed[0][1]["output"]["result"]["rounds"]["stop"], "budget_exhausted")
+                self.assertEqual(len([c for c in host.calls if c[1] == "POST"]), 1)
+                self.assertTrue(stopped)
+                self.assertEqual(records, [])
+                self.assertEqual(runner.summarize(records)["groups"]["spread"]["pairedN"], 0)
+
+    def test_response_gate_rejects_neighbouring_schema_and_status_inconsistencies(self):
+        changes = [
+            (201, response()), (422, response()), (True, response()),
+            (200, []), (200, dict(response(), output=None)),
+            (200, dict(response(), process=[])),
+            (200, dict(response(), error={"code": "no_answer"})),
+            (200, dict(response(), error={})),
+            (200, dict(response(), error="private unknown error")),
+        ]
+        for field, value in (("status", "foreign"), ("status", None),
+                             ("rounds", []), ("rounds", {"stop": "nothing_new", "log": {}}),
+                             ("rounds", {"stop": "nothing_new", "log": [None]})):
+            reply = response()
+            reply["output"]["result"][field] = value
+            changes.append((200, reply))
+        reply = response()
+        reply["output"]["result"]["stop"] = "budget_exhausted"
+        changes.append((200, reply))
+        for code, reply in changes:
+            with self.subTest(code=code, reply=reply):
+                with self.assertRaises(runner.GateError):
+                    runner.make_record("C01", 1, code, reply, bundle()["prod"], qualification(), 1)
+
+    def test_qualified_failures_keep_separate_records_without_retries_or_agreement(self):
+        for code in ("no_answer", "visit_limit", "judgement_limit", "dispatch_limit"):
+            with self.subTest(code=code):
+                value = response()
+                value.update(status="failed", error={"code": code, "message": "private"})
+                del value["output"]
+                record = runner.make_record("C01", 1, 422, value, bundle()["prod"], qualification(), 1)
+                self.assertEqual(record["error"], code)
+                self.assertEqual(record["status"], "failed")
+                self.assertIsNone(record["final"])
+                self.assertFalse(record["converged"])
+                self.assertEqual(runner.summarize([record])["groups"]["spread"]["pairedN"], 0)
+                for bad_code in (200, 400, 500):
+                    with self.assertRaises(runner.GateError):
+                        runner.make_record("C01", 1, bad_code, value, bundle()["prod"], qualification(), 1)
+                value["output"] = response()["output"]
+                with self.assertRaises(runner.GateError):
+                    runner.make_record("C01", 1, 422, value, bundle()["prod"], qualification(), 1)
+        value = response(stop="budget_exhausted", accepted=[2])
+        value["output"]["result"]["status"] = "incomplete"
+        value.update(status="failed", error={"code": "visit_limit"})
+        record = runner.make_record("C01", 1, 422, value, bundle()["prod"], qualification(), 1)
+        self.assertEqual((record["error"], record["stop"], record["final"]), ("visit_limit", "budget_exhausted", 3))
+        value = response()
+        value["output"]["result"].update(status="contract_failure", verdict=None)
+        record = runner.make_record("C01", 1, 200, value, bundle()["prod"], qualification(), 1)
+        self.assertEqual(record["resultStatus"], "contract_failure")
+        self.assertFalse(record["converged"])
+
+    def test_summary_excludes_unqualified_completed_records_and_repeats(self):
+        original = runner.make_record("C08", 1, 200, response(), bundle()["prod"], qualification(), 1)
+        for patch in ({"httpStatus": 500}, {"error": "no_answer"}, {"stop": "budget_exhausted"},
+                      {"converged": False}, {"newCounts": [2]}, {"examinedCovers": [False]}):
+            with self.subTest(patch=patch):
+                bad = dict(original, **patch)
+                summary = runner.summarize([bad, dict(original, repeat=2)])
+                self.assertEqual(summary["groups"]["spread"]["recorded"], 1)
+                self.assertEqual(summary["groups"]["spread"]["pairedN"], 0)
+                self.assertEqual(summary["repeats"]["C08"], {"pairedN": 0, "finalEqual": None})
+
+    def test_failed_error_and_graph_result_must_agree(self):
+        for error, stop, result_status in (("no_answer", "budget_exhausted", "incomplete"),
+                                           ("visit_limit", "contract_failure", "incomplete"),
+                                           ("visit_limit", "budget_exhausted", "contract_failure"),
+                                           ("nothing_new", "budget_exhausted", "incomplete")):
+            with self.subTest(error=error, stop=stop, result_status=result_status):
+                value = response(stop=stop, accepted=[1])
+                value.update(status="failed", error={"code": error})
+                value["output"]["result"]["status"] = result_status
+                with self.assertRaises(runner.GateError):
+                    runner.make_record("C01", 1, 422, value, bundle()["prod"], qualification(), 1)
+
+    def test_incomplete_campaign_records_provisional_verdicts_but_no_comparisons(self):
+        host = FakeHost()
+        request = host.request
+
+        def incomplete(*args):
+            code, value = request(*args)
+            if args[0] == "processor":
+                result = value["output"]["result"]
+                result["status"] = "incomplete"
+                result["rounds"].update(stop="budget_exhausted", log=[{"accepted": 2, "examinedCovers": True}])
+            return code, value
+
+        host.request = incomplete
+        records = []
+        runner.run_campaign(host, dict.fromkeys(runner.LABELS, {}), qualification(), records.append)
+        self.assertEqual(len([c for c in host.calls if c[1] == "POST"]), 18)
+        self.assertEqual(len(records), 18)
+        self.assertTrue(all(r["resultStatus"] == "incomplete" and r["final"] == 3 for r in records))
+        summary = runner.summarize(records)
+        self.assertTrue(all(g["pairedN"] == 0 for g in summary["groups"].values()))
+        self.assertTrue(all(g["pairedN"] == 0 for g in summary["repeats"].values()))
+
+    def test_qualified_engine_failure_streak_resets_after_success(self):
+        host = FakeHost()
+        request = host.request
+        posts = 0
+
+        def sometimes_fails(*args):
+            nonlocal posts
+            code, value = request(*args)
+            if args[0] == "processor":
+                posts += 1
+                if posts in (1, 2, 4, 5):
+                    value.update(status="failed", error={"code": "no_answer"}, output={})
+                    code = 422
+            return code, value
+
+        host.request = sometimes_fails
+        records = []
+        runner.run_campaign(host, dict.fromkeys(runner.LABELS, {}), qualification(), records.append)
+        self.assertEqual(posts, 18)
+        self.assertEqual([r["case"] for r in records if r["status"] == "failed"], ["C01", "C02", "C04", "C05"])
+        self.assertEqual(runner.summarize(records)["groups"]["spread"]["pairedN"], 6)
 
     def test_serial_originals_then_two_repeats_reuse_frozen_projection(self):
         host = FakeHost()

@@ -23,8 +23,9 @@ REVISIONS = {"engine", "process", "prompts", "memory", "model", "projection"}
 STATUSES = {"completed", "failed"}
 STOPS = {"nothing_new", "budget_exhausted", "visit_limit", "judgement_limit",
          "dispatch_limit", "contract_failure", "incomplete", "no_answer", "cap"}
-ERRORS = STOPS | {"invalid_decision", "context_bound", "model_timeout", "timeout",
-                  "cancelled", "model_error", "invalid_definition"}
+ERRORS = {"no_answer", "visit_limit", "judgement_limit", "dispatch_limit",
+          "invalid_decision", "context_bound", "model_timeout", "timeout",
+          "cancelled", "model_error", "invalid_definition"}
 IDENTITY_LABEL = re.compile(
     r"name|geburt|birth|national|citizen|staats|e.?mail|telefon|phone|mobile|"
     r"kontakt|contact|straße|strasse|street|address|adresse|photo|foto|postcode|postleitzahl", re.I)
@@ -214,49 +215,86 @@ def safe_attempt(value):
 
 def make_record(label, repeat, http_status, response, prod, qualification, elapsed_ms):
     require(label in LABELS and repeat in (1, 2), "record_label")
+    require(isinstance(response, dict), "response_shape")
     status = response.get("status")
-    require(status in STATUSES, "response_status")
-    require(response.get("process", {}).get("hash") == qualification["revisions"]["process"],
+    require(isinstance(status, str) and status in STATUSES, "response_status")
+    process = response.get("process")
+    require(isinstance(process, dict) and process.get("hash") == qualification["revisions"]["process"],
             "response_revision")
-    result = response.get("output", {}).get("result", {})
+    error = response.get("error")
+    if status == "completed":
+        require(error is None, "completed_with_error")
+        expected_http = 200
+    else:
+        require(isinstance(error, dict) and isinstance(error.get("code"), str)
+                and error["code"] in ERRORS, "error_unqualified")
+        expected_http = 400 if error["code"] == "invalid_definition" else 422
+    require(type(http_status) is int and http_status == expected_http, "http_status")
+    output = response.get("output", {})
+    require(isinstance(output, dict), "output_shape")
+    require(status == "failed" or "result" in output, "missing_result")
+    require(not output or "result" in output, "unknown_output")
+    result = output.get("result", {})
     require(isinstance(result, dict), "result_shape")
+    result_status = result.get("status")
+    if "result" in output:
+        require(isinstance(result_status, str) and result_status in
+                {"completed", "incomplete", "contract_failure"}, "result_status")
+        require(status != "failed" or result_status != "completed", "failed_with_completed_result")
     rounds = result.get("rounds", {})
+    require(isinstance(rounds, dict), "rounds_shape")
     logs = rounds.get("log", [])
+    require(isinstance(logs, list), "round_log_shape")
     new_counts = []
     coverage = []
     for row in logs:
+        require(isinstance(row, dict), "round_shape")
         require(integer(row.get("accepted")), "accepted_count_unqualified")
         require(row.get("examinedCovers") is None or type(row["examinedCovers"]) is bool,
                 "coverage_unqualified")
         new_counts.append(row["accepted"])
         coverage.append(row.get("examinedCovers"))
     stop = rounds.get("stop", result.get("stop"))
-    require(stop is None or stop in STOPS, "stop_unqualified")
-    converged = status == "completed" and result.get("status") == "completed" and stop == "nothing_new"
-    require(not converged or (new_counts and new_counts[-1] == 0 and coverage[-1]),
+    require(stop is None or isinstance(stop, str) and stop in STOPS, "stop_unqualified")
+    require("stop" not in rounds or "stop" not in result or rounds["stop"] == result["stop"],
+            "conflicting_stops")
+    if "result" in output:
+        require(stop is not None, "missing_stop")
+        require(result_status != "completed" or stop == "nothing_new", "completed_without_convergence")
+        require(result_status != "incomplete" or stop != "nothing_new", "incomplete_with_convergence")
+        require(status != "failed" or stop != "nothing_new", "failed_with_convergence")
+        require(status != "failed" or (error["code"] in
+                {"visit_limit", "judgement_limit", "dispatch_limit"}
+                and result_status == "incomplete" and stop == "budget_exhausted"),
+                "error_result_mismatch")
+    converged = status == "completed" and result_status == "completed"
+    require(not converged or (new_counts and new_counts[-1] == 0 and all(coverage)
+                              and all(n > 0 for n in new_counts[:-1])),
             "false_convergence")
     attempts = []
-    for step in response.get("trace", []):
+    trace = response.get("trace", [])
+    require(isinstance(trace, list), "trace_shape")
+    for step in trace:
+        require(isinstance(step, dict), "trace_step_shape")
         if step.get("kind") != "judgement":
             continue
         attempt_list = step.get("attempts")
+        require(attempt_list is None or isinstance(attempt_list, list), "attempts_shape")
         attempts.append({"step": step.get("key") if step.get("key") in
                          {"criteria", "early_verdict", "seek_new", "verdict"} else "unrecognized",
                          "total": safe_attempt(step),
                          "attempts": None if attempt_list is None else [safe_attempt(a) for a in attempt_list]})
-    error = response.get("error") or {}
     last_screened = prod.get("lastscreenedat")
     require(last_screened is None or (isinstance(last_screened, str) and re.fullmatch(
         r"\d{4}-\d{2}-\d{2}(?:[T ][0-9:.+Z-]+)?", last_screened)), "prod_timestamp")
     final = graph_verdict(result.get("verdict"))
     early = graph_verdict(result.get("earlyVerdict"))
     require(not converged or (early is not None and final is not None), "missing_completed_verdict")
-    require(integer(http_status, 100) and http_status <= 599, "http_status")
     return {"schemaVersion": 1, "case": label, "repeat": repeat,
             "group": "spread" if label.startswith("C") else "contradiction",
             "httpStatus": http_status, "status": status,
-            "resultStatus": "completed" if result.get("status") == "completed" else "incomplete",
-            "error": error.get("code") if error.get("code") in ERRORS else None,
+            "resultStatus": result_status if result_status is not None else "incomplete",
+            "error": error["code"] if error is not None else None,
             "prod": verdict(prod["verdict"]), "lastscreenedat": last_screened,
             "early": early, "final": final, "newCounts": new_counts,
             "examinedCovers": coverage, "stop": stop, "converged": converged,
@@ -296,12 +334,22 @@ def run_campaign(adapter, cases, qualification, emit):
     return records
 
 
+def comparable(record):
+    return (record["httpStatus"] == 200 and record["error"] is None
+            and record["status"] == "completed" and record["resultStatus"] == "completed"
+            and record["converged"] is True and record["stop"] == "nothing_new"
+            and bool(record["newCounts"]) and record["newCounts"][-1] == 0
+            and all(n > 0 for n in record["newCounts"][:-1])
+            and len(record["newCounts"]) == len(record["examinedCovers"])
+            and all(c is True for c in record["examinedCovers"])
+            and record["final"] is not None)
+
+
 def summarize(records):
     summary = {"requested": 18, "recorded": len(records), "groups": {}, "repeats": {}}
     for group in ("spread", "contradiction"):
         first = [r for r in records if r["repeat"] == 1 and r["group"] == group]
-        paired = [r for r in first if r["status"] == "completed" and r["resultStatus"] == "completed"
-                  and r["final"] is not None and r["prod"] is not None]
+        paired = [r for r in first if comparable(r) and r["prod"] is not None]
         n = len(paired)
         k = sum(r["prod"] == r["final"] for r in paired)
         interval = None
@@ -314,8 +362,7 @@ def summarize(records):
                                     "wilson95Descriptive": interval}
     for label in ("C08", "C09"):
         pair = [r for r in records if r["case"] == label]
-        valid = len(pair) == 2 and all(r["status"] == "completed" and r["resultStatus"] == "completed"
-                                        and r["final"] is not None for r in pair)
+        valid = len(pair) == 2 and all(comparable(r) for r in pair)
         summary["repeats"][label] = {"pairedN": 1 if valid else 0,
                                      "finalEqual": pair[0]["final"] == pair[1]["final"] if valid else None}
     return summary
