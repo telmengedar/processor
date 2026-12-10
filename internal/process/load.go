@@ -178,6 +178,14 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 			if err != nil || step.Version != d.Version || !pathKey.MatchString(step.Key) {
 				return nil, refuse("invalid step", failingField[Step](node.Content, err))
 			}
+			var fields map[string]json.RawMessage
+			_ = json.Unmarshal([]byte(node.Content), &fields)
+			for key, raw := range fields {
+				if (strings.EqualFold(key, "temperature") || strings.EqualFold(key, "frequencyPenalty")) && strings.TrimSpace(string(raw)) == "null" {
+					field := canonicalField[Step](key)
+					return nil, refuse(field+" must be a finite number", field)
+				}
+			}
 			s.Steps[member.ID] = step
 		case "process-tool":
 			var tool Tool
