@@ -181,6 +181,10 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 			var fields map[string]json.RawMessage
 			_ = json.Unmarshal([]byte(node.Content), &fields)
 			for key, raw := range fields {
+				if (strings.EqualFold(key, "temperature") || strings.EqualFold(key, "frequencyPenalty")) && strings.TrimSpace(string(raw)) == "null" {
+					field := canonicalField[Step](key)
+					return nil, refuse(field+" must be a finite number", field)
+				}
 				if !strings.EqualFold(key, "noAnswerRetry") {
 					continue
 				}

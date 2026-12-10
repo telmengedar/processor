@@ -3,6 +3,7 @@ package process_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -230,5 +231,108 @@ func TestSamplingAndNoAnswerDiagnosticsSurviveTheAdapterAndEngine(t *testing.T) 
 				t.Fatalf("reasoning text escaped: %s", raw)
 			}
 		})
+	}
+}
+
+func TestSamplingExplicitNullIsRejectedBeforePublication(t *testing.T) {
+	for _, version := range []int{1, 2} {
+		for _, kind := range []string{"action", "judgement", "return"} {
+			for _, field := range []string{"temperature", "frequencyPenalty"} {
+				t.Run(fmt.Sprintf("v%d/%s/%s", version, kind, field), func(t *testing.T) {
+					b := process.GangolfChat("knowledge")
+					if version == 2 {
+						b = v2Blueprint(t)
+					}
+					var host map[string]any
+					for i, node := range b.Nodes {
+						if node.Type != "process-step" {
+							continue
+						}
+						raw, err := json.Marshal(node.Body)
+						if err != nil {
+							t.Fatal(err)
+						}
+						var body map[string]any
+						if err := json.Unmarshal(raw, &body); err != nil {
+							t.Fatal(err)
+						}
+						if body["kind"] == kind {
+							host = body
+							b.Nodes[i].Body = body
+							break
+						}
+					}
+					if host == nil {
+						t.Fatalf("fixture has no %s step", kind)
+					}
+					if err := process.Validate(context.Background(), b); err != nil {
+						t.Fatalf("unmodified fixture refused: %v", err)
+					}
+					host[field] = nil
+					g := newGraph()
+					_, err := process.Import(context.Background(), g, b)
+					var failure *process.Error
+					if !errors.As(err, &failure) || failure.Code != "invalid_definition" {
+						t.Fatalf("explicit null accepted or wrong outcome: %v", err)
+					}
+					where, located := process.LocationOf(err)
+					if !located || where.Field != field || !strings.Contains(failure.Message, field) {
+						t.Fatalf("invalid key not identified: error=%v location=%+v", err, where)
+					}
+					if len(g.publications) != 0 {
+						t.Fatalf("refused definition was published: %v", g.publications)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestRunResponseSerializesCanonicalSamplingKeysAndKeepsZero(t *testing.T) {
+	temperature, penalty := 0.0, 0.375
+	status, raw, response := serve(t, modelFunc(func(context.Context, completion.Request) (completion.Result, error) {
+		return completion.Result{Text: "answer", FinishReason: "stop", Temperature: &temperature, FrequencyPenalty: &penalty}, nil
+	}))
+	if status != http.StatusOK || response.Status != "completed" {
+		t.Fatalf("run did not complete: status=%d response=%+v", status, response)
+	}
+	var wire struct {
+		Trace []map[string]json.RawMessage `json:"trace"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	judgements := 0
+	for _, entry := range wire.Trace {
+		var kind string
+		if err := json.Unmarshal(entry["kind"], &kind); err != nil {
+			t.Fatal(err)
+		}
+		if _, wrong := entry["frequency_penalty"]; wrong {
+			t.Fatalf("provider spelling escaped into run trace: %s", raw)
+		}
+		if kind != "judgement" {
+			if _, present := entry["frequencyPenalty"]; present {
+				t.Fatalf("non-judgement has penalty: %s", raw)
+			}
+			if _, present := entry["temperature"]; present {
+				t.Fatalf("non-judgement has temperature: %s", raw)
+			}
+			continue
+		}
+		judgements++
+		for key, want := range map[string]float64{"temperature": 0, "frequencyPenalty": 0.375} {
+			value, present := entry[key]
+			if !present {
+				t.Fatalf("canonical %s missing from judgement trace: %s", key, raw)
+			}
+			var got float64
+			if err := json.Unmarshal(value, &got); err != nil || got != want {
+				t.Fatalf("%s=%s, want %v: %v", key, value, want, err)
+			}
+		}
+	}
+	if judgements != 2 {
+		t.Fatalf("scenario did not serialize both judgements: %d body=%s", judgements, raw)
 	}
 }
