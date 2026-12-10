@@ -743,6 +743,29 @@ The separate legacy `/runs` boolean config behavior is unchanged. Import and JSO
 serialization preserve omission versus explicit false; old binaries reject the
 new step field, so install support before publishing workflows that use it.
 
+## Authored workflow sampling
+
+A `kind:"judgement"` step, in a v1 or v2 definition, can set `temperature` and
+`frequencyPenalty` for its own calls. Both are optional JSON numbers. `temperature`
+must be at least 0 and has no upper bound in the product; `frequencyPenalty` has no
+range at all, and a value the endpoint refuses surfaces as the usual completion
+failure. A zero is a value, not an omission. Action, code and return steps reject
+both fields.
+
+Omitting `temperature` leaves the deployment's `PROCESSOR_MODEL_TEMPERATURE` in
+force exactly as before. Omitting `frequencyPenalty` sends nothing, so the
+endpoint's or modelfile's default applies. On Ollama the penalty travels as
+`options.frequency_penalty`, on OpenAI-compatible endpoints as top-level
+`frequency_penalty`.
+
+Judgement trace entries carry `temperature` and `frequencyPenalty` as the adapter
+put them on the wire, so a deployment default is visible too; each is absent when
+none was sent. Definitions that name neither field behave as before.
+
+A high frequency penalty can keep a model from ever stopping. The product adds no
+token, time or output bound against that: the author's choice is on the trace, and
+only a client disconnect, shutdown or a deployment run bound ends such a run.
+
 ## Judgement ending without an answer
 
 A v1 or v2 judgement whose call succeeds but returns no tool call, blank content and a finish
@@ -756,7 +779,8 @@ Every judgement entry in the trace, successful or not, carries `finishReason` (t
 raw stop reason, `done_reason` or `finish_reason`), `reasoningBytes` (the size of the reasoning
 channel the endpoint returned, `0` when none: `message.thinking` for Ollama, `message.reasoning`
 for OpenAI-compatible endpoints) and `temperature` (the value sent on that call, absent when
-none was sent). Other step kinds carry none of the three.
+none was sent) and `frequencyPenalty` (absent when none was sent). Other step kinds carry
+none of these diagnostics or sampling values.
 
 A `no_answer` entry also carries `reasoningRepeat`, `{"unit": 3, "count": 3950}`: the byte length
 of the shortest unit (up to 256 bytes) that repeats back to back at the very end of the

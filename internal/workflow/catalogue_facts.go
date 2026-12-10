@@ -144,6 +144,8 @@ func fieldShapes() FieldShapes {
 			{Field: "context", Shape: "context-list", Description: "What a judgement is shown besides its input: named nodes and values."},
 			{Field: "model", Shape: "model-name", Description: "The model a judgement uses instead of the default."},
 			{Field: "thinking", Shape: "thinking", Description: "How hard a judgement thinks: off, on, or a named level."},
+			{Field: "temperature", Shape: "number", Description: "The sampling temperature of a judgement's calls, at least 0; absent leaves the deployment's."},
+			{Field: "frequencyPenalty", Shape: "number", Description: "The frequency penalty of a judgement's calls; absent sends none, so the endpoint's default applies."},
 		},
 		Tool: []FieldShape{
 			{Field: "version", Shape: "locked", Description: "The definition version the tool belongs to."},

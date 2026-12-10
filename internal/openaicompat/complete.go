@@ -53,7 +53,9 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		ReasoningEffort string            `json:"reasoning_effort"`
 		Temperature     *float64          `json:"temperature,omitempty"`
 		TopP            *float64          `json:"top_p,omitempty"`
-	}{c.modelID, messages, tools, in.MaxTokens, reasoningEffortNone, temperature, c.sampling.TopP})
+
+		FrequencyPenalty *float64 `json:"frequency_penalty,omitempty"`
+	}{c.modelID, messages, tools, in.MaxTokens, reasoningEffortNone, temperature, c.sampling.TopP, in.FrequencyPenalty})
 	if err != nil {
 		return completion.Result{}, err
 	}
@@ -85,7 +87,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		return completion.Result{}, fmt.Errorf("completion has no choices")
 	}
 	choice := wire.Choices[0]
-	result := completion.Result{Reasoning: choice.Message.Reasoning, Temperature: temperature, FinishReason: choice.FinishReason, Usage: translateUsage(wire.Usage), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatCompletionsRoute)}}
+	result := completion.Result{Reasoning: choice.Message.Reasoning, Temperature: temperature, FrequencyPenalty: in.FrequencyPenalty, FinishReason: choice.FinishReason, Usage: translateUsage(wire.Usage), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatCompletionsRoute)}}
 	if choice.Message.Content != nil {
 		result.Text = *choice.Message.Content
 	}

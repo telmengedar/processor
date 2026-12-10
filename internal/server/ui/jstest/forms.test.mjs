@@ -105,12 +105,12 @@ test("the allowed fields of every version 2 step kind are the fields any kind na
   const plan = (kind) => stepFieldPlan(catalogue, 2, kind);
   assert.deepEqual([...plan("code").allowed].sort(), ["exports", "input"]);
   assert.deepEqual([...plan("action").allowed].sort(), ["exports", "input"]);
-  assert.deepEqual([...plan("judgement").allowed].sort(), ["context", "exports", "input", "model", "thinking"]);
+  assert.deepEqual([...plan("judgement").allowed].sort(), ["context", "exports", "frequencyPenalty", "input", "model", "temperature", "thinking"]);
   assert.deepEqual(plan("return").allowed, ["output"]);
   assert.deepEqual(plan("code").required, ["input"]);
   assert.deepEqual(plan("return").required, ["output"]);
   assert.deepEqual(plan("action").required, []);
-  assert.deepEqual([...plan("return").forbidden].sort(), ["context", "exports", "input", "model", "prompt", "thinking", "tool", "tools"]);
+  assert.deepEqual([...plan("return").forbidden].sort(), ["context", "exports", "frequencyPenalty", "input", "model", "prompt", "temperature", "thinking", "tool", "tools"]);
   for (const kind of kinds) assert.equal(plan(kind).allowed.some((field) => plan(kind).forbidden.includes(field)), false, `${kind}: no field is both allowed and forbidden`);
   assert.deepEqual(stepKindNames(catalogue, 2), kinds);
 });

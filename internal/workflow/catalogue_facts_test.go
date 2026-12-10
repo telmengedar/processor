@@ -543,7 +543,7 @@ func jsonFieldNames(t reflect.Type) []string {
 func TestFieldShapesCoverExactlyTheFieldsTheLoaderReads(t *testing.T) {
 	t.Parallel()
 	shapes := workflow.NewCatalogue().FieldShapes
-	closed := []string{"locked", "step-kind", "binding-value", "binding-map", "context-list", "model-name", "thinking", "text", "json-schema", "builtin-name", "memory-target"}
+	closed := []string{"locked", "step-kind", "binding-value", "binding-map", "context-list", "model-name", "thinking", "number", "text", "json-schema", "builtin-name", "memory-target"}
 	names := func(rows []workflow.FieldShape) []string {
 		out := []string{}
 		for _, row := range rows {
@@ -608,6 +608,8 @@ func TestFieldShapesMatchWhatTheLoaderAccepts(t *testing.T) {
 		{"context", "context-list", "judgement", []any{[]any{map[string]any{"key": "c", "value": "x", "required": true}}}, []any{map[string]any{"key": "c"}}},
 		{"model", "model-name", "judgement", []any{"fixture-model"}, []any{3}},
 		{"thinking", "thinking", "judgement", []any{true, false, "medium"}, []any{3, []any{}}},
+		{"temperature", "number", "judgement", []any{0, 0.3, 5}, []any{-0.1, "hot"}},
+		{"frequencyPenalty", "number", "judgement", []any{0, -2, 2.5}, []any{"hot", true}},
 	}
 	tools := []shapeProbe{
 		{"version", "locked", "", nil, []any{1}},

@@ -28,11 +28,12 @@ type Message struct {
 }
 
 type Request struct {
-	Messages    []Message
-	Tools       []Tool
-	Thinking    Thinking
-	MaxTokens   int
-	Temperature *float64
+	Messages         []Message
+	Tools            []Tool
+	Thinking         Thinking
+	MaxTokens        int
+	Temperature      *float64
+	FrequencyPenalty *float64
 }
 
 type Result struct {
@@ -42,9 +43,10 @@ type Result struct {
 	// Reasoning is the endpoint's reasoning text, carried in memory for the engine to measure.
 	Reasoning string
 	// Temperature is the value the adapter sent, nil when none.
-	Temperature *float64
-	Usage       *loop.Usage
-	Provider    loop.Provider
+	Temperature      *float64
+	Usage            *loop.Usage
+	Provider         loop.Provider
+	FrequencyPenalty *float64
 }
 
 type Model interface {

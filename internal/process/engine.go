@@ -254,7 +254,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 				}
 				calls++
 				var result completion.Result
-				result, err = model.Complete(ctx, completion.Request{Messages: messages, Tools: tools, Thinking: step.Thinking})
+				result, err = model.Complete(ctx, completion.Request{Messages: messages, Tools: tools, Thinking: step.Thinking, Temperature: step.Temperature, FrequencyPenalty: step.FrequencyPenalty})
 				if err != nil {
 					err = failure("model_unavailable", "step completion failed")
 					break
@@ -267,6 +267,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 				trace.Provider = &result.Provider
 				reasoningBytes := len(result.Reasoning)
 				trace.FinishReason, trace.ReasoningBytes, trace.Temperature = result.FinishReason, &reasoningBytes, result.Temperature
+				trace.FrequencyPenalty = result.FrequencyPenalty
 				value, pending, err = decision(s, step, current, result)
 				if failed, ok := err.(*Error); ok && failed.Code == "no_answer" {
 					trace.ReasoningRepeat = tailRepeat(result.Reasoning)

@@ -178,6 +178,14 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 			if err != nil || step.Version != d.Version || !pathKey.MatchString(step.Key) {
 				return nil, refuse("invalid step", failingField[Step](node.Content, err))
 			}
+			var fields map[string]json.RawMessage
+			_ = json.Unmarshal([]byte(node.Content), &fields)
+			for key, raw := range fields {
+				if (strings.EqualFold(key, "temperature") || strings.EqualFold(key, "frequencyPenalty")) && strings.TrimSpace(string(raw)) == "null" {
+					field := canonicalField[Step](key)
+					return nil, refuse(field+" must be a finite number", field)
+				}
+			}
 			s.Steps[member.ID] = step
 		case "process-tool":
 			var tool Tool
@@ -334,7 +342,20 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 	return s, nil
 }
 
+func validateSampling(step Step) error {
+	if step.Temperature != nil && *step.Temperature < 0 {
+		return fmt.Errorf("temperature must be at least 0")
+	}
+	if (step.Temperature != nil || step.FrequencyPenalty != nil) && step.Kind != "judgement" {
+		return fmt.Errorf("temperature and frequencyPenalty require a judgement")
+	}
+	return nil
+}
+
 func validateStep(step Step, s *Snapshot, keys map[string]bool) error {
+	if err := validateSampling(step); err != nil {
+		return err
+	}
 	if s.Definition.Version == 2 {
 		return validateStepV2(step, s)
 	}

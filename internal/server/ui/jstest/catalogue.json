@@ -326,6 +326,16 @@
         "description": "How hard a judgement thinks: off, on, or a named level.",
         "field": "thinking",
         "shape": "thinking"
+      },
+      {
+        "description": "The sampling temperature of a judgement's calls, at least 0; absent leaves the deployment's.",
+        "field": "temperature",
+        "shape": "number"
+      },
+      {
+        "description": "The frequency penalty of a judgement's calls; absent sends none, so the endpoint's default applies.",
+        "field": "frequencyPenalty",
+        "shape": "number"
       }
     ],
     "tool": [
@@ -451,7 +461,9 @@
           "context",
           "model",
           "thinking",
-          "exports"
+          "exports",
+          "temperature",
+          "frequencyPenalty"
         ],
         "kind": "action",
         "required": [
@@ -482,7 +494,9 @@
           "context",
           "model",
           "thinking",
-          "exports"
+          "exports",
+          "temperature",
+          "frequencyPenalty"
         ],
         "kind": "return",
         "required": [
@@ -500,7 +514,9 @@
           "context",
           "output",
           "model",
-          "thinking"
+          "thinking",
+          "temperature",
+          "frequencyPenalty"
         ],
         "kind": "code",
         "required": [
@@ -516,7 +532,9 @@
           "context",
           "output",
           "model",
-          "thinking"
+          "thinking",
+          "temperature",
+          "frequencyPenalty"
         ],
         "kind": "action",
         "required": []
@@ -542,7 +560,9 @@
           "context",
           "exports",
           "model",
-          "thinking"
+          "thinking",
+          "temperature",
+          "frequencyPenalty"
         ],
         "kind": "return",
         "required": [
