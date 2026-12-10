@@ -18,6 +18,20 @@ func TestLimitsAreZeroWhereTheDeploymentOverridesNone(t *testing.T) {
 	}
 }
 
+func TestTheLimitVariablesAreReadUnderTheirDocumentedNames(t *testing.T) {
+	t.Parallel()
+
+	env := validEnv(map[string]string{"PROCESSOR_RUN_BOUND": "1h", "PROCESSOR_MODEL_TIMEOUT": "2m", "PROCESSOR_CONTEXT_BYTES": "4096", "PROCESSOR_SHUTDOWN_GRACE": "20m"})
+	limits, err := loadLimits(fixedLookup(env))
+	if err != nil {
+		t.Fatalf("loadLimits: %v", err)
+	}
+	want := LimitsConfig{RunBound: time.Hour, ModelTimeout: 2 * time.Minute, ContextBytes: 4096, ShutdownGrace: 20 * time.Minute}
+	if limits != want {
+		t.Fatalf("limits = %+v, want %+v", limits, want)
+	}
+}
+
 func TestLimitsCarryTheValuesTheDeploymentSet(t *testing.T) {
 	t.Parallel()
 

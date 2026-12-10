@@ -257,15 +257,26 @@ func TestTheDrainGraceIsElevenMinutesAndAQuarterWhateverTheRunBoundIs(t *testing
 	}
 }
 
-func TestTheDrainGraceKeepsAPositiveMarginOverTheBoundItMustCover(t *testing.T) {
+func TestTheMinimumGraceCoversALegacyRunAndTheMeasuredWriteBackAndTheDefaultSitsAboveIt(t *testing.T) {
 	t.Parallel()
 
-	if graceMargin <= 0 {
-		t.Fatalf("graceMargin = %v, want a positive headroom — the margin is the whole reason the grace does not sit on its own bound", graceMargin)
+	want := RunBound + time.Duration(writeBackGraphCallCeiling())*divoid.DefaultTimeout
+	if MinShutdownGrace != want {
+		t.Fatalf("MinShutdownGrace = %v, but a legacy run plus its measured write-back can take %v", MinShutdownGrace, want)
 	}
-	covered := RunBound + time.Duration(writeBackGraphCallCeiling())*divoid.DefaultTimeout
-	if shutdownGrace <= covered {
-		t.Fatalf("shutdownGrace = %v, but a run plus its write-back can take %v — the grace sits on its own bound with no headroom", shutdownGrace, covered)
+	if graceMargin <= 0 || shutdownGrace != MinShutdownGrace+graceMargin {
+		t.Fatalf("shutdownGrace = %v, want the minimum %v plus a positive margin %v", shutdownGrace, MinShutdownGrace, graceMargin)
+	}
+}
+
+func TestAnUnsetGraceMeansTheDefaultAndAConfiguredGraceIsKept(t *testing.T) {
+	t.Parallel()
+
+	if got := graceOrDefault(0); got != 11*time.Minute+15*time.Second {
+		t.Fatalf("an unset grace = %v, want 11m15s", got)
+	}
+	if got := graceOrDefault(30 * time.Minute); got != 30*time.Minute {
+		t.Fatalf("a configured grace of 30m = %v", got)
 	}
 }
 

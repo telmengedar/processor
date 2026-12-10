@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -84,6 +85,11 @@ func run(human io.Writer) int {
 
 	limits, err := boot.LoadLimits()
 	if err != nil {
+		logger.Error("boot configuration", "error", err)
+		return 1
+	}
+
+	if err := checkShutdownGrace(limits.ShutdownGrace); err != nil {
 		logger.Error("boot configuration", "error", err)
 		return 1
 	}
@@ -198,6 +204,13 @@ func run(human io.Writer) int {
 	}
 
 	return 0
+}
+
+func checkShutdownGrace(grace time.Duration) error {
+	if grace != 0 && grace < server.MinShutdownGrace {
+		return fmt.Errorf("PROCESSOR_SHUTDOWN_GRACE is %s, below the %s a legacy run and its write-back need; raise it or leave it unset", grace, server.MinShutdownGrace)
+	}
+	return nil
 }
 
 func wireEndpoints(ln net.Listener, lanAddr string, lanEnabled bool, workflowRoutes, legacy http.Handler, logger *slog.Logger) (endpoint, *endpoint) {

@@ -8,11 +8,15 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/telmengedar/processor/internal/divoid"
 	"github.com/telmengedar/processor/internal/server/runhttp"
 )
 
 // RunBound is the deadline one legacy run or task-route run is given, and the bound every model call inside it ultimately shares.
 const RunBound = 10 * time.Minute
+
+// MinShutdownGrace is the least drain grace that still covers a legacy run and its write-back of four graph calls.
+const MinShutdownGrace = RunBound + 4*divoid.DefaultTimeout
 
 const (
 	shutdownGrace     = 11*time.Minute + 15*time.Second
@@ -27,15 +31,20 @@ type httpServer interface {
 
 // Serve runs handler on the already-bound listener ln until ctx is cancelled, then drains for grace (zero means the default of 11 min 15 s), cancels the runs still in flight and closes ln before returning.
 func Serve(ctx context.Context, ln net.Listener, handler http.Handler, logger *slog.Logger, grace time.Duration) error {
-	if grace == 0 {
-		grace = shutdownGrace
-	}
+	grace = graceOrDefault(grace)
 	srv, cancelRuns := newServer(handler)
 	defer cancelRuns(nil)
 
 	logger.Info("listening", "addr", ln.Addr().String())
 
 	return serve(ctx, ln, srv, logger, grace, cancelRuns)
+}
+
+func graceOrDefault(grace time.Duration) time.Duration {
+	if grace == 0 {
+		return shutdownGrace
+	}
+	return grace
 }
 
 func newServer(handler http.Handler) (*http.Server, context.CancelCauseFunc) {
