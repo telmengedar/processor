@@ -87,7 +87,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		return completion.Result{}, fmt.Errorf("completion has no choices")
 	}
 	choice := wire.Choices[0]
-	result := completion.Result{FinishReason: choice.FinishReason, Usage: translateUsage(wire.Usage), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatCompletionsRoute)}, Temperature: temperature, FrequencyPenalty: in.FrequencyPenalty}
+	result := completion.Result{Reasoning: choice.Message.Reasoning, Temperature: temperature, FrequencyPenalty: in.FrequencyPenalty, FinishReason: choice.FinishReason, Usage: translateUsage(wire.Usage), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatCompletionsRoute)}}
 	if choice.Message.Content != nil {
 		result.Text = *choice.Message.Content
 	}

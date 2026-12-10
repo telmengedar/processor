@@ -14,6 +14,7 @@ import (
 	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/ollama"
+	"github.com/telmengedar/processor/internal/openaicompat"
 	"github.com/telmengedar/processor/internal/process"
 )
 
@@ -186,5 +187,48 @@ func TestSamplingSurvivesStorageAndExport(t *testing.T) {
 	}
 	if _, err := process.Import(context.Background(), newGraph(), exported); err != nil {
 		t.Fatalf("export does not import again: %v", err)
+	}
+}
+
+func TestSamplingAndNoAnswerDiagnosticsSurviveTheAdapterAndEngine(t *testing.T) {
+	for _, adapter := range []struct {
+		name     string
+		response string
+		model    func(string, *http.Client) completion.Model
+	}{
+		{"ollama", `{"message":{"content":"","thinking":"abcabcabcabcabc"},"done_reason":"stop"}`, func(url string, client *http.Client) completion.Model {
+			return ollama.NewClient(url, "m", "", loop.Sampling{}, client)
+		}},
+		{"openaicompat", `{"choices":[{"message":{"content":null,"reasoning":"abcabcabcabcabc"},"finish_reason":"stop"}]}`, func(url string, client *http.Client) completion.Model {
+			return openaicompat.NewClient(url, "m", "", loop.Sampling{}, client)
+		}},
+	} {
+		t.Run(adapter.name, func(t *testing.T) {
+			g, p := authored(t, samplingBlueprint([]samplingStep{{temperature: 0.3, penalty: -2.0}}))
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				io.WriteString(w, adapter.response)
+			}))
+			defer srv.Close()
+			r := (&process.Engine{Graph: g, Model: adapter.model(srv.URL, srv.Client())}).Run(context.Background(), process.Request{ProcessID: p.ProcessID, Arguments: map[string]any{"message": "message"}})
+			if calls != 1 || r.Error == nil || r.Error.Code != "no_answer" || len(r.Trace) != 1 {
+				t.Fatalf("scenario did not end without an answer after one call: calls=%d response=%+v", calls, r)
+			}
+			entry := r.Trace[0]
+			if entry.Temperature == nil || *entry.Temperature != 0.3 || entry.FrequencyPenalty == nil || *entry.FrequencyPenalty != -2 {
+				t.Fatalf("sampling lost: %+v", entry)
+			}
+			if entry.FinishReason != "stop" || entry.ReasoningBytes == nil || *entry.ReasoningBytes != 15 || entry.ReasoningRepeat == nil || entry.ReasoningRepeat.Unit != 3 || entry.ReasoningRepeat.Count != 5 {
+				t.Fatalf("diagnostics lost: %+v", entry)
+			}
+			raw, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), "abcabcabcabcabc") {
+				t.Fatalf("reasoning text escaped: %s", raw)
+			}
+		})
 	}
 }

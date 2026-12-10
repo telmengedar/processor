@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -264,9 +265,13 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 				}
 				trace.Usage = result.Usage
 				trace.Provider = &result.Provider
-				trace.Temperature = result.Temperature
+				reasoningBytes := len(result.Reasoning)
+				trace.FinishReason, trace.ReasoningBytes, trace.Temperature = result.FinishReason, &reasoningBytes, result.Temperature
 				trace.FrequencyPenalty = result.FrequencyPenalty
 				value, pending, err = decision(s, step, current, result)
+				if failed, ok := err.(*Error); ok && failed.Code == "no_answer" {
+					trace.ReasoningRepeat = tailRepeat(result.Reasoning)
+				}
 				if e.scope != nil && err == nil {
 					err = e.scope.groundingSelection(current, input, pending)
 				}
@@ -442,7 +447,7 @@ func decision(s *Snapshot, step Step, id int64, result completion.Result) (any, 
 	}
 	if len(result.Calls) == 0 {
 		if strings.TrimSpace(result.Text) == "" {
-			return nil, nil, failure("invalid_decision", "empty reply")
+			return nil, nil, failure("no_answer", fmt.Sprintf("model ended its turn without an answer (finish %s, reasoning %d bytes)", result.FinishReason, len(result.Reasoning)))
 		}
 		return map[string]any{"kind": "reply", "reply": result.Text}, nil, nil
 	}

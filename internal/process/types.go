@@ -156,16 +156,19 @@ type Trace struct {
 	Error            *Error          `json:"error,omitempty"`
 	Edge             *Edge           `json:"edge,omitempty"`
 	Usage            *loop.Usage     `json:"usage,omitempty"`
+	FinishReason     string          `json:"finishReason,omitempty"`
+	ReasoningBytes   *int            `json:"reasoningBytes,omitempty"`
+	Temperature      *float64        `json:"temperature,omitempty"`
+	ReasoningRepeat  *Repeat         `json:"reasoningRepeat,omitempty"`
 	Provider         *loop.Provider  `json:"provider,omitempty"`
 	Model            string          `json:"model,omitempty"`
 	ModelSource      string          `json:"modelSource,omitempty"`
-	Temperature      *float64        `json:"temperature,omitempty"`
-	FrequencyPenalty *float64        `json:"frequencyPenalty,omitempty"`
 	ElapsedMS        int64           `json:"elapsedMs"`
 	TemplateHash     string          `json:"templateHash,omitempty"`
 	TransportHash    string          `json:"transportHash,omitempty"`
 	Receipts         []MemoryReceipt `json:"receipts,omitempty"`
 	Repair           *MemoryResult   `json:"repair,omitempty"`
+	FrequencyPenalty *float64        `json:"frequencyPenalty,omitempty"`
 }
 
 type MemoryTarget struct {
@@ -268,4 +271,10 @@ type selectedCall struct {
 	Allowed   []int64
 	Result    json.RawMessage
 	Exposed   []int64
+}
+
+// Repeat is the length and count of the unit repeating at the end of a reasoning.
+type Repeat struct {
+	Unit  int `json:"unit"`
+	Count int `json:"count"`
 }

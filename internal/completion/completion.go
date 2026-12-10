@@ -37,12 +37,15 @@ type Request struct {
 }
 
 type Result struct {
-	Text             string
-	Calls            []Call
-	FinishReason     string
+	Text         string
+	Calls        []Call
+	FinishReason string
+	// Reasoning is the endpoint's reasoning text, carried in memory for the engine to measure.
+	Reasoning string
+	// Temperature is the value the adapter sent, nil when none.
+	Temperature      *float64
 	Usage            *loop.Usage
 	Provider         loop.Provider
-	Temperature      *float64
 	FrequencyPenalty *float64
 }
 
