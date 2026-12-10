@@ -4,16 +4,14 @@ package runhttp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/telmengedar/processor/internal/process"
 )
 
 const (
-	// Bound is the deadline one run is given unless its engine carries another.
-	Bound = 10 * time.Minute
 	// MaxBodyBytes is the largest request body the server reads.
 	MaxBodyBytes = 1 << 20
 	// ContentType is the content type of every JSON response.
@@ -34,18 +32,25 @@ func ParseRequest(body io.Reader) (process.Request, bool) {
 	return request, true
 }
 
-// Run runs request on engine within the engine's run bound, or Bound where it carries none.
+// ErrShutdown is the cause a run's context carries when the server's drain grace expired with the run still in flight.
+var ErrShutdown = errors.New("service shutting down")
+
+// Run runs request on engine, within the engine's run bound where the deployment set one and under no deadline of the product's otherwise; a run cut by the server's shutdown answers with the shutdown error.
 func Run(parent context.Context, engine *process.Engine, request process.Request) process.Response {
-	ctx, cancel := context.WithTimeout(parent, boundOf(engine))
-	defer cancel()
-	return engine.Run(ctx, request)
+	ctx := parent
+	if engine.RunBound > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(parent, engine.RunBound)
+		defer cancel()
+	}
+	return answerShutdown(parent, engine.Run(ctx, request))
 }
 
-func boundOf(engine *process.Engine) time.Duration {
-	if engine.RunBound > 0 {
-		return engine.RunBound
+func answerShutdown(parent context.Context, response process.Response) process.Response {
+	if response.Error != nil && errors.Is(context.Cause(parent), ErrShutdown) {
+		response.Error = &process.Error{Code: "shutdown", Message: "the service shut down before the run finished"}
 	}
-	return Bound
+	return response
 }
 
 // Status is the HTTP status that answers response.
@@ -58,6 +63,8 @@ func Status(response process.Response) int {
 		return http.StatusBadRequest
 	case "graph_unavailable", "model_unavailable":
 		return http.StatusBadGateway
+	case "shutdown":
+		return http.StatusServiceUnavailable
 	case "process_cancelled":
 		return http.StatusGatewayTimeout
 	}

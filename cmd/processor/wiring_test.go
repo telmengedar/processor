@@ -27,11 +27,7 @@ func argumentNames(t *testing.T, fn *ast.FuncDecl, pkg, callee string) []string 
 			}
 		}
 		for _, arg := range call.Args {
-			if ident, isIdent := arg.(*ast.Ident); isIdent {
-				names = append(names, ident.Name)
-			} else {
-				names = append(names, "")
-			}
+			names = append(names, types.ExprString(arg))
 		}
 		return false
 	})
@@ -99,7 +95,7 @@ func TestRunDrainsTheSameRunStoreBothRunRoutesRecordInto(t *testing.T) {
 	api := argumentNames(t, run, "workflowapi", "New")
 	legacy := argumentNames(t, run, "server", "NewHandlerWithRuns")
 	drain := argumentNames(t, run, "", "serveAndDrain")
-	if len(api) != 5 || len(legacy) < 3 || len(drain) != 5 {
+	if len(api) != 5 || len(legacy) < 3 || len(drain) != 6 {
 		t.Fatalf("scenario broken: workflowapi.New takes %v, NewHandlerWithRuns takes %v and serveAndDrain takes %v", api, legacy, drain)
 	}
 	if api[2] == "" || drain[3] != api[2] || legacy[2] != api[2] {
@@ -183,5 +179,12 @@ func TestRunPricesTheAffordabilityReportAtTheConfiguredModelTimeout(t *testing.T
 	args := callArguments(t, runFunc(t), "ports", "Affordability")
 	if len(args) != 4 || args[3] != "limits.ModelTimeout" {
 		t.Fatalf("ports.Affordability takes %v: the boot report would price a client bound that is not in force", args)
+	}
+}
+
+func TestRunDrainsAtShutdownWithTheConfiguredGrace(t *testing.T) {
+	drain := argumentNames(t, runFunc(t), "", "serveAndDrain")
+	if len(drain) != 6 || drain[5] != "limits.ShutdownGrace" {
+		t.Fatalf("serveAndDrain takes %v: a configured shutdown grace would never reach the servers", drain)
 	}
 }

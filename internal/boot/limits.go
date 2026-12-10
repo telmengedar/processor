@@ -7,19 +7,21 @@ import (
 )
 
 const (
-	envRunBound     = "PROCESSOR_RUN_BOUND"
-	envModelTimeout = "PROCESSOR_MODEL_TIMEOUT"
-	envContextBytes = "PROCESSOR_CONTEXT_BYTES"
+	envRunBound      = "PROCESSOR_RUN_BOUND"
+	envModelTimeout  = "PROCESSOR_MODEL_TIMEOUT"
+	envContextBytes  = "PROCESSOR_CONTEXT_BYTES"
+	envShutdownGrace = "PROCESSOR_SHUTDOWN_GRACE"
 )
 
 // LimitsConfig is the deployment's override of the engine's fixed bounds; a zero member leaves that bound at the product's own.
 type LimitsConfig struct {
-	RunBound     time.Duration
-	ModelTimeout time.Duration
-	ContextBytes int
+	RunBound      time.Duration
+	ModelTimeout  time.Duration
+	ContextBytes  int
+	ShutdownGrace time.Duration
 }
 
-// LoadLimits returns the deployment's overrides of the run deadline, the model-call timeout and the judgement context ceiling; a variable that is set but empty, unparsable or not positive is a startup error.
+// LoadLimits returns the deployment's overrides of the run deadline, the model-call timeout, the judgement context ceiling and the shutdown drain grace; a variable that is set but empty, unparsable or not positive is a startup error.
 func LoadLimits() (LimitsConfig, error) {
 	return loadLimits(lookupEnv)
 }
@@ -40,7 +42,12 @@ func loadLimits(lookup lookupFunc) (LimitsConfig, error) {
 		return LimitsConfig{}, err
 	}
 
-	return LimitsConfig{RunBound: runBound, ModelTimeout: modelTimeout, ContextBytes: contextBytes}, nil
+	shutdownGrace, err := positiveDurationEnv(lookup, envShutdownGrace)
+	if err != nil {
+		return LimitsConfig{}, err
+	}
+
+	return LimitsConfig{RunBound: runBound, ModelTimeout: modelTimeout, ContextBytes: contextBytes, ShutdownGrace: shutdownGrace}, nil
 }
 
 func positiveDurationEnv(lookup lookupFunc, key string) (time.Duration, error) {

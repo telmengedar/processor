@@ -37,29 +37,23 @@ func TestEveryRunErrorCodeMapsToItsStatus(t *testing.T) {
 	}
 }
 
-func TestAnEngineWithoutARunBoundIsGivenTenMinutes(t *testing.T) {
-	t.Parallel()
-
-	if got := boundOf(&process.Engine{}); got != 10*time.Minute {
-		t.Fatalf("the run bound of an engine with no override = %v, want 10m", got)
-	}
-}
-
-func TestAnEngineRunBoundReplacesTheDefault(t *testing.T) {
-	t.Parallel()
-
-	if got := boundOf(&process.Engine{RunBound: time.Hour}); got != time.Hour {
-		t.Fatalf("the run bound of an engine configured for 1h = %v", got)
-	}
-}
-
 type deadlineGraph struct {
 	deadline time.Time
 	seen     bool
+	reached  chan struct{}
+	hold     bool
+	ctxErr   error
 }
 
 func (g *deadlineGraph) FindNodes(ctx context.Context, _, _ string) ([]loop.Anchor, error) {
 	g.deadline, g.seen = ctx.Deadline()
+	if g.reached != nil {
+		close(g.reached)
+	}
+	if g.hold {
+		<-ctx.Done()
+		g.ctxErr = ctx.Err()
+	}
 	return nil, errors.New("stop")
 }
 
@@ -75,28 +69,91 @@ func (g *deadlineGraph) Links(context.Context, int64) ([]process.Edge, error) {
 	return nil, errors.New("unexpected")
 }
 
-func TestRunGivesTheEngineItsBoundAsTheDeadlineTheRunIsCutAt(t *testing.T) {
+var runRequest = process.Request{Process: "p", Arguments: map[string]any{}}
+
+func TestARunOnAnEngineWithoutARunBoundCarriesNoDeadline(t *testing.T) {
 	t.Parallel()
 
-	cases := []struct {
-		name     string
-		bound    time.Duration
-		wantOver time.Duration
-		wantTo   time.Duration
-	}{
-		{"default", 0, 9 * time.Minute, 10 * time.Minute},
-		{"configured", time.Hour, 59 * time.Minute, time.Hour},
-	}
-	for _, tc := range cases {
-		graph := &deadlineGraph{}
-		Run(context.Background(), &process.Engine{Graph: graph, RunBound: tc.bound}, process.Request{Process: "p", Arguments: map[string]any{}})
+	graph := &deadlineGraph{reached: make(chan struct{})}
+	Run(context.Background(), &process.Engine{Graph: graph}, runRequest)
 
-		if !graph.seen {
-			t.Fatalf("%s: the run never reached the graph, so its deadline was not observed", tc.name)
-		}
-		remaining := time.Until(graph.deadline)
-		if remaining <= tc.wantOver || remaining > tc.wantTo {
-			t.Fatalf("%s: the run was cut at %v from now, want within (%v, %v]", tc.name, remaining, tc.wantOver, tc.wantTo)
-		}
+	select {
+	case <-graph.reached:
+	default:
+		t.Fatal("the run never reached the graph, so its deadline was not observed")
+	}
+	if graph.seen {
+		t.Fatalf("the run carries a deadline %v from now, want none from the product", time.Until(graph.deadline))
+	}
+}
+
+func TestARunOnAnEngineWithARunBoundIsCutAtIt(t *testing.T) {
+	t.Parallel()
+
+	graph := &deadlineGraph{reached: make(chan struct{})}
+	Run(context.Background(), &process.Engine{Graph: graph, RunBound: time.Hour}, runRequest)
+
+	select {
+	case <-graph.reached:
+	default:
+		t.Fatal("the run never reached the graph, so its deadline was not observed")
+	}
+	if remaining := time.Until(graph.deadline); !graph.seen || remaining <= 59*time.Minute || remaining > time.Hour {
+		t.Fatalf("the run was cut at %v from now (deadline carried: %t), want within (59m, 1h]", remaining, graph.seen)
+	}
+}
+
+func TestAClientDisconnectCancelsTheRunInTheStepInFlight(t *testing.T) {
+	t.Parallel()
+
+	graph := &deadlineGraph{reached: make(chan struct{}), hold: true}
+	parent, disconnect := context.WithCancel(context.Background())
+	answered := make(chan process.Response, 1)
+	go func() { answered <- Run(parent, &process.Engine{Graph: graph}, runRequest) }()
+
+	<-graph.reached
+	disconnect()
+	response := <-answered
+
+	if !errors.Is(graph.ctxErr, context.Canceled) {
+		t.Fatalf("the step in flight saw context error %v, want it cancelled by the disconnect", graph.ctxErr)
+	}
+	if response.Error == nil || response.Error.Code == "shutdown" {
+		t.Fatalf("a disconnected run answered %+v, want an error other than shutdown", response.Error)
+	}
+}
+
+func TestARunInFlightWhenTheDrainGraceExpiresAnswersShutdown(t *testing.T) {
+	t.Parallel()
+
+	graph := &deadlineGraph{reached: make(chan struct{}), hold: true}
+	parent, cancel := context.WithCancelCause(context.Background())
+	answered := make(chan process.Response, 1)
+	go func() { answered <- Run(parent, &process.Engine{Graph: graph}, runRequest) }()
+
+	<-graph.reached
+	cancel(ErrShutdown)
+	response := <-answered
+
+	if response.Error == nil || response.Error.Code != "shutdown" {
+		t.Fatalf("a run cut by shutdown answered %+v, want the shutdown error", response.Error)
+	}
+	if got := Status(response); got != http.StatusServiceUnavailable {
+		t.Fatalf("a run cut by shutdown answers %d, want %d", got, http.StatusServiceUnavailable)
+	}
+}
+
+func TestARunThatCompletedIsNotRelabelledShutdownWhenTheGraceExpiredAroundIt(t *testing.T) {
+	t.Parallel()
+
+	parent, cancel := context.WithCancelCause(context.Background())
+	cancel(ErrShutdown)
+	if context.Cause(parent) != ErrShutdown {
+		t.Fatal("scenario broken: the parent does not carry the shutdown cause")
+	}
+
+	completed := process.Response{Status: "completed"}
+	if got := answerShutdown(parent, completed); got.Error != nil || got.Status != "completed" {
+		t.Fatalf("a completed run answered %+v under a shutdown cause, want it untouched", got)
 	}
 }

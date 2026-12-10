@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/telmengedar/processor/internal/process"
+	"github.com/telmengedar/processor/internal/server"
+	"github.com/telmengedar/processor/internal/server/runhttp"
 	"github.com/telmengedar/processor/internal/workflow"
 )
 
@@ -139,7 +142,7 @@ func TestALANBindFailureIsLoggedAndLoopbackKeepsServing(t *testing.T) {
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveAndDrain(ctx, endpoint{main, mux}, nil, nil, logger) }()
+	go func() { done <- serveAndDrain(ctx, endpoint{main, mux}, nil, nil, logger, 0) }()
 	response, err := bounded.Get("http://" + main.Addr().String() + "/health")
 	if err != nil || response.StatusCode != http.StatusOK {
 		t.Fatalf("loopback /health: %v %v", response, err)
@@ -159,7 +162,7 @@ func TestBothListenersServeAndOneSignalStopsBoth(t *testing.T) {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(text)) })
 	}
 	go func() {
-		done <- serveAndDrain(ctx, endpoint{main, answer("main")}, &endpoint{lan, answer("lan")}, nil, quietLogger())
+		done <- serveAndDrain(ctx, endpoint{main, answer("main")}, &endpoint{lan, answer("lan")}, nil, quietLogger(), 0)
 	}()
 	for listener, want := range map[net.Listener]string{main: "main", lan: "lan"} {
 		response, err := bounded.Get("http://" + listener.Addr().String() + "/")
@@ -199,7 +202,7 @@ func TestARunInFlightOnTheLANListenerIsDrainedAndRecordedAtShutdown(t *testing.T
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serveAndDrain(ctx, endpoint{main, http.NewServeMux()}, &endpoint{lan, lanHandler}, runs, quietLogger())
+		done <- serveAndDrain(ctx, endpoint{main, http.NewServeMux()}, &endpoint{lan, lanHandler}, runs, quietLogger(), 0)
 	}()
 
 	answered := make(chan int, 1)
@@ -273,4 +276,60 @@ func TestRunFeedsTheLANListenerFromTheLANCompositionOnly(t *testing.T) {
 	if disabled != nil {
 		t.Error("a LAN endpoint was wired although the LAN listener is disabled")
 	}
+}
+
+func TestTheShutdownGraceMayBeUnsetOrRaisedButNotSetBelowWhatALegacyRunNeeds(t *testing.T) {
+	for _, ok := range []time.Duration{0, server.MinShutdownGrace, 2 * time.Hour} {
+		if err := checkShutdownGrace(ok); err != nil {
+			t.Errorf("a grace of %v was refused: %v", ok, err)
+		}
+	}
+	err := checkShutdownGrace(server.MinShutdownGrace - time.Second)
+	if err == nil || !strings.Contains(err.Error(), "PROCESSOR_SHUTDOWN_GRACE") || !strings.Contains(err.Error(), server.MinShutdownGrace.String()) {
+		t.Fatalf("a grace one second under the floor gave %v, want an error naming the variable and the minimum", err)
+	}
+}
+
+func TestTheConfiguredGraceReachesTheDrainOfEachListener(t *testing.T) {
+	main, lan := listenLoopback(t), listenLoopback(t)
+	started := make(chan struct{}, 2)
+	causes := map[string]chan error{"main": make(chan error, 1), "lan": make(chan error, 1)}
+	holding := func(name string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			started <- struct{}{}
+			<-r.Context().Done()
+			causes[name] <- context.Cause(r.Context())
+		})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- serveAndDrain(ctx, endpoint{main, holding("main")}, &endpoint{lan, holding("lan")}, nil, quietLogger(), 50*time.Millisecond)
+	}()
+	for _, listener := range []net.Listener{main, lan} {
+		go func() {
+			if response, err := bounded.Get("http://" + listener.Addr().String() + "/"); err == nil {
+				response.Body.Close()
+			}
+		}()
+	}
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("a run was not in flight on each listener, so no drain was observed")
+		}
+	}
+	cancel()
+	for name, cause := range causes {
+		select {
+		case got := <-cause:
+			if !errors.Is(got, runhttp.ErrShutdown) {
+				t.Errorf("the %s listener cancelled its run with %v, want the shutdown cause", name, got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("the %s listener never cancelled its run: the configured grace did not reach its drain", name)
+		}
+	}
+	<-done
 }

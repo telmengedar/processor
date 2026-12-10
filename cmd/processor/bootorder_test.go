@@ -17,6 +17,7 @@ func TestConfigurationErrorsFailBeforeTheServiceTakesItsPort(t *testing.T) {
 		{"non-positive workflow root", map[string]string{"PROCESSOR_WORKFLOW_ROOT": "0"}, "PROCESSOR_WORKFLOW_ROOT"},
 		{"unparsable run bound", map[string]string{"PROCESSOR_RUN_BOUND": "soon"}, "PROCESSOR_RUN_BOUND"},
 		{"non-positive model timeout", map[string]string{"PROCESSOR_MODEL_TIMEOUT": "0s"}, "PROCESSOR_MODEL_TIMEOUT"},
+		{"shutdown grace below the legacy floor", map[string]string{"PROCESSOR_SHUTDOWN_GRACE": "10m"}, "PROCESSOR_SHUTDOWN_GRACE"},
 		{"empty context bytes", map[string]string{"PROCESSOR_CONTEXT_BYTES": ""}, "PROCESSOR_CONTEXT_BYTES"},
 		{"operator profile without credential", map[string]string{"PROCESSOR_OPERATOR_PROFILE": "{}"}, "operator configuration unavailable"},
 	}

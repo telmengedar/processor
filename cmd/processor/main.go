@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -84,6 +85,11 @@ func run(human io.Writer) int {
 
 	limits, err := boot.LoadLimits()
 	if err != nil {
+		logger.Error("boot configuration", "error", err)
+		return 1
+	}
+
+	if err := checkShutdownGrace(limits.ShutdownGrace); err != nil {
 		logger.Error("boot configuration", "error", err)
 		return 1
 	}
@@ -192,12 +198,19 @@ func run(human io.Writer) int {
 	}
 	workflowRoutes := workflowapi.New(workflowToken, reader, runs, loops, engine)
 	main, lan := wireEndpoints(ln, lanAddr, lanEnabled, workflowRoutes, server.NewHandlerWithRuns(ctx, turn, runs, engine), logger)
-	if serveErr := serveAndDrain(ctx, main, lan, runs, logger); serveErr != nil {
+	if serveErr := serveAndDrain(ctx, main, lan, runs, logger, limits.ShutdownGrace); serveErr != nil {
 		logger.Error("serve", "error", serveErr)
 		return 1
 	}
 
 	return 0
+}
+
+func checkShutdownGrace(grace time.Duration) error {
+	if grace != 0 && grace < server.MinShutdownGrace {
+		return fmt.Errorf("PROCESSOR_SHUTDOWN_GRACE is %s, below the %s a legacy run and its write-back need; raise it or leave it unset", grace, server.MinShutdownGrace)
+	}
+	return nil
 }
 
 func wireEndpoints(ln net.Listener, lanAddr string, lanEnabled bool, workflowRoutes, legacy http.Handler, logger *slog.Logger) (endpoint, *endpoint) {
@@ -238,7 +251,7 @@ func listenLAN(addr string, handler http.Handler, logger *slog.Logger) *endpoint
 	return &endpoint{ln, handler}
 }
 
-func serveAndDrain(ctx context.Context, main endpoint, lan *endpoint, runs *workflow.Runs, logger *slog.Logger) error {
+func serveAndDrain(ctx context.Context, main endpoint, lan *endpoint, runs *workflow.Runs, logger *slog.Logger, grace time.Duration) error {
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
 
@@ -247,13 +260,13 @@ func serveAndDrain(ctx context.Context, main endpoint, lan *endpoint, runs *work
 		lanDone = make(chan struct{})
 		go func() {
 			defer close(lanDone)
-			if err := server.Serve(serveCtx, lan.ln, lan.handler, logger); err != nil {
+			if err := server.Serve(serveCtx, lan.ln, lan.handler, logger, grace); err != nil {
 				logger.Error("lan serve", "error", err)
 			}
 		}()
 	}
 
-	err := server.Serve(serveCtx, main.ln, main.handler, logger)
+	err := server.Serve(serveCtx, main.ln, main.handler, logger, grace)
 	stopServing()
 	if lanDone != nil {
 		<-lanDone
