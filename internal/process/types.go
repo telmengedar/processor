@@ -67,7 +67,26 @@ type ContextItem struct {
 	ToolResult bool   `json:"toolResult,omitempty"`
 }
 
+type RetryPolicy struct {
+	Attempts         int                 `json:"attempts"`
+	Temperature      *float64            `json:"temperature,omitempty"`
+	FrequencyPenalty *float64            `json:"frequencyPenalty,omitempty"`
+	Thinking         completion.Thinking `json:"thinking,omitzero"`
+}
+
+type Attempt struct {
+	Temperature      *float64            `json:"temperature,omitempty"`
+	FrequencyPenalty *float64            `json:"frequencyPenalty,omitempty"`
+	Thinking         completion.Thinking `json:"thinking,omitzero"`
+	Usage            *loop.Usage         `json:"usage,omitempty"`
+	FinishReason     string              `json:"finishReason,omitempty"`
+	ReasoningBytes   *int                `json:"reasoningBytes,omitempty"`
+	Outcome          string              `json:"outcome"`
+	ReasoningRepeat  *Repeat             `json:"reasoningRepeat,omitempty"`
+}
+
 type Step struct {
+	NoAnswerRetry    *RetryPolicy        `json:"noAnswerRetry,omitempty"`
 	Version          int                 `json:"version"`
 	Thinking         completion.Thinking `json:"thinking,omitzero"`
 	Model            completion.ModelID  `json:"model,omitempty"`
@@ -142,33 +161,35 @@ type Admission struct {
 }
 
 type Trace struct {
-	Script           []ScriptPhase   `json:"script,omitempty"`
-	Exception        bool            `json:"exception,omitempty"`
-	Ordinal          int             `json:"ordinal"`
-	StepID           int64           `json:"stepId"`
-	Key              string          `json:"key"`
-	Kind             string          `json:"kind"`
-	Hash             string          `json:"hash"`
-	InputHash        string          `json:"inputHash"`
-	Context          []Admission     `json:"context"`
-	Offered          []int64         `json:"offered"`
-	Outcome          string          `json:"outcome"`
-	Error            *Error          `json:"error,omitempty"`
-	Edge             *Edge           `json:"edge,omitempty"`
-	Usage            *loop.Usage     `json:"usage,omitempty"`
-	FinishReason     string          `json:"finishReason,omitempty"`
-	ReasoningBytes   *int            `json:"reasoningBytes,omitempty"`
-	Temperature      *float64        `json:"temperature,omitempty"`
-	ReasoningRepeat  *Repeat         `json:"reasoningRepeat,omitempty"`
-	Provider         *loop.Provider  `json:"provider,omitempty"`
-	Model            string          `json:"model,omitempty"`
-	ModelSource      string          `json:"modelSource,omitempty"`
-	ElapsedMS        int64           `json:"elapsedMs"`
-	TemplateHash     string          `json:"templateHash,omitempty"`
-	TransportHash    string          `json:"transportHash,omitempty"`
-	Receipts         []MemoryReceipt `json:"receipts,omitempty"`
-	Repair           *MemoryResult   `json:"repair,omitempty"`
-	FrequencyPenalty *float64        `json:"frequencyPenalty,omitempty"`
+	Attempts         []Attempt           `json:"attempts,omitempty"`
+	Thinking         completion.Thinking `json:"thinking,omitzero"`
+	Script           []ScriptPhase       `json:"script,omitempty"`
+	Exception        bool                `json:"exception,omitempty"`
+	Ordinal          int                 `json:"ordinal"`
+	StepID           int64               `json:"stepId"`
+	Key              string              `json:"key"`
+	Kind             string              `json:"kind"`
+	Hash             string              `json:"hash"`
+	InputHash        string              `json:"inputHash"`
+	Context          []Admission         `json:"context"`
+	Offered          []int64             `json:"offered"`
+	Outcome          string              `json:"outcome"`
+	Error            *Error              `json:"error,omitempty"`
+	Edge             *Edge               `json:"edge,omitempty"`
+	Usage            *loop.Usage         `json:"usage,omitempty"`
+	FinishReason     string              `json:"finishReason,omitempty"`
+	ReasoningBytes   *int                `json:"reasoningBytes,omitempty"`
+	Temperature      *float64            `json:"temperature,omitempty"`
+	ReasoningRepeat  *Repeat             `json:"reasoningRepeat,omitempty"`
+	Provider         *loop.Provider      `json:"provider,omitempty"`
+	Model            string              `json:"model,omitempty"`
+	ModelSource      string              `json:"modelSource,omitempty"`
+	ElapsedMS        int64               `json:"elapsedMs"`
+	TemplateHash     string              `json:"templateHash,omitempty"`
+	TransportHash    string              `json:"transportHash,omitempty"`
+	Receipts         []MemoryReceipt     `json:"receipts,omitempty"`
+	Repair           *MemoryResult       `json:"repair,omitempty"`
+	FrequencyPenalty *float64            `json:"frequencyPenalty,omitempty"`
 }
 
 type MemoryTarget struct {

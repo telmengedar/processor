@@ -96,7 +96,7 @@ func TestStepKindFieldRulesMatchTheLoader(t *testing.T) {
 	samples := map[string]any{
 		"tool": ref("pick"), "tools": []any{ref("pick")}, "prompt": "p", "output": map[string]any{"reply": "x"}, "input": map[string]any{},
 		"context": []any{map[string]any{"key": "c", "value": "x", "required": false}}, "exports": map[string]any{"x": "y"},
-		"model": "fixture-model", "thinking": completion.NamedThinking("medium"), "temperature": 0.3, "frequencyPenalty": 0.3,
+		"model": "fixture-model", "thinking": completion.NamedThinking("medium"), "temperature": 0.3, "frequencyPenalty": 0.3, "noAnswerRetry": map[string]any{"attempts": 1, "thinking": "medium"},
 	}
 	catalogue := workflow.NewCatalogue()
 	for _, version := range []int{1, 2} {

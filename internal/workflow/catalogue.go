@@ -63,7 +63,7 @@ type Catalogue struct {
 // NewCatalogue builds the catalogue from the engine's constants and builtin definitions.
 func NewCatalogue() Catalogue {
 	v1Only := []string{"model", "thinking", "exports"}
-	sampling := []string{"temperature", "frequencyPenalty"}
+	sampling := []string{"temperature", "frequencyPenalty", "noAnswerRetry"}
 	stepKinds := map[string][]StepKind{
 		"1": {
 			{Kind: "action", Required: []string{"tool"}, Forbidden: append(append([]string{"prompt", "output", "tools", "context"}, v1Only...), sampling...)},
@@ -71,10 +71,10 @@ func NewCatalogue() Catalogue {
 			{Kind: "return", Required: []string{"output"}, Forbidden: append(append([]string{"tool", "prompt", "tools", "input", "context"}, v1Only...), sampling...)},
 		},
 		"2": {
-			{Kind: "code", Required: []string{"input"}, Forbidden: []string{"tool", "prompt", "tools", "context", "output", "model", "thinking", "temperature", "frequencyPenalty"}},
-			{Kind: "action", Required: []string{}, Forbidden: []string{"tool", "prompt", "tools", "context", "output", "model", "thinking", "temperature", "frequencyPenalty"}},
+			{Kind: "code", Required: []string{"input"}, Forbidden: []string{"tool", "prompt", "tools", "context", "output", "model", "thinking", "temperature", "frequencyPenalty", "noAnswerRetry"}},
+			{Kind: "action", Required: []string{}, Forbidden: []string{"tool", "prompt", "tools", "context", "output", "model", "thinking", "temperature", "frequencyPenalty", "noAnswerRetry"}},
 			{Kind: "judgement", Required: []string{}, Forbidden: []string{"tool", "prompt", "tools", "output"}},
-			{Kind: "return", Required: []string{"output"}, Forbidden: []string{"tool", "prompt", "tools", "input", "context", "exports", "model", "thinking", "temperature", "frequencyPenalty"}},
+			{Kind: "return", Required: []string{"output"}, Forbidden: []string{"tool", "prompt", "tools", "input", "context", "exports", "model", "thinking", "temperature", "frequencyPenalty", "noAnswerRetry"}},
 		},
 	}
 	for _, kinds := range stepKinds {

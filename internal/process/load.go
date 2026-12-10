@@ -185,6 +185,19 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 					field := canonicalField[Step](key)
 					return nil, refuse(field+" must be a finite number", field)
 				}
+				if !strings.EqualFold(key, "noAnswerRetry") {
+					continue
+				}
+				var policy map[string]json.RawMessage
+				_ = json.Unmarshal(raw, &policy)
+				if policy == nil {
+					return nil, refuse("noAnswerRetry must be an object", "noAnswerRetry")
+				}
+				for name, value := range policy {
+					if (strings.EqualFold(name, "temperature") || strings.EqualFold(name, "frequencyPenalty")) && strings.TrimSpace(string(value)) == "null" {
+						return nil, refuse("noAnswerRetry."+name+" must be a finite number", "noAnswerRetry")
+					}
+				}
 			}
 			s.Steps[member.ID] = step
 		case "process-tool":
@@ -353,6 +366,26 @@ func validateSampling(step Step) error {
 }
 
 func validateStep(step Step, s *Snapshot, keys map[string]bool) error {
+	if retry := step.NoAnswerRetry; retry != nil {
+		var reason string
+		switch {
+		case step.Kind != "judgement":
+			reason = "noAnswerRetry requires a judgement"
+		case retry.Attempts <= 0:
+			reason = "noAnswerRetry.attempts must be a positive integer"
+		case retry.Temperature == nil && retry.FrequencyPenalty == nil && retry.Thinking.IsZero():
+			reason = "noAnswerRetry requires at least one sampling or thinking override"
+		case retry.Temperature != nil && *retry.Temperature < 0:
+			reason = "noAnswerRetry.temperature must be at least 0"
+		}
+		if reason != "" {
+			return inField("noAnswerRetry", fmt.Errorf("%s", reason))
+		}
+		if err := retry.Thinking.Validate(); err != nil {
+			return inField("noAnswerRetry", err)
+		}
+	}
+
 	if err := validateSampling(step); err != nil {
 		return err
 	}

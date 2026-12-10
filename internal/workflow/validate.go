@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 
+	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/process"
 )
 
@@ -224,8 +226,13 @@ func warnings(b process.Blueprint, catalogue Catalogue) []Finding {
 				found = append(found, Finding{Symbol: node.Symbol, Code: "effectful", Message: builtin.Name + " writes to the graph when the process runs" + memoryTarget(tool, moved, b.Nodes)})
 			}
 		case "process-step":
-			if step, ok := process.DraftStep(node.Body); ok && step.Model != "" {
-				found = append(found, Finding{Symbol: node.Symbol, Code: "model_unverified", Message: "validation does not check that the provider offers the named model"})
+			if step, ok := process.DraftStep(node.Body); ok {
+				if step.Model != "" {
+					found = append(found, Finding{Symbol: node.Symbol, Code: "model_unverified", Message: "validation does not check that the provider offers the named model"})
+				}
+				if greedyRetry(step) {
+					found = append(found, Finding{Symbol: node.Symbol, Code: "greedy_retry", Message: "noAnswerRetry repeats the same sampling at temperature 0; when the step temperature is omitted this depends on the deployment default"})
+				}
 			}
 		}
 	}
@@ -271,4 +278,23 @@ func isSet(value any) bool {
 		return len(v) > 0
 	}
 	return true
+}
+
+func greedyRetry(step process.Step) bool {
+	retry := step.NoAnswerRetry
+	if retry == nil {
+		return false
+	}
+	temperature := step.Temperature
+	if retry.Temperature != nil {
+		temperature = retry.Temperature
+	}
+	if temperature == nil || *temperature != 0 || step.Temperature != nil && *step.Temperature != 0 {
+		return false
+	}
+	thinking := step.Thinking
+	if thinking.IsZero() {
+		thinking = completion.BoolThinking(false)
+	}
+	return (retry.FrequencyPenalty == nil || reflect.DeepEqual(retry.FrequencyPenalty, step.FrequencyPenalty)) && (retry.Thinking.IsZero() || retry.Thinking == thinking)
 }

@@ -104,6 +104,10 @@ func TestOllamaCompleteThinkingCapabilities(t *testing.T) {
 			if err != nil || result.Text != "ok" || !reflect.DeepEqual(paths, wantPaths) {
 				t.Fatalf("completion err=%v result=%+v paths=%v", err, result, paths)
 			}
+			reported, marshalErr := json.Marshal(result.Thinking)
+			if marshalErr != nil || result.Thinking.IsZero() || string(reported) != tc.think {
+				t.Fatalf("reported thinking %s differs from wire %s: %v", reported, tc.think, marshalErr)
+			}
 			wantMessages, _ := json.Marshal(messages)
 			if string(chat["think"]) != tc.think || string(chat["model"]) != `"configured-model"` || string(chat["stream"]) != "false" || string(chat["messages"]) != string(wantMessages) || string(chat["options"]) != `{"num_predict":42,"temperature":0.2}` || chat["tools"] != nil {
 				t.Fatalf("wire changed: %v", chat)

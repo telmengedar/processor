@@ -247,30 +247,73 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					err = failure("model_unavailable", "process model is unavailable")
 					break
 				}
-				if e.scope != nil {
-					if err = e.scope.charge(ctx, "model"); err != nil {
+				call := completion.Request{Messages: messages, Tools: tools, Thinking: step.Thinking, Temperature: step.Temperature, FrequencyPenalty: step.FrequencyPenalty}
+				var attempts []Attempt
+				for attempt := 0; ; attempt++ {
+					if ctx.Err() != nil {
+						err = failure("process_cancelled", "process deadline or cancellation reached")
 						break
 					}
-				}
-				calls++
-				var result completion.Result
-				result, err = model.Complete(ctx, completion.Request{Messages: messages, Tools: tools, Thinking: step.Thinking, Temperature: step.Temperature, FrequencyPenalty: step.FrequencyPenalty})
-				if err != nil {
-					err = failure("model_unavailable", "step completion failed")
-					break
-				}
-				if e.scope != nil && result.Usage != nil {
-					e.scope.budget.InTokens += result.Usage.InTokens
-					e.scope.budget.OutTokens += result.Usage.OutTokens
-				}
-				trace.Usage = result.Usage
-				trace.Provider = &result.Provider
-				reasoningBytes := len(result.Reasoning)
-				trace.FinishReason, trace.ReasoningBytes, trace.Temperature = result.FinishReason, &reasoningBytes, result.Temperature
-				trace.FrequencyPenalty = result.FrequencyPenalty
-				value, pending, err = decision(s, step, current, result)
-				if failed, ok := err.(*Error); ok && failed.Code == "no_answer" {
-					trace.ReasoningRepeat = tailRepeat(result.Reasoning)
+					if calls >= maxJudgements {
+						err = failure("judgement_limit", "judgement call bound reached")
+						break
+					}
+					if e.scope != nil {
+						if err = e.scope.charge(ctx, "model"); err != nil {
+							break
+						}
+					}
+					calls++
+					result, callErr := model.Complete(ctx, call)
+					entry := Attempt{Outcome: "model_unavailable"}
+					trace.FinishReason, trace.ReasoningBytes, trace.ReasoningRepeat = "", nil, nil
+					trace.Temperature, trace.FrequencyPenalty, trace.Thinking = nil, nil, completion.Thinking{}
+					trace.Provider = nil
+					if callErr != nil {
+						err = failure("model_unavailable", "step completion failed")
+					} else {
+						if result.Usage != nil {
+							if e.scope != nil {
+								e.scope.budget.InTokens += result.Usage.InTokens
+								e.scope.budget.OutTokens += result.Usage.OutTokens
+							}
+							if trace.Usage == nil {
+								trace.Usage = &loop.Usage{}
+							}
+							trace.Usage.InTokens += result.Usage.InTokens
+							trace.Usage.OutTokens += result.Usage.OutTokens
+						}
+						trace.Provider = &result.Provider
+						reasoningBytes := len(result.Reasoning)
+						trace.FinishReason, trace.ReasoningBytes, trace.Temperature = result.FinishReason, &reasoningBytes, result.Temperature
+						trace.FrequencyPenalty, trace.Thinking = result.FrequencyPenalty, result.Thinking
+						value, pending, err = decision(s, step, current, result)
+						entry = Attempt{Temperature: result.Temperature, FrequencyPenalty: result.FrequencyPenalty, Thinking: result.Thinking, Usage: result.Usage, FinishReason: result.FinishReason, ReasoningBytes: &reasoningBytes, Outcome: "completed"}
+						if err != nil {
+							entry.Outcome = asError(err, "process_failed").Code
+							if entry.Outcome == "no_answer" {
+								trace.ReasoningRepeat = tailRepeat(result.Reasoning)
+								entry.ReasoningRepeat = trace.ReasoningRepeat
+							}
+						}
+					}
+					attempts = append(attempts, entry)
+					if len(attempts) > 1 {
+						trace.Attempts = attempts
+					}
+					retry := step.NoAnswerRetry
+					if entry.Outcome != "no_answer" || retry == nil || attempt >= retry.Attempts {
+						break
+					}
+					if retry.Temperature != nil {
+						call.Temperature = retry.Temperature
+					}
+					if retry.FrequencyPenalty != nil {
+						call.FrequencyPenalty = retry.FrequencyPenalty
+					}
+					if !retry.Thinking.IsZero() {
+						call.Thinking = retry.Thinking
+					}
 				}
 				if e.scope != nil && err == nil {
 					err = e.scope.groundingSelection(current, input, pending)

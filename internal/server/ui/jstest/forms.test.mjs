@@ -105,12 +105,12 @@ test("the allowed fields of every version 2 step kind are the fields any kind na
   const plan = (kind) => stepFieldPlan(catalogue, 2, kind);
   assert.deepEqual([...plan("code").allowed].sort(), ["exports", "input"]);
   assert.deepEqual([...plan("action").allowed].sort(), ["exports", "input"]);
-  assert.deepEqual([...plan("judgement").allowed].sort(), ["context", "exports", "frequencyPenalty", "input", "model", "temperature", "thinking"]);
+  assert.deepEqual([...plan("judgement").allowed].sort(), ["context", "exports", "frequencyPenalty", "input", "model", "noAnswerRetry", "temperature", "thinking"]);
   assert.deepEqual(plan("return").allowed, ["output"]);
   assert.deepEqual(plan("code").required, ["input"]);
   assert.deepEqual(plan("return").required, ["output"]);
   assert.deepEqual(plan("action").required, []);
-  assert.deepEqual([...plan("return").forbidden].sort(), ["context", "exports", "frequencyPenalty", "input", "model", "prompt", "temperature", "thinking", "tool", "tools"]);
+  assert.deepEqual([...plan("return").forbidden].sort(), ["context", "exports", "frequencyPenalty", "input", "model", "noAnswerRetry", "prompt", "temperature", "thinking", "tool", "tools"]);
   for (const kind of kinds) assert.equal(plan(kind).allowed.some((field) => plan(kind).forbidden.includes(field)), false, `${kind}: no field is both allowed and forbidden`);
   assert.deepEqual(stepKindNames(catalogue, 2), kinds);
 });
@@ -760,4 +760,19 @@ test("the clash text after a restore shows the restored field as unchanged", asy
   assert.equal(changed.some((line) => line.includes("theirs")), true, "scenario: the real difference is listed");
   const mine = findAll(env.view, (n) => n.tag === "pre" && (n.getAttribute("aria-label") || "").startsWith("Mine for"))[0];
   assert.deepEqual(Object.keys(JSON.parse(text(mine))), Object.keys(nodeOf(gangolfRevision().blueprint, "assess_situation").body));
+});
+
+test("no-answer retry inherits judgement placement and JSON editing without changing the policy", async () => {
+  const env = await open({ catalogue: served });
+  assert.ok(button(env.view, "Add noAnswerRetry"));
+  button(env.view, "Add noAnswerRetry").click();
+  const policy = { attempts: 1, thinking: "medium" };
+  typeInto(env.view, "nf-noAnswerRetry", JSON.stringify(policy));
+  assert.deepEqual(nodeOf(workingOf(env), "assess_situation").body.noAnswerRetry, policy);
+  choose(env.view, "node-kind", "action");
+  assert.ok(headings(env.view).includes("Not allowed for action"));
+  assert.equal(button(env.view, "Add noAnswerRetry"), undefined);
+  assert.deepEqual(JSON.parse(byId(env.view, "nf-noAnswerRetry").value), policy);
+  choose(env.view, "node-kind", "judgement");
+  assert.deepEqual(nodeOf(workingOf(env), "assess_situation").body.noAnswerRetry, policy);
 });

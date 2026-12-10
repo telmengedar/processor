@@ -32,7 +32,7 @@ func TestCompleteCarriesReasoningFinishReasonAndSentTemperature(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if result.Reasoning != "reasoned at length" || result.FinishReason != "stop" || result.Text != "" {
+		if result.Thinking != completion.BoolThinking(false) || result.Reasoning != "reasoned at length" || result.FinishReason != "stop" || result.Text != "" {
 			t.Errorf("%s: result = %+v", tc.name, result)
 		}
 		if (result.Temperature == nil) != (tc.want == nil) || (tc.want != nil && *result.Temperature != *tc.want) {
