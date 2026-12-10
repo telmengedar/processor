@@ -88,7 +88,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 	if err = json.Unmarshal(raw, &wire); err != nil {
 		return completion.Result{}, fmt.Errorf("decode completion: %w", err)
 	}
-	result := completion.Result{Text: wire.Message.Content, FinishReason: wire.DoneReason, Usage: translateUsage(wire.PromptEvalCount, wire.EvalCount), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatRoute)}}
+	result := completion.Result{Text: wire.Message.Content, Reasoning: wire.Message.Thinking, Temperature: temperature, FinishReason: wire.DoneReason, Usage: translateUsage(wire.PromptEvalCount, wire.EvalCount), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatRoute)}}
 	for i, call := range wire.Message.ToolCalls {
 		id := call.ID
 		if id == "" {

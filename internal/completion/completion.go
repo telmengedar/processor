@@ -39,8 +39,12 @@ type Result struct {
 	Text         string
 	Calls        []Call
 	FinishReason string
-	Usage        *loop.Usage
-	Provider     loop.Provider
+	// Reasoning is the endpoint's reasoning text, carried in memory for the engine to measure.
+	Reasoning string
+	// Temperature is the value the adapter sent, nil when none.
+	Temperature *float64
+	Usage       *loop.Usage
+	Provider    loop.Provider
 }
 
 type Model interface {
