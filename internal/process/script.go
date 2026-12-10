@@ -29,8 +29,8 @@ type scriptReply struct {
 
 func boundedJSON(value any) ([]byte, error) {
 	body, err := json.Marshal(value)
-	if err != nil || len(body) > MaxContextBytes {
-		return nil, failure("context_bound", "script context or result exceeds finite JSON byte bound")
+	if err != nil {
+		return nil, failure("context_bound", "script context or result is not finite JSON")
 	}
 	return body, nil
 }

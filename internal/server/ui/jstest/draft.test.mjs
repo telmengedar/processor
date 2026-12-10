@@ -126,14 +126,13 @@ test("conditions, names and visit limits are read as the loader reads them", () 
   assert.match(parseWhen('{"path":"a"}').error, /"equals"/);
   assert.deepEqual(parseName("reply-2"), { ok: true, name: "reply-2" });
   for (const bad of ["", "2fast", "has space", "dot.ted"]) assert.equal(parseName(bad).ok, false, bad);
-  const limits = { low: 1, high: 32 };
+  const limits = { low: 1 };
   assert.deepEqual(parseMaxVisits("", limits), { ok: true, value: undefined });
   assert.deepEqual(parseMaxVisits("12", limits), { ok: true, value: 12 });
   assert.deepEqual(parseMaxVisits("32", limits), { ok: true, value: 32 });
-  assert.match(parseMaxVisits("33", limits).error, /33 is above the highest allowed value, 32/);
+  assert.deepEqual(parseMaxVisits("100000", limits), { ok: true, value: 100000 });
   assert.match(parseMaxVisits("0", limits).error, /0 is below the lowest allowed value, 1/);
   for (const bad of ["-1", "1.5", "x"]) assert.equal(parseMaxVisits(bad, limits).ok, false, bad);
-  assert.equal(parseMaxVisits("40", { low: 1, high: 64 }).ok, true, "the range is the catalogue's, not a constant");
 });
 
 test("removing a transition row re-keys the pending texts of that step only", () => {

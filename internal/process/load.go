@@ -118,13 +118,21 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 	d := s.Definition
 	var options map[string]json.RawMessage
 	_ = json.Unmarshal([]byte(root.Content), &options)
-	if _, present := options["maxVisits"]; present && d.MaxVisits == 0 {
-		return nil, failure("invalid_definition", "maxVisits must be between 1 and 32")
+	for _, option := range []struct {
+		key   string
+		value int
+	}{{"maxVisits", d.MaxVisits}, {"maxJudgements", d.MaxJudgements}, {"maxDispatches", d.MaxDispatches}} {
+		if _, present := options[option.key]; present && option.value == 0 || option.value < 0 {
+			return nil, failure("invalid_definition", option.key+" must be a positive integer")
+		}
+		if option.value != 0 && d.Version != 2 {
+			return nil, failure("invalid_definition", "invalid budget options")
+		}
 	}
-	if d.MaxVisits < 0 || d.MaxVisits > MaxVisits || d.Version != 2 && (d.MaxVisits != 0 || d.Exception != 0) {
-		return nil, failure("invalid_definition", "invalid visit options")
+	if d.Version != 2 && d.Exception != 0 {
+		return nil, failure("invalid_definition", "invalid budget options")
 	}
-	if (d.Version != 1 && d.Version != 2) || len(d.Members) == 0 || len(d.Members) > MaxMembers || len(d.Inputs) == 0 || len(d.Outputs) == 0 {
+	if (d.Version != 1 && d.Version != 2) || len(d.Members) == 0 || len(d.Inputs) == 0 || len(d.Outputs) == 0 {
 		return nil, failure("invalid_definition", "unsupported version or declaration bounds")
 	}
 	for _, decls := range []map[string]Declaration{d.Inputs, d.Outputs} {
@@ -236,7 +244,7 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 			pairs[[2]int64{min(edge.Source, edge.Target), max(edge.Source, edge.Target)}] = true
 			total += len(edge.Context)
 		}
-		if len(edges) > MaxTransitions || total > MaxDefinitionBytes {
+		if total > MaxDefinitionBytes {
 			return nil, failure("invalid_definition", "reference bounds exceeded")
 		}
 	}
@@ -268,7 +276,7 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 			edges = append(edges, edge)
 			s.Edges[id] = append(s.Edges[id], edge)
 			total += len(edge.Context)
-			if len(edges) > MaxTransitions || total > MaxDefinitionBytes {
+			if total > MaxDefinitionBytes {
 				return nil, failure("invalid_definition", "transition bounds exceeded")
 			}
 		}

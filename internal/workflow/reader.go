@@ -214,7 +214,7 @@ func (r *Reader) Revision(ctx context.Context, id int64) (Revision, error) {
 
 func (r *Reader) describe(ctx context.Context, revision *Revision, body string) error {
 	var d process.Definition
-	if json.Unmarshal([]byte(body), &d) != nil || len(d.Members) > process.MaxMembers {
+	if json.Unmarshal([]byte(body), &d) != nil {
 		return nil
 	}
 	revision.Version, revision.MaxVisits, revision.Inputs, revision.Outputs = d.Version, d.MaxVisits, d.Inputs, d.Outputs

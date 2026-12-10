@@ -31,15 +31,17 @@ type DraftEdge struct {
 }
 
 type Blueprint struct {
-	MaxVisits int                    `json:"maxVisits,omitempty"`
-	Exception string                 `json:"exception,omitempty"`
-	Version   int                    `json:"version,omitempty"`
-	Name      string                 `json:"name"`
-	Entry     string                 `json:"entry"`
-	Inputs    map[string]Declaration `json:"inputs"`
-	Outputs   map[string]Declaration `json:"outputs"`
-	Nodes     []DraftNode            `json:"nodes"`
-	Edges     []DraftEdge            `json:"edges"`
+	MaxVisits     int                    `json:"maxVisits,omitempty"`
+	MaxJudgements int                    `json:"maxJudgements,omitempty"`
+	MaxDispatches int                    `json:"maxDispatches,omitempty"`
+	Exception     string                 `json:"exception,omitempty"`
+	Version       int                    `json:"version,omitempty"`
+	Name          string                 `json:"name"`
+	Entry         string                 `json:"entry"`
+	Inputs        map[string]Declaration `json:"inputs"`
+	Outputs       map[string]Declaration `json:"outputs"`
+	Nodes         []DraftNode            `json:"nodes"`
+	Edges         []DraftEdge            `json:"edges"`
 }
 
 type Publisher interface {
@@ -124,7 +126,7 @@ func (g *draftGraph) Recall(context.Context, loop.RecallRequest) ([]loop.Candida
 
 func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error) {
 	r := Publication{Members: map[string]int64{}}
-	if b.Name == "" || len(b.Nodes) == 0 || len(b.Nodes) > MaxMembers || len(b.Edges) > MaxTransitions {
+	if b.Name == "" || len(b.Nodes) == 0 {
 		return r, failure("invalid_definition", "invalid import bounds")
 	}
 	symbols := map[string]bool{}
@@ -165,7 +167,7 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 	if version == 0 {
 		version = 1
 	}
-	d := Definition{MaxVisits: b.MaxVisits, Exception: r.Members[b.Exception], Version: version, Entry: r.Members[b.Entry], Inputs: b.Inputs, Outputs: b.Outputs, Members: []Member{}}
+	d := Definition{MaxVisits: b.MaxVisits, MaxJudgements: b.MaxJudgements, MaxDispatches: b.MaxDispatches, Exception: r.Members[b.Exception], Version: version, Entry: r.Members[b.Entry], Inputs: b.Inputs, Outputs: b.Outputs, Members: []Member{}}
 	resolved := &draftGraph{nodes: map[int64]loop.Anchor{r.ProcessID: {ID: r.ProcessID, Type: "process", Name: b.Name}}}
 	for _, node := range b.Nodes {
 		var body any

@@ -208,7 +208,7 @@ func TestWorkflowRoutesServeAValidCredentialAndRefuseUnknownRoutes(t *testing.T)
 	h := workflowHandler(g, workflowToken)
 	response := workflowGet(h, "GET", "/workflow/catalogue", "Bearer "+workflowToken, "")
 	var catalogue workflow.Catalogue
-	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &catalogue) != nil || catalogue.Limits.Members != process.MaxMembers || len(catalogue.BuiltinTools) == 0 || g.calls != 0 {
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &catalogue) != nil || catalogue.Defaults.MaxVisits != process.DefaultMaxVisits || len(catalogue.BuiltinTools) == 0 || g.calls != 0 {
 		t.Fatalf("catalogue: %d %s calls=%d", response.Code, response.Body.String(), g.calls)
 	}
 	for _, route := range []struct{ method, path string }{{"GET", "/workflow/other"}, {"POST", "/workflow/catalogue"}, {"GET", "/workflow/processes/1/extra"}} {

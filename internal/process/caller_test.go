@@ -376,7 +376,7 @@ func TestAskCumulativeLimitsAndFreshChallenges(t *testing.T) {
 		}
 		answered++
 	}
-	if event.Error == nil || event.Error.Code != "dispatch_limit" || answered != 2 || *calls != 6 || event.Usage.Runs != 1 || event.Usage.ModelCalls != 6 || event.Usage.Dispatches != MaxDispatches || event.Usage.Visits < 15 {
+	if event.Error == nil || event.Error.Code != "dispatch_limit" || answered != 2 || *calls != 6 || event.Usage.Runs != 1 || event.Usage.ModelCalls != 6 || event.Usage.Dispatches != DefaultMaxDispatches || event.Usage.Visits < 15 {
 		t.Fatal("answers manufactured a fresh engine allowance", event.Outcome, event.Usage, *calls)
 	}
 

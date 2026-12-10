@@ -13,7 +13,7 @@ const { mapFindings, locationText } = await import("../static/js/findings.js");
 const { gangolfRevision } = await import("./fixtures.mjs");
 
 const served = JSON.parse(readFileSync(fileURLToPath(new URL("./catalogue.json", import.meta.url)), "utf8"));
-const legacy = Object.fromEntries(["stepKinds", "builtinTools", "declarationTypes", "limits"].map((key) => [key, served[key]]));
+const legacy = Object.fromEntries(["stepKinds", "builtinTools", "declarationTypes", "limits", "defaults"].map((key) => [key, served[key]]));
 const text = (node) => node.textContent;
 const byId = (root, id) => findAll(root, (n) => n.getAttribute("id") === id)[0];
 const later = () => new Promise((resolve) => setTimeout(resolve, 5));

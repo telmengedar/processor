@@ -47,7 +47,7 @@ func boundedRun(t *testing.T, rows []loop.Candidate, args map[string]any, graphE
 func TestV2RecallBoundedInputValidationBeforeGraph(t *testing.T) {
 	t.Parallel()
 	for _, raw := range []string{
-		`{"query":"q"}`, `{"query":"q","maxBytes":null}`, `{"query":"q","maxBytes":"256"}`, `{"query":"q","maxBytes":true}`, `{"query":"q","maxBytes":256.1}`, `{"query":"q","maxBytes":1e999999999}`, `{"query":"q","maxBytes":1e-999999999}`, `{"query":"q","maxBytes":256.00000000000000001}`, `{"query":"q","maxBytes":255}`, `{"query":"q","maxBytes":32769}`, `{"query":"q","maxBytes":-1}`, `{"query":"q","maxBytes":256,"unknown":1}`, `{"maxBytes":256}`, `{"query":" ","maxBytes":256}`, `{"query":"q","maxBytes":256,"filter":null}`, `{"query":"q","maxBytes":256,"filter":{}}`, `{"query":"q","maxBytes":256,"filter":{"count":1}}`, `{"query":"q","maxBytes":256,"filter":{"type":[]}}`,
+		`{"query":"q"}`, `{"query":"q","maxBytes":null}`, `{"query":"q","maxBytes":"256"}`, `{"query":"q","maxBytes":true}`, `{"query":"q","maxBytes":256.1}`, `{"query":"q","maxBytes":1e999999999}`, `{"query":"q","maxBytes":1e-999999999}`, `{"query":"q","maxBytes":256.00000000000000001}`, `{"query":"q","maxBytes":255}`, `{"query":"q","maxBytes":-1}`, `{"query":"q","maxBytes":256,"unknown":1}`, `{"maxBytes":256}`, `{"query":" ","maxBytes":256}`, `{"query":"q","maxBytes":256,"filter":null}`, `{"query":"q","maxBytes":256,"filter":{}}`, `{"query":"q","maxBytes":256,"filter":{"count":1}}`, `{"query":"q","maxBytes":256,"filter":{"type":[]}}`,
 	} {
 		t.Run(raw, func(t *testing.T) {
 			var args map[string]any
@@ -62,7 +62,7 @@ func TestV2RecallBoundedInputValidationBeforeGraph(t *testing.T) {
 			}
 		})
 	}
-	for _, value := range []json.Number{"256", "256.0", "2.56e2", "32768"} {
+	for _, value := range []json.Number{"256", "256.0", "2.56e2", "32768", "32769", "1048576", "1e30"} {
 		g, _, out := boundedRun(t, nil, map[string]any{"query": "q", "maxBytes": value}, nil)
 		if out["ok"] != true || g.recalls != 1 {
 			t.Fatalf("valid integral bound rejected: %v", out)
@@ -307,5 +307,17 @@ func TestV2RecallBoundedV1BuiltinRejectedBeforePublication(t *testing.T) {
 	var failure *process.Error
 	if !errors.As(err, &failure) || failure.Code != "invalid_definition" || failure.Message != "bounded recall requires v2" || len(target.nodes) != 1 || target.recalls != 0 || len(target.publications) != 0 || len(target.edges) != 0 {
 		t.Fatalf("bounded v1 builtin was not rejected before effects: err=%v nodes=%d recalls=%d publications=%d edges=%d", err, len(target.nodes), target.recalls, len(target.publications), len(target.edges))
+	}
+}
+
+func TestV2RecallBoundedTakesABudgetAboveThirtyTwoKiB(t *testing.T) {
+	t.Parallel()
+	rows := []loop.Candidate{{ID: 1001, Type: "memory", Content: strings.Repeat("x", 20000)}}
+	for _, budget := range []json.Number{"32769", "65536", "1e30"} {
+		g, _, out := boundedRun(t, rows, map[string]any{"query": "q", "maxBytes": budget}, nil)
+		admission, _ := out["admission"].(map[string]any)
+		if out["ok"] != true || g.recalls != 1 || admission["admitted"] != json.Number("1") {
+			t.Fatalf("budget %s: %v", budget, out)
+		}
 	}
 }

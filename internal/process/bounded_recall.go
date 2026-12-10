@@ -15,14 +15,17 @@ func recallBudget(args map[string]any) (int, error) {
 		}
 	}
 	n, ok := number(args["maxBytes"])
-	if !ok || math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) || n < 256 || n > MaxContextBytes {
-		return 0, failure("tool_input", "maxBytes must be an integer from 256 to 32768")
+	if !ok || math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) || n < 256 {
+		return 0, failure("tool_input", "maxBytes must be an integer of at least 256")
 	}
 	if raw, ok := args["maxBytes"].(json.Number); ok {
 		exact, valid := new(big.Rat).SetString(raw.String())
 		if !valid || !exact.IsInt() {
-			return 0, failure("tool_input", "maxBytes must be an integer from 256 to 32768")
+			return 0, failure("tool_input", "maxBytes must be an integer of at least 256")
 		}
+	}
+	if n >= math.MaxInt {
+		return math.MaxInt, nil
 	}
 	return int(n), nil
 }

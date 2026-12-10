@@ -359,18 +359,16 @@ export function parseName(text) {
 }
 
 /**
- * Reads the text of the maxVisits field: blank removes it, otherwise a whole number within the engine's limits.
+ * Reads the text of the maxVisits field: blank removes it, otherwise a whole number from the lowest allowed value up.
  * @param text The edited text.
- * @param limits The lowest and highest allowed value, as the catalogue publishes them.
+ * @param limits The lowest allowed value.
  * @param limits.low The lowest allowed value.
- * @param limits.high The highest allowed value.
  */
-export function parseMaxVisits(text, { low, high }) {
+export function parseMaxVisits(text, { low }) {
   if (text.trim() === "") return { ok: true, value: undefined };
   const value = Number(text);
-  if (!Number.isInteger(value)) return { ok: false, error: `Enter a whole number from ${low} to ${high}, or leave it blank.` };
-  if (value < low) return { ok: false, error: `${value} is below the lowest allowed value, ${low}. Enter a whole number from ${low} to ${high}, or leave it blank.` };
-  if (value > high) return { ok: false, error: `${value} is above the highest allowed value, ${high}. Enter a whole number from ${low} to ${high}, or leave it blank.` };
+  if (!Number.isInteger(value)) return { ok: false, error: `Enter a whole number of at least ${low}, or leave it blank.` };
+  if (value < low) return { ok: false, error: `${value} is below the lowest allowed value, ${low}. Enter a whole number of at least ${low}, or leave it blank.` };
   return { ok: true, value };
 }
 

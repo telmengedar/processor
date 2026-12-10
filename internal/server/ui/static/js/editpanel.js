@@ -285,7 +285,7 @@ function selectOf(id, options, value, disabled, onchange) {
  * @param options The inputs.
  * @param options.blueprint The working blueprint.
  * @param options.steps The step symbols.
- * @param options.limits The lowest and highest visit limit the engine allows.
+ * @param options.limits The lowest visit limit the engine allows and the default it applies when the field is left out.
  * @param options.invalid The pending texts that are not valid yet, by key.
  * @param options.disabled Whether the controls are held.
  * @param options.onField Called with the field name and a value; for maxVisits the value is the edited text, and the call returns the error text, empty when valid.
@@ -299,6 +299,6 @@ export function processFields({ blueprint, steps, limits, invalid, disabled, onF
     "div",
     { class: "panel process-fields" },
     h("h2", {}, "Process"),
-    h("div", { class: "fields" }, h("label", { for: "entry-step" }, "Entry step"), selectOf("entry-step", steps.map((s) => [s, s]), blueprint.entry, disabled, (value) => onField("entry", value)), h("label", { for: "exception-step" }, "Exception handler"), selectOf("exception-step", [["", "none"], ...steps.map((s) => [s, s])], blueprint.exception || "", disabled, (value) => onField("exception", value)), h("label", { for: "max-visits" }, `Max visits (${limits.low} to ${limits.high})`), max, h("p", { class: "muted field-hint", id: "max-visits-hint" }, `How often one step may run in one run: a whole number from ${limits.low} to ${limits.high}. Leave it blank to leave the field out.`), error),
+    h("div", { class: "fields" }, h("label", { for: "entry-step" }, "Entry step"), selectOf("entry-step", steps.map((s) => [s, s]), blueprint.entry, disabled, (value) => onField("entry", value)), h("label", { for: "exception-step" }, "Exception handler"), selectOf("exception-step", [["", "none"], ...steps.map((s) => [s, s])], blueprint.exception || "", disabled, (value) => onField("exception", value)), h("label", { for: "max-visits" }, `Max visits (at least ${limits.low})`), max, h("p", { class: "muted field-hint", id: "max-visits-hint" }, `How often one step may run in one run: a whole number of at least ${limits.low}. Leave it blank to leave the field out; the engine then allows ${limits.byDefault}.`), error),
   );
 }

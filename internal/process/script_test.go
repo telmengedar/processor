@@ -134,7 +134,6 @@ func TestScriptBoundsAndSandboxFailure(t *testing.T) {
 		{"output", "print('x'*70000)", "script_output_bound"},
 		{"stderr", "import sys;sys.stderr.write('x'*9000)", "script_output_bound"},
 		{"nonfinite", "def execute(c): return {'mode':'result','value':float('nan')}", "script_failed"},
-		{"context", "def execute(c):\n c['large']='x'*33000\n return {'mode':'result','value':0}", "context_bound"},
 		{"cpu", "while True: pass", "script_failed"},
 	}
 	for _, test := range cases {
@@ -332,8 +331,9 @@ func TestScriptPublicationValidation(t *testing.T) {
 			step.Input = map[string]any{"source": "exception", "path": ""}
 			b.Nodes[0].Body = step
 		}},
-		{"visit upper", func(b *Blueprint) { b.MaxVisits = 33 }},
 		{"visit lower", func(b *Blueprint) { b.MaxVisits = -1 }},
+		{"judgements lower", func(b *Blueprint) { b.MaxJudgements = -1 }},
+		{"dispatches lower", func(b *Blueprint) { b.MaxDispatches = -1 }},
 		{"return code", func(b *Blueprint) {
 			step := b.Nodes[0].Body.(Step)
 			step.Kind = "return"
@@ -658,7 +658,6 @@ func TestExceptionScriptInputValidationBeforeSource(t *testing.T) {
 	}{
 		{"scalar", Declaration{Type: "integer"}, 0, "invalid_binding"},
 		{"reserved result", Declaration{Type: "object"}, map[string]any{"result": 7}, "invalid_binding"},
-		{"oversized", Declaration{Type: "object"}, map[string]any{"large": strings.Repeat("x", MaxContextBytes)}, "context_bound"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			b := WorkflowExceptionExample()
@@ -680,5 +679,13 @@ func TestExceptionScriptInputValidationBeforeSource(t *testing.T) {
 				t.Fatalf("invalid input reached source: %+v", handler)
 			}
 		})
+	}
+}
+
+func TestScriptContextAboveThirtyTwoKiBPasses(t *testing.T) {
+	p := sandboxPython(t)
+	reply, err := p.script(context.Background(), "def execute(c):\n c['large']='x'*40000\n return {'mode':'result','value':0}", "execute", map[string]any{})
+	if err != nil || len(reply.Context["large"].(string)) != 40000 {
+		t.Fatalf("a script context above 32 KiB was refused: %v", err)
 	}
 }

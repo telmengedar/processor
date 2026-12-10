@@ -12,8 +12,13 @@ outputs, tools and bounded execution traces. Both paths remain available.
 Version 2 graph workflows support explicit context transport, native tool actions, model judgements
 and return steps. Optional hash-pinned Python `execute(context)` and `traversal(context)` hooks add
 deterministic work, counters and named edge selection without requiring inference. Data reaches the
-next step only through declared exports. A process may lower its visit limit and declare one final
-diagnostic exception step; reaching that limit still returns a failed run.
+next step only through declared exports. A process may declare one final diagnostic exception step and
+sets its own budgets with the definition options `maxVisits`, `maxJudgements` and `maxDispatches`: each
+is a positive integer with no upper bound, and an absent option takes its default of 32 visits, 8
+judgement calls and 16 tool dispatches. The defaults are what ends a cyclic graph that never reaches a
+return step, so a process that needs more states a larger number; reaching a budget still returns a
+failed run. A definition has no limit on its member or transition count beyond the one-mebibyte
+definition size.
 
 The controlled Linux image includes a private Python runtime for these hooks. It requires working
 Landlock and seccomp support and fails closed when isolation cannot be installed. The runtime is not
@@ -31,7 +36,7 @@ identity and deployment evidence determine which revision is installed.
 editable Blueprint with a symbol-to-member map and an integrity verdict from the executor's own loader. The
 routes require `Authorization: Bearer` with the credential in `PROCESSOR_WORKFLOW_TOKEN` and answer `503` while
 it is unset; they never change a revision's content, and `/process-runs` and `/runs` are unaffected.
-The catalogue also states what a client may author: member types and their body kinds, reference rules with their counts, transition rules per step kind, field shapes with descriptions, step-kind descriptions, and for each binding source a one-sentence meaning and the fields, scripted steps and exception handler it is legal in, and for each builtin tool the tool-body fields it requires and forbids (`memory` is required on `memorize` and forbidden on every other builtin); `POST /workflow/validate` lints references and those tool fields from the same tables.
+The catalogue also states what a client may author: member types and their body kinds, reference rules with their counts, transition rules per step kind, field shapes with descriptions, step-kind descriptions, and for each binding source a one-sentence meaning and the fields, scripted steps and exception handler it is legal in, the defaults the engine applies when a definition leaves `maxVisits`, `maxJudgements` or `maxDispatches` out (`defaults`, reported as defaults and not as limits), and for each builtin tool the tool-body fields it requires and forbids (`memory` is required on `memorize` and forbidden on every other builtin); `POST /workflow/validate` lints references and those tool fields from the same tables.
 A revision that belongs to a loop is read together with that loop's id, its predecessor revision and the revisions
 built on it (`loop`, `predecessor`, `successors`); the process list carries `loop` and `successors` per row and
 `GET /workflow/processes?loop=<id>` lists exactly one loop's revisions, newest first, as the same rows the unfiltered
@@ -304,7 +309,7 @@ refuses, so a startup error names the variable that caused it:
 | `PROCESSOR_MODEL_FLOOR_PROMPT_BYTES_PER_SECOND` | `3000` | **What this deployment asserts its model endpoint reads a prompt at, in bytes per second**, on the same terms as the generation floor above: a declaration, reported at boot, never probed. Each call site's prompt allowance is its own declared prompt ceiling divided by this rate — the judgement site is priced at the assembly byte budget plus one supplementary round, which is the largest prompt one call can carry. Absent means `3000`. Present-but-empty, non-numeric, zero or negative are all startup errors. |
 | `PROCESSOR_RUN_BOUND` | `10m` | The deadline of one `POST /process-runs` or `POST /workflow/runs` run, as a Go duration (`90s`, `1h30m`). Absent means ten minutes. Present-but-empty, unparsable, zero or negative is a startup error naming the variable. It does not move the deadline of `/runs` or the task routes, nor the graceful-shutdown allowance, which stays at eleven minutes and a quarter. |
 | `PROCESSOR_MODEL_TIMEOUT` | `5m` | The timeout of one call to the judgement model, as a Go duration, under both protocols; the boot report of call-site affordability uses it. Absent means five minutes. The fill and the condense model keep their own bound. Present-but-empty, unparsable, zero or negative is a startup error naming the variable. |
-| `PROCESSOR_CONTEXT_BYTES` | `32768` | The byte ceiling on one version-2 judgement — its rendered messages plus all incoming transport — and on the transport a step hands on, as a whole number of bytes. Absent means 32768. It leaves the script input and output bound and the `maxBytes` range of `recall_bounded` as they are, and version-1 definitions and the judgement of an operator task keep 32768, while the transport a version-2 step of an operator task hands on takes the configured ceiling. Present-but-empty, unparsable, zero or negative is a startup error naming the variable. |
+| `PROCESSOR_CONTEXT_BYTES` | `32768` | The byte ceiling on one version-2 judgement — its rendered messages plus all incoming transport — and on the transport a step hands on, as a whole number of bytes. Absent means 32768. Version-1 definitions and the judgement of an operator task keep 32768, while the transport a version-2 step of an operator task hands on takes the configured ceiling. Present-but-empty, unparsable, zero or negative is a startup error naming the variable. |
 | `PROCESSOR_MODEL_TOP_P` | *(none — optional, nothing is sent)* | The nucleus-sampling mass sent with every model call. **Absent means the parameter is omitted from the request entirely**, not sent as `0`: `temperature: 0` is the conventional spelling of greedy decoding, but `top_p: 0` is *endpoint-dependent* — the OpenAI-compatible protocol does not specify what a runtime must do with it, and runtimes differ — so there is no value that spells "unset" and none is invented. Asserting `1.0` instead would claim knowledge of an endpoint this service deliberately does not have. Present-but-empty is a startup error, and so is a non-numeric value; both name the variable. |
 
 ```sh
@@ -677,8 +682,7 @@ $two.reply
 ## Bounded native workflow recall
 
 V2 tools can opt into `"builtin":"recall_bounded"`. Inputs are `query`, optional
-`filter` (the existing recall rules), and required integer `maxBytes` from 256 to
-32768. Unknown inputs are rejected before recall. Ordinary `recall` and legacy
+`filter` (the existing recall rules), and required integer `maxBytes` of at least 256, with no upper bound. Unknown inputs are rejected before recall. Ordinary `recall` and legacy
 `/runs` behavior remain unchanged; old engines reject the new builtin at load.
 
 For example, declare this tool body and link the tool to its action using the

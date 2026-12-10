@@ -352,9 +352,9 @@ func TestReferenceRolesAndVersionsMatchTheLoader(t *testing.T) {
 	}
 }
 
-func TestLimitsMatchTheLoader(t *testing.T) {
+func TestDefaultsMatchTheLoaderAndAreNotCeilings(t *testing.T) {
 	t.Parallel()
-	limits := workflow.NewCatalogue().Limits
+	defaults := workflow.NewCatalogue().Defaults
 	chain := func(count int) process.Blueprint {
 		b := baseBlueprint(1, "return")
 		b.Nodes, b.Entry = nil, "s0"
@@ -365,19 +365,24 @@ func TestLimitsMatchTheLoader(t *testing.T) {
 		b.Nodes = append(b.Nodes, step(1, fmt.Sprintf("s%d", count-1), "return", map[string]any{"output": map[string]any{"reply": "x"}}))
 		return b
 	}
-	if err := accepted(chain(limits.Members)); err != nil {
-		t.Fatalf("scenario broken: a chain at the member limit is refused: %v", err)
+	if err := accepted(chain(300)); err != nil {
+		t.Fatalf("a 300-member chain is refused: %v", err)
 	}
-	if accepted(chain(limits.Members+1)) == nil {
-		t.Fatal("a chain beyond the member limit was accepted")
-	}
-	visits := func(n int) process.Blueprint {
+	budgets := func(n int) process.Blueprint {
 		b := baseBlueprint(2, "return")
-		b.MaxVisits = n
+		b.MaxVisits, b.MaxJudgements, b.MaxDispatches = n, n, n
 		return b
 	}
-	if accepted(visits(limits.MaxVisitsLow)) != nil || accepted(visits(limits.MaxVisitsHigh)) != nil || accepted(visits(limits.MaxVisitsHigh+1)) == nil {
-		t.Fatal("the maxVisits range differs from the catalogue")
+	for _, n := range []int{1, defaults.MaxVisits, defaults.MaxVisits + 1, 1 << 20} {
+		if err := accepted(budgets(n)); err != nil {
+			t.Fatalf("budgets of %d are refused: %v", n, err)
+		}
+	}
+	if accepted(budgets(-1)) == nil {
+		t.Fatal("negative budgets were accepted")
+	}
+	if defaults.MaxVisits != process.DefaultMaxVisits || defaults.MaxJudgements != process.DefaultMaxJudgements || defaults.MaxDispatches != process.DefaultMaxDispatches {
+		t.Fatalf("the catalogue defaults %+v differ from the engine's", defaults)
 	}
 }
 
@@ -425,25 +430,6 @@ func TestBuiltinCatalogueIsCompleteAgainstTheLoader(t *testing.T) {
 	}
 }
 
-func TestEdgeLimitMatchesTheImportBound(t *testing.T) {
-	t.Parallel()
-	limit := workflow.NewCatalogue().Limits.Edges
-	refusal := func(count int) string {
-		b := baseBlueprint(1, "return")
-		for range count {
-			b.Edges = append(b.Edges, process.DraftEdge{From: "s", To: "pick", Default: true})
-		}
-		var failure *process.Error
-		if err := accepted(b); !errors.As(err, &failure) {
-			t.Fatalf("scenario broken: %d edges were not refused with a typed error: %v", count, err)
-		}
-		return failure.Message
-	}
-	if refusal(limit) == refusal(limit+1) {
-		t.Fatalf("%d and %d edges are refused for the same reason", limit, limit+1)
-	}
-}
-
 func TestEveryEngineLimitConstantIsInTheCatalogue(t *testing.T) {
 	t.Parallel()
 	file, err := parser.ParseFile(token.NewFileSet(), "../process/types.go", nil, 0)
@@ -455,7 +441,7 @@ func TestEveryEngineLimitConstantIsInTheCatalogue(t *testing.T) {
 		if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.CONST {
 			for _, spec := range gen.Specs {
 				for _, name := range spec.(*ast.ValueSpec).Names {
-					if strings.HasPrefix(name.Name, "Max") {
+					if strings.HasPrefix(name.Name, "Max") || strings.HasPrefix(name.Name, "Default") {
 						declared = append(declared, name.Name)
 					}
 				}
@@ -463,38 +449,40 @@ func TestEveryEngineLimitConstantIsInTheCatalogue(t *testing.T) {
 		}
 	}
 	slices.Sort(declared)
-	raw, err := json.Marshal(workflow.NewCatalogue().Limits)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var limits map[string]int
-	if err := json.Unmarshal(raw, &limits); err != nil {
-		t.Fatal(err)
+	catalogue := workflow.NewCatalogue()
+	values := map[string]int{}
+	for _, part := range []any{catalogue.Limits, catalogue.Defaults} {
+		raw, err := json.Marshal(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var read map[string]int
+		if err := json.Unmarshal(raw, &read); err != nil {
+			t.Fatal(err)
+		}
+		for key, value := range read {
+			values[key] = value
+		}
 	}
 	covered := map[string]struct {
 		key   string
 		value int
 	}{
-		"MaxMembers":         {"members", process.MaxMembers},
-		"MaxTransitions":     {"edges", process.MaxTransitions},
-		"MaxDefinitionBytes": {"definitionBytes", process.MaxDefinitionBytes},
-		"MaxVisits":          {"maxVisitsHigh", process.MaxVisits},
-		"MaxJudgements":      {"judgements", process.MaxJudgements},
-		"MaxDispatches":      {"dispatches", process.MaxDispatches},
-		"MaxContextBytes":    {"contextBytes", process.MaxContextBytes},
+		"MaxDefinitionBytes":   {"definitionBytes", process.MaxDefinitionBytes},
+		"DefaultMaxVisits":     {"maxVisits", process.DefaultMaxVisits},
+		"DefaultMaxJudgements": {"maxJudgements", process.DefaultMaxJudgements},
+		"DefaultMaxDispatches": {"maxDispatches", process.DefaultMaxDispatches},
+		"MaxContextBytes":      {"contextBytes", process.MaxContextBytes},
 	}
 	names := []string{}
 	for name, row := range covered {
 		names = append(names, name)
-		if limits[row.key] != row.value {
-			t.Errorf("%s is %d but the catalogue limit %s is %d", name, row.value, row.key, limits[row.key])
+		if values[row.key] != row.value {
+			t.Errorf("%s is %d but the catalogue reports %s as %d", name, row.value, row.key, values[row.key])
 		}
 	}
 	slices.Sort(names)
 	if !slices.Equal(declared, names) {
 		t.Fatalf("the engine declares %v, the catalogue test covers %v", declared, names)
-	}
-	if limits["maxVisitsLow"] != 1 {
-		t.Fatalf("maxVisits lower bound is %d", limits["maxVisitsLow"])
 	}
 }

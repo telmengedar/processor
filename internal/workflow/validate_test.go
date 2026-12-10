@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -113,11 +112,6 @@ func mutations() []mutation {
 		{"missing required field", "operator", func(b *process.Blueprint) { delete(nodeOf(b, "finish").Body.(map[string]any), "output") }, []workflow.Finding{{Symbol: "finish", Code: "missing_field"}}, true},
 		{"unknown step kind", "operator", func(b *process.Blueprint) { nodeOf(b, "query").Body.(map[string]any)["kind"] = "teapot" }, []workflow.Finding{{Symbol: "query", Code: "unknown_step_kind"}}, true},
 		{"bad placeholder", "operator", func(b *process.Blueprint) { nodeOf(b, "query_prompt").Body = "Broken {{ placeholder" }, nil, true},
-		{"too many members", "operator", func(b *process.Blueprint) {
-			for i := 0; i <= process.MaxMembers; i++ {
-				b.Nodes = append(b.Nodes, process.DraftNode{Symbol: "pad" + strconv.Itoa(i), Type: "knowledge", Name: "pad", Body: "x"})
-			}
-		}, nil, true},
 		{"renamed process", "operator", func(b *process.Blueprint) { b.Name = "Renamed" }, nil, false},
 		{"changed visit bound", "workflow-exception", func(b *process.Blueprint) { b.MaxVisits = 7 }, nil, false},
 	}
@@ -278,7 +272,7 @@ func TestTheBlueprintCarriesNoWholeProcessInstructionOrDescription(t *testing.T)
 		fields = append(fields, kind.Field(i).Name)
 	}
 	slices.Sort(fields)
-	want := []string{"Edges", "Entry", "Exception", "Inputs", "MaxVisits", "Name", "Nodes", "Outputs", "Version"}
+	want := []string{"Edges", "Entry", "Exception", "Inputs", "MaxDispatches", "MaxJudgements", "MaxVisits", "Name", "Nodes", "Outputs", "Version"}
 	if !slices.Equal(fields, want) {
 		t.Fatalf("the blueprint fields are %v, want exactly %v: process-level text belongs to the loop node, never to what execution reads", fields, want)
 	}
