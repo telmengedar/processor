@@ -141,7 +141,7 @@ def prepare_packets(raw_manifest, packets, label_field, expected_hash=runner.MAN
     return prepared, messages
 
 
-def report_result(result, scrub, glossary_context=None, glossary_sources=None):
+def report_result(result, scrub):
     runner.require(isinstance(result, dict), "report_result_shape")
 
     def leaf(value):
@@ -187,12 +187,11 @@ def report_result(result, scrub, glossary_context=None, glossary_sources=None):
             if key in value:
                 out["memoryStatus"][key] = pick(value[key], "ok error returned admitted excludedForBytes")
         if "glossary" in value:
-            out["memoryStatus"]["glossary"] = glossary_evidence(value["glossary"], scrub,
-                                                               glossary_context, glossary_sources)
+            out["memoryStatus"]["glossary"] = glossary_evidence(value["glossary"], scrub)
     return out
 
 
-def glossary_evidence(value, scrub, context=None, sources=None):
+def glossary_evidence(value, scrub):
     runner.require(isinstance(value, dict), "glossary_evidence_shape")
 
     def selected(row, names):
@@ -205,11 +204,6 @@ def glossary_evidence(value, scrub, context=None, sources=None):
     for row in out["entries"]:
         if "source" in row:
             row["source"] = selected(row["source"], "id sha256")
-    if value.get("status") == "ready":
-        runner.require(isinstance(context, dict) and runner.digest(context) == value["contextSha256"],
-                       "glossary_context_sidecar")
-        out["instruction"] = copy.deepcopy(context["instruction"])
-        out["entries"] = copy.deepcopy(context["entries"])
     lookups = []
     if "lookupsZlib" in value:
         decoder = zlib.decompressobj()
@@ -237,16 +231,8 @@ def glossary_evidence(value, scrub, context=None, sources=None):
                 "returned admitted excludedForBytes maxBytes")
         if "value" in observation:
             item["observation"]["value"] = [selected(candidate,
-                "RootNodeID DirectSubjectID ID Type Name Similarity Content ContentSha256 Substance Created")
+                "RootNodeID DirectSubjectID ID Type Name Similarity Content Substance Created")
                 for candidate in observation["value"]]
-            for candidate in item["observation"]["value"]:
-                if "ContentSha256" in candidate:
-                    key = str(candidate["ID"])
-                    runner.require(isinstance(sources, dict) and key in sources, "glossary_source_sidecar")
-                    raw = sources[key]
-                    runner.require(isinstance(raw, str) and hashlib.sha256(raw.encode()).hexdigest()
-                                   == candidate["ContentSha256"], "glossary_source_sidecar_hash")
-                    candidate["Content"] = raw
         out["lookups"].append(item)
     raw = runner.compact(out)
     runner.require(scrub(raw) == raw, "glossary_private_source_redaction")
@@ -415,9 +401,7 @@ class Adapter:
             return redact(value)
 
         result = response.get("output", {}).get("result", {})
-        context = getattr(self, "glossary_contexts", {}).get(record["case"])
-        evidence = {"record": copy.deepcopy(record), "result": report_result(result, scrub, context,
-                    getattr(self, "glossary_sources", None)),
+        evidence = {"record": copy.deepcopy(record), "result": report_result(result, scrub),
                     "prodMessages": [scrub(v) for v in self.messages[record["case"]]],
                     "attemptMetrics": copy.deepcopy(record["attemptMetrics"]), "isolatedPublication": False}
         self.evidence.append(evidence)
@@ -445,10 +429,13 @@ def main(argv=None, evidence_sink=None):
     parser.add_argument("--evidence-fd", type=int)
     parser.add_argument("--glossary-bindings-node", type=int)
     parser.add_argument("--glossary-bindings-sha256")
+    parser.add_argument("--glossary-synthetic-only", action="store_true")
     args = parser.parse_args(argv)
     adapter = None
     try:
         config = json.loads(read_line())
+        runner.require(not args.glossary_synthetic_only or args.glossary_bindings_node is not None,
+                       "glossary_phase_bindings_required")
 
         def control(value, deadline):
             print(runner.compact(value), flush=True)
@@ -486,14 +473,16 @@ def main(argv=None, evidence_sink=None):
                            "glossary_bindings_hash")
             binding_packet = json.loads(raw)
             import suitability_glossary
-            suitability_glossary.prepare(adapter, binding_packet)
+            if args.qualify_only:
+                suitability_glossary.prepare(adapter, binding_packet,
+                                              synthetic_only=args.glossary_synthetic_only)
         if args.qualify_only:
             print('{"qualified":true,"campaignStarted":false,"isolatedPublication":false}')
             return 0
         if binding_packet is None:
             adapter.run()
         else:
-            suitability_glossary.run(adapter, binding_packet)
+            suitability_glossary.run(adapter, binding_packet, synthetic_only=args.glossary_synthetic_only)
         print(runner.compact(public_status(adapter.records)), flush=True)
         return 0
     except (Exception, KeyboardInterrupt):

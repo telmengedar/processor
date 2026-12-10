@@ -25,8 +25,6 @@ def fixture():
     original_http = host.http
     sources = {}
     def http(method, url, token, body=None):
-        if method == 'GET' and '/api/nodes?' in url:
-            return 200, b'{"result":[]}'
         if method == 'GET' and url.endswith('/api/nodes/1220/content'):
             return 200, fixtures.wire(host.packet)
         for nid, raw in sources.items():
@@ -116,7 +114,7 @@ class GlossaryRouteTests(unittest.TestCase):
                 self.assertEqual(result['result']['status'], 'completed')
                 self.assertEqual(calls, 4)
                 self.assertEqual(trace.count('glossary_recall'), 16)
-                retained = adapter.report_result(result['result'], lambda text: text, args['jobRef']['glossaryContext'], value.glossary_sources)['memoryStatus']['glossary']
+                retained = adapter.report_result(result['result'], lambda text: text)['memoryStatus']['glossary']
                 self.assertEqual(len(retained['lookups']), 16)
                 for row in retained['lookups']:
                     for source in row['observation']['value']:
@@ -151,6 +149,52 @@ class GlossaryRouteTests(unittest.TestCase):
         for forbidden in ('lastscreenedat', 'Content', 'definition', 'private comparison', 'synthetic-read'):
             self.assertNotIn(forbidden, out.getvalue())
 
+    def test_explicit_synthetic_phase_prepares_only_nine_and_never_reads_prod_or_falls_through(self):
+        host, packet, _, value = self.make()
+        original = copy.deepcopy(value.prepared)
+        selected, metadata = glossary.prepare(value, packet, synthetic_only=True)
+        self.assertEqual(list(selected), list(glossary.SYNTHETIC))
+        self.assertEqual(len(metadata), 9)
+        records = glossary.run(value, packet, synthetic_only=True)
+        self.assertEqual(len(host.posts), 9)
+        self.assertEqual([r['case'] for r in records], list(glossary.SYNTHETIC))
+        self.assertEqual(host.controls, [])
+        self.assertEqual(value.prepared, original)
+        self.assertEqual(len(value.evidence), 9)
+        for left, right in ((0, 1), (2, 3), (4, 5), (6, 7)):
+            a = copy.deepcopy(host.posts[left]['arguments'])
+            b = copy.deepcopy(host.posts[right]['arguments'])
+            a['jobRef'].pop('glossary'); b['jobRef'].pop('glossary')
+            self.assertEqual(a, b)
+        with self.assertRaisesRegex(runner.GateError, 'campaign_state'):
+            glossary.run(value, packet)
+        self.assertEqual(len(host.posts), 9)
+
+    def test_cli_synthetic_phase_has_nine_posts_no_controls_and_requires_bindings(self):
+        host, packet, _, _ = self.make()
+        original_http = host.http
+        raw_packet = runner.compact(packet).encode()
+        def http(method, url, token, body=None):
+            if method == 'GET' and url.endswith('/api/nodes/20000/content'):
+                return 200, raw_packet
+            return original_http(method, url, token, body)
+        out, evidence = io.StringIO(), []
+        with patch.object(adapter, 'HTTP', return_value=http), patch.object(adapter, 'read_line', return_value=fixtures.wire(host.config)), patch('sys.stdout', out):
+            code = adapter.main(['--glossary-synthetic-only', '--glossary-bindings-node', '20000',
+                                 '--glossary-bindings-sha256', hashlib.sha256(raw_packet).hexdigest()],
+                                evidence_sink=evidence.append)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(host.posts), 9)
+        self.assertEqual(host.controls, [])
+        self.assertEqual(len(evidence), 9)
+        self.assertEqual(len(out.getvalue().splitlines()), 1)
+        self.assertEqual(json.loads(out.getvalue())['recorded'], 9)
+        for forbidden in ('lastscreenedat', 'Content', 'definition', 'private comparison', 'synthetic-read'):
+            self.assertNotIn(forbidden, out.getvalue())
+        with patch.object(adapter, 'HTTP') as transport, patch.object(adapter, 'read_line', return_value=fixtures.wire(host.config)), patch('sys.stdout', io.StringIO()):
+            self.assertEqual(adapter.main(['--glossary-synthetic-only'], evidence_sink=evidence.append), 1)
+        transport.assert_not_called()
+
     def test_wrong_content_missing_pins_scope_and_pair_customer_conflicts_stop_before_post(self):
         for mode in ('hash', 'meaning', 'scope', 'customer', 'missing', 'schedule'):
             with self.subTest(mode=mode):
@@ -177,10 +221,10 @@ class GlossaryRouteTests(unittest.TestCase):
         g['secretExtra'] = 'unreviewed-marker'
         expected = copy.deepcopy(g)
         glossary.hooks()['unpack'](expected)
-        captured = adapter.report_result(raw, lambda text: text, args['jobRef']['glossaryContext'], observe.sources)
+        captured = adapter.report_result(raw, lambda text: text)
         actual = captured['memoryStatus']['glossary']
         self.assertEqual(actual['lookups'][0]['observation']['admission'], expected['lookups'][0]['observation']['admission'])
-        self.assertEqual(actual['lookups'][0]['observation']['value'][0]['Content'], observe.sources[str(expected['lookups'][0]['observation']['value'][0]['ID'])])
+        self.assertEqual(actual['lookups'][0]['observation']['value'][0]['Content'], expected['lookups'][0]['observation']['value'][0]['Content'])
         self.assertEqual(actual['contextSha256'], g['contextSha256'])
         self.assertNotIn('unreviewed-marker', runner.compact(captured))
         public = adapter.public_status([{'case': 'private-case', 'lastscreenedat': 'private-date', 'converged': True}])
@@ -191,7 +235,7 @@ class GlossaryRouteTests(unittest.TestCase):
         args, _, observe = graph.fixture(customer=False)
         result, _, _ = graph.base.walk(graph.replies, args, observations=observe)
         with self.assertRaisesRegex(runner.GateError, 'glossary_private_source_redaction'):
-            adapter.report_result(result['result'], lambda text: text.replace('Synthetic', '[redacted]'), args['jobRef']['glossaryContext'], observe.sources)
+            adapter.report_result(result['result'], lambda text: text.replace('Synthetic', '[redacted]'))
 
 
 if __name__ == '__main__':

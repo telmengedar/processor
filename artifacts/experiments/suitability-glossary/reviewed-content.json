@@ -1,6 +1,6 @@
 {
   "sourceNode": 40813,
-  "instruction": "Interpret every declared key term using the supplied admitted glossary meaning, not assumed familiarity. Use its qualified customer definition before the general one; use general understanding only for a term explicitly marked qualified-not-found. Definitions explain evidence; they do not create applicant facts. Apply recognition to the actual R/P evidence, including work history. In finding-producing steps, give affected points one concise statement naming the term, actual selected definition source ID and recognition result, with existing R/P refs; a lookup citation alone proves no application. Do not repeat a proposition merely to add a glossary citation. In verdict steps, interpret existing findings only; add no findings, fields or source IDs to recruiter messages. Preserve the existing output schema and evidence/scope rules.",
+  "instruction": "Use admitted glossary meanings for every declared term, not priors: qualified customer overrides general; general understanding only if explicitly qualified-not-found. Definitions explain evidence, add no applicant facts. Apply recognition to actual R/P evidence, including work history. Affected finding statements give term, actual selected source ID, recognition result and existing R/P refs; citation alone proves no use. Label qualified-not-found fallback; invent no source ID. Do not repeat propositions just to cite. Verdict interprets existing findings only; add no findings/fields/source IDs to recruiter messages. Keep schemas/evidence/scope rules. Irrelevant terms force no findings.",
   "seeds": [
     {
       "key": "career_change",
@@ -439,5 +439,6 @@
         "arm": "fallback"
       }
     ]
-  }
+  },
+  "promptSourceNode": 40827
 }

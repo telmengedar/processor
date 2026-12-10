@@ -40,10 +40,7 @@ def fixture(customer=True, absent=False):
                          'receipt': 'synthetic owner-qualified binding'}, 'terms': rows}
     args = {'case': {'job': {}, 'applicant': {}}, 'caseRefs': ['R1', 'P1'], 'exclude': [],
             'jobRef': {'title': 'Synthetic', 'customer': 'Synthetic', 'customerNode': 22 if customer else None,
-                       'jobNode': None, 'glossary': plan, 'feedbackContext': []}}
-
-    source_bytes = {str(row['ID']): row['Content'] for obs in observations.values() for row in obs['value']}
-    args['jobRef']['glossaryContext'] = base.script('code_glossary')['reference_context'](plan, source_bytes, base.members()['glossary_init']['body']['input']['instruction'])
+                       'jobNode': None, 'glossary': plan}}
 
     def observe(step, inputs):
         if step == 'glossary_recall':
@@ -51,7 +48,6 @@ def fixture(customer=True, absent=False):
             scope = 'general' if inputs['filter']['linkedto'] == 90 else 'customer'
             return copy.deepcopy(observations[(inputs['filter']['name'], scope)])
         return {'ok': True, 'value': []}
-    observe.sources = source_bytes
     return args, observations, observe
 
 
@@ -64,6 +60,16 @@ def replies(step, transport):
 
 
 class GlossaryChecks(unittest.TestCase):
+    def test_authored_guard_has_no_rendered_context_byte_policy(self):
+        source = base.members()['code_glossary']['body']
+        self.assertNotIn('32768', source)
+        self.assertNotIn('98304', source)
+        for step in ('guard_criteria', 'guard_early_verdict', 'guard_seek_new', 'guard_verdict'):
+            self.assertNotIn('case', base.members()[step]['body']['input'])
+            self.assertNotIn('prompt', base.members()[step]['body']['input'])
+            self.assertNotIn('contextKeys', base.members()[step]['body']['input'])
+
+
     def test_no_http_port_is_used_as_graph_identity(self):
         self.assertNotIn('8094', json.dumps(base.blueprint()))
         args, _, observe = fixture()
@@ -88,8 +94,8 @@ class GlossaryChecks(unittest.TestCase):
             g = transport['memoryStatus']['glossary']
             self.assertEqual(g['lookupCount'], 16)
             self.assertEqual(g['status'], 'ready')
-            self.assertEqual(len(args['jobRef']['glossaryContext']['entries']), 8)
-            self.assertTrue(all(e['scope'] == 'customer' for e in args['jobRef']['glossaryContext']['entries']))
+            self.assertEqual(len(transport['memoryStatus']['glossary']['entries']), 8)
+            self.assertTrue(all(e['scope'] == 'customer' for e in transport['memoryStatus']['glossary']['entries']))
             seen.append(step)
             return replies(step, transport)
         result, trace, calls = base.walk(answer, args, observations=observe)
@@ -105,7 +111,7 @@ class GlossaryChecks(unittest.TestCase):
             result, trace, calls = base.walk(replies, args, observations=observe)
             self.assertEqual(calls, 4)
             self.assertEqual(trace.count('glossary_recall'), 8)
-            entries = args['jobRef']['glossaryContext']['entries']
+            entries = result['result']['memoryStatus']['glossary']['entries']
             self.assertTrue(all(e['status'] == ('not_found' if absent else 'selected') for e in entries))
             if absent:
                 self.assertTrue(all('fallback' in e for e in entries))
@@ -149,7 +155,7 @@ class GlossaryChecks(unittest.TestCase):
                 self.assertEqual(result['result']['status'], 'incomplete')
                 self.assertEqual(calls, 0)
 
-    def test_guard_detects_bypass_context_loss_source_mutation_and_context_overflow(self):
+    def test_guard_detects_bypass_context_loss_and_source_mutation(self):
         args, _, observe = fixture(customer=False)
         ready = None
         def answer(step, transport):
@@ -159,13 +165,12 @@ class GlossaryChecks(unittest.TestCase):
         base.walk(answer, args, observations=observe)
         self.assertIsNotNone(ready)
         guard = base.members()['guard_criteria']['body']['input']
-        for mode in ('bypass', 'entries', 'content', 'overflow'):
+        for mode in ('bypass', 'entries', 'content'):
             with self.subTest(mode=mode):
                 context = base.bound(guard, {'transport': copy.deepcopy(ready), 'argument': args})
                 if mode == 'bypass': context['memoryStatus'].pop('glossary')
-                if mode == 'entries': context['glossaryContext']['entries'].pop()
+                if mode == 'entries': context['memoryStatus']['glossary']['entries'].pop()
                 if mode == 'content': context['memoryStatus']['glossary']['lookupsZlib'] = 'invalid'
-                if mode == 'overflow': context['case']['huge'] = 'x' * 32768
                 result = base.execute('code_glossary', context)
                 self.assertEqual(result['route'], 'fail')
 
@@ -174,7 +179,7 @@ class GlossaryChecks(unittest.TestCase):
         visits = {}
         def answer(step, transport):
             visits[step] = visits.get(step, 0) + 1
-            self.assertEqual(len(args['jobRef']['glossaryContext']['entries']), 8)
+            self.assertEqual(len(transport['memoryStatus']['glossary']['entries']), 8)
             if step in ('criteria', 'verdict') and visits[step] == 1: return '{}'
             if step == 'seek_new' and visits[step] <= 4:
                 return json.dumps({'findings': [base.finding('New claim %d' % visits[step])], 'examined': ['R1', 'P1']})
