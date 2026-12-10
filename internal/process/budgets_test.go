@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
 )
 
@@ -128,14 +129,22 @@ func TestExportKeepsEveryBudgetOption(t *testing.T) {
 func TestLoadRefusesAnExceptionHandlerOnAVersionOneDefinition(t *testing.T) {
 	t.Parallel()
 	g, p := authored(t, process.GangolfChat("knowledge"))
-	s, err := process.Load(context.Background(), g, process.Request{ProcessID: p.ProcessID})
+	scenario := process.Request{ProcessID: p.ProcessID}
+	loaded, err := process.Load(context.Background(), g, scenario)
 	if err != nil {
 		t.Fatal(err)
 	}
-	withRootOption(t, g, p.ProcessID, "exception", s.Definition.Members[0].ID)
-	_, err = process.Load(context.Background(), g, process.Request{ProcessID: p.ProcessID})
+	const handler = 9000
+	body, err := json.Marshal(process.Step{Version: 1, Key: "handler", Kind: "return", Output: map[string]any{"reply": "x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.nodes[handler] = loop.Anchor{ID: handler, Type: "process-step", Name: "handler", Content: string(body)}
+	withRootOption(t, g, p.ProcessID, "members", append(loaded.Definition.Members, process.Member{ID: handler, SHA256: process.Hash(string(body))}))
+	withRootOption(t, g, p.ProcessID, "exception", handler)
+	_, err = process.Load(context.Background(), g, scenario)
 	failure, ok := err.(*process.Error)
-	if !ok || failure.Code != "invalid_definition" || !strings.Contains(failure.Message, "exception") {
-		t.Fatalf("want an exception refusal, got %v", err)
+	if !ok || failure.Code != "invalid_definition" || failure.Message != "exception handler requires v2" {
+		t.Fatalf("want the version refusal, got %v", err)
 	}
 }
