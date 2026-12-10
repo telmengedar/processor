@@ -178,8 +178,6 @@ func TestServeOnUnusableListenerReturnsNonNilError(t *testing.T) {
 	}
 }
 
-const graceMargin = divoid.DefaultTimeout
-
 type graphCallCounter struct {
 	calls  int
 	failed []int
@@ -257,15 +255,18 @@ func TestTheDrainGraceIsElevenMinutesAndAQuarterWhateverTheRunBoundIs(t *testing
 	}
 }
 
-func TestTheMinimumGraceCoversALegacyRunAndTheMeasuredWriteBackAndTheDefaultSitsAboveIt(t *testing.T) {
+func TestTheMinimumGraceCoversALegacyRunItsMeasuredWriteBackAndAMarginAndIsTheDefault(t *testing.T) {
 	t.Parallel()
 
-	want := RunBound + time.Duration(writeBackGraphCallCeiling())*divoid.DefaultTimeout
-	if MinShutdownGrace != want {
-		t.Fatalf("MinShutdownGrace = %v, but a legacy run plus its measured write-back can take %v", MinShutdownGrace, want)
+	if shutdownMargin <= 0 {
+		t.Fatalf("shutdownMargin = %v, want a positive headroom", shutdownMargin)
 	}
-	if graceMargin <= 0 || shutdownGrace != MinShutdownGrace+graceMargin {
-		t.Fatalf("shutdownGrace = %v, want the minimum %v plus a positive margin %v", shutdownGrace, MinShutdownGrace, graceMargin)
+	want := RunBound + time.Duration(writeBackGraphCallCeiling())*divoid.DefaultTimeout + shutdownMargin
+	if MinShutdownGrace != want {
+		t.Fatalf("MinShutdownGrace = %v, want the legacy run bound plus the measured write-back plus the margin = %v", MinShutdownGrace, want)
+	}
+	if shutdownGrace != MinShutdownGrace {
+		t.Fatalf("shutdownGrace = %v, want the default to equal the minimum %v", shutdownGrace, MinShutdownGrace)
 	}
 }
 
@@ -462,4 +463,58 @@ func TestARunCutByShutdownIsRecordedWithTheShutdownError(t *testing.T) {
 			t.Fatalf("%s recorded %+v, want a record of %s carrying the shutdown error", route.path, record, route.via)
 		}
 	}
+}
+
+func TestServeWithAnUnsetGraceWaitsForARunInFlightInsteadOfCancellingItAtOnce(t *testing.T) {
+	t.Parallel()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	cancelled := make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(cancelled)
+		case <-release:
+		}
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, ln, handler, discardLogger(), 0) }()
+	replied := make(chan struct{})
+	go func() {
+		defer close(replied)
+		if resp, err := http.Get("http://" + ln.Addr().String() + "/"); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run never started, so none was in flight at shutdown")
+	}
+	stop()
+
+	select {
+	case <-cancelled:
+		t.Fatal("the run was cancelled as soon as shutdown began, so an unset grace drained for nothing")
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	close(release)
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatalf("Serve returned %v after the run finished, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after the run finished")
+	}
+	<-replied
 }

@@ -15,8 +15,10 @@ import (
 // RunBound is the deadline one legacy run or task-route run is given, and the bound every model call inside it ultimately shares.
 const RunBound = 10 * time.Minute
 
-// MinShutdownGrace is the least drain grace that still covers a legacy run and its write-back of four graph calls.
-const MinShutdownGrace = RunBound + 4*divoid.DefaultTimeout
+// MinShutdownGrace is the least drain grace that still covers a legacy run, its write-back of four graph calls and one graph call of margin.
+const MinShutdownGrace = RunBound + 4*divoid.DefaultTimeout + shutdownMargin
+
+const shutdownMargin = divoid.DefaultTimeout
 
 const (
 	shutdownGrace     = 11*time.Minute + 15*time.Second
