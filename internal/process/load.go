@@ -130,7 +130,7 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 		}
 	}
 	if d.Version != 2 && d.Exception != 0 {
-		return nil, failure("invalid_definition", "invalid budget options")
+		return nil, failure("invalid_definition", "exception handler requires v2")
 	}
 	if (d.Version != 1 && d.Version != 2) || len(d.Members) == 0 || len(d.Inputs) == 0 || len(d.Outputs) == 0 {
 		return nil, failure("invalid_definition", "unsupported version or declaration bounds")

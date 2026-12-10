@@ -361,7 +361,7 @@ export function parseName(text) {
 /**
  * Reads the text of the maxVisits field: blank removes it, otherwise a whole number from the lowest allowed value up.
  * @param text The edited text.
- * @param limits The lowest allowed value.
+ * @param limits The bounds of the field.
  * @param limits.low The lowest allowed value.
  */
 export function parseMaxVisits(text, { low }) {

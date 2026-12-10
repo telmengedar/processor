@@ -27,16 +27,15 @@ type scriptReply struct {
 	Edge    any            `json:"edge"`
 }
 
-func boundedJSON(value any) ([]byte, error) {
-	body, err := json.Marshal(value)
-	if err != nil {
-		return nil, failure("context_bound", "script context or result is not finite JSON")
+func encodable(value any) error {
+	if _, err := json.Marshal(value); err != nil {
+		return failure("script_failed", "script context or result is not JSON")
 	}
-	return body, nil
+	return nil
 }
 
 func scriptInput(input any) (map[string]any, error) {
-	if _, err := boundedJSON(input); err != nil {
+	if err := encodable(input); err != nil {
 		return nil, err
 	}
 	local, ok := jsonValue(input).(map[string]any)
@@ -51,7 +50,7 @@ func scriptInput(input any) (map[string]any, error) {
 
 func (p Python) script(ctx context.Context, source, phase string, local map[string]any) (scriptReply, error) {
 	var reply scriptReply
-	if _, err := boundedJSON(local); err != nil {
+	if err := encodable(local); err != nil {
 		return reply, err
 	}
 	libraries := p.scriptLibraries
@@ -106,7 +105,7 @@ func (p Python) script(ctx context.Context, source, phase string, local map[stri
 		if reply.Context == nil {
 			return reply, failure("invalid_execute", "execute context must be an object")
 		}
-		if _, err = boundedJSON(reply.Context); err != nil {
+		if err = encodable(reply.Context); err != nil {
 			return reply, err
 		}
 		mode, _ := reply.Result["mode"].(string)
@@ -119,7 +118,7 @@ func (p Python) script(ctx context.Context, source, phase string, local map[stri
 		if _, ok := reply.Result["value"]; !ok {
 			return reply, failure("invalid_execute", "execute result value missing")
 		}
-		if _, err = boundedJSON(reply.Result["value"]); err != nil {
+		if err = encodable(reply.Result["value"]); err != nil {
 			return reply, err
 		}
 	} else if reply.Edge != nil {

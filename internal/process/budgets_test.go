@@ -91,3 +91,51 @@ func TestADefinitionOfThreeHundredMembersLoads(t *testing.T) {
 		t.Fatalf("scenario broken: %d transitions", edges)
 	}
 }
+
+func TestADefinitionWithThreeHundredReferenceEdgesLoads(t *testing.T) {
+	t.Parallel()
+	const count = 300
+	b := process.Blueprint{Version: 2, Name: "many references", Entry: "s0", Inputs: map[string]process.Declaration{"message": {Type: "string"}}, Outputs: map[string]process.Declaration{"reply": {Type: "string"}}}
+	b.Nodes = append(b.Nodes, process.DraftNode{Symbol: "prompt", Name: "prompt", Type: "process-prompt-template", Body: "Think."})
+	for i := range count - 1 {
+		key := fmt.Sprintf("s%d", i)
+		b.Nodes = append(b.Nodes, process.DraftNode{Symbol: key, Name: key, Type: "process-step", Body: process.Step{Version: 2, Key: key, Kind: "judgement", Input: map[string]any{}}})
+		b.Edges = append(b.Edges, process.DraftEdge{From: "prompt", To: key, Role: "prompt"}, process.DraftEdge{From: key, To: fmt.Sprintf("s%d", i+1), Default: true})
+	}
+	last := fmt.Sprintf("s%d", count-1)
+	b.Nodes = append(b.Nodes, process.DraftNode{Symbol: last, Name: last, Type: "process-step", Body: process.Step{Version: 2, Key: last, Kind: "return", Output: map[string]any{"reply": "x"}}})
+	g, p := authored(t, b)
+	s, err := process.Load(context.Background(), g, process.Request{ProcessID: p.ProcessID})
+	if err != nil || len(s.References) != count-1 {
+		t.Fatalf("references=%d err=%v", len(s.References), err)
+	}
+}
+
+func TestExportKeepsEveryBudgetOption(t *testing.T) {
+	t.Parallel()
+	b := cyclicBudgetBlueprint("judgement", func(b *process.Blueprint) { b.MaxVisits, b.MaxJudgements, b.MaxDispatches = 7, 9, 11 })
+	g, p := authored(t, b)
+	s, err := process.Load(context.Background(), g, process.Request{ProcessID: p.ProcessID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported, _, err := process.Export(s)
+	if err != nil || exported.MaxVisits != 7 || exported.MaxJudgements != 9 || exported.MaxDispatches != 11 {
+		t.Fatalf("exported budgets %d/%d/%d: %v", exported.MaxVisits, exported.MaxJudgements, exported.MaxDispatches, err)
+	}
+}
+
+func TestLoadRefusesAnExceptionHandlerOnAVersionOneDefinition(t *testing.T) {
+	t.Parallel()
+	g, p := authored(t, process.GangolfChat("knowledge"))
+	s, err := process.Load(context.Background(), g, process.Request{ProcessID: p.ProcessID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withRootOption(t, g, p.ProcessID, "exception", s.Definition.Members[0].ID)
+	_, err = process.Load(context.Background(), g, process.Request{ProcessID: p.ProcessID})
+	failure, ok := err.(*process.Error)
+	if !ok || failure.Code != "invalid_definition" || !strings.Contains(failure.Message, "exception") {
+		t.Fatalf("want an exception refusal, got %v", err)
+	}
+}

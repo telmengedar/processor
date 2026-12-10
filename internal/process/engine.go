@@ -298,11 +298,11 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 			}
 			var edge Edge
 			if step.codeID != 0 {
-				if _, err = boundedJSON(value); err == nil {
+				if err = encodable(value); err == nil {
 					local["result"] = jsonValue(value)
 				}
 				if err == nil {
-					_, err = boundedJSON(local)
+					err = encodable(local)
 				}
 				if err == nil {
 					var traversal scriptReply

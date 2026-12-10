@@ -513,3 +513,47 @@ func TestV2EngineContextBytesLetsTheTransportPassTheDefaultBound(t *testing.T) {
 		t.Fatalf("a raised ContextBytes still refused the transport: %+v", r.Error)
 	}
 }
+
+func selectedToolCycle(budgets func(*process.Blueprint)) process.Blueprint {
+	selection := map[string]any{"kind": map[string]any{"source": "result", "path": "kind"}, "toolId": map[string]any{"source": "result", "path": "toolId"}, "args": map[string]any{"source": "result", "path": "args"}}
+	carried := func(path string) any { return map[string]any{"source": "transport", "path": path} }
+	b := process.Blueprint{Version: 2, Name: "selected tool cycle", Entry: "pick", Inputs: map[string]process.Declaration{"message": {Type: "string"}}, Outputs: map[string]process.Declaration{"reply": {Type: "string"}}, Nodes: []process.DraftNode{
+		{Symbol: "prompt", Name: "prompt", Type: "process-prompt-template", Body: "Pick."},
+		{Symbol: "submit", Name: "submit", Type: "process-tool", Body: process.Tool{Version: 2, Name: "submit", Description: "Submit.", Builtin: "select", Schema: process.Schema{Type: "object", AdditionalProperties: true}}},
+		{Symbol: "dispatch_tool", Name: "dispatch_tool", Type: "process-tool", Body: process.Tool{Version: 2, Name: "dispatch", Description: "Dispatch.", Builtin: "execute_selected_tool", Schema: process.Schema{Type: "object", Properties: map[string]process.Schema{"selection": {Type: "object", AdditionalProperties: true}, "capability": {Type: "string"}}, Required: []string{"selection", "capability"}}}},
+		{Symbol: "pick", Name: "pick", Type: "process-step", Body: process.Step{Version: 2, Key: "pick", Kind: "judgement", Input: map[string]any{}, Exports: map[string]any{"selection": selection, "capability": map[string]any{"source": "result", "path": "capability"}}}},
+		{Symbol: "run", Name: "run", Type: "process-step", Body: process.Step{Version: 2, Key: "run", Kind: "action", Input: map[string]any{"selection": carried("selection"), "capability": carried("capability")}, Exports: map[string]any{}}},
+		{Symbol: "echo_tool", Name: "echo_tool", Type: "process-tool", Body: process.Tool{Version: 2, Name: "echo", Description: "Echo.", Builtin: "select", Schema: process.Schema{Type: "object", AdditionalProperties: true}}},
+		{Symbol: "back", Name: "back", Type: "process-step", Body: process.Step{Version: 2, Key: "back", Kind: "action", Input: map[string]any{}}},
+	}, Edges: []process.DraftEdge{
+		{From: "prompt", To: "pick", Role: "prompt"}, {From: "submit", To: "pick", Role: "tool"}, {From: "dispatch_tool", To: "run", Role: "tool"},
+		{From: "pick", To: "run", Default: true}, {From: "run", To: "back", Default: true}, {From: "back", To: "pick", Default: true}, {From: "echo_tool", To: "back", Role: "tool"},
+	}}
+	if budgets != nil {
+		budgets(&b)
+	}
+	return b
+}
+
+func TestV2SelectedToolDispatchesFollowTheDefinitionBudget(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name       string
+		budget     int
+		wantCalls  int
+		wantTraces int
+	}{{"default", 0, 6, 17}, {"raised", 40, 14, 41}} {
+		t.Run(test.name, func(t *testing.T) {
+			g, p := authored(t, selectedToolCycle(func(b *process.Blueprint) { b.MaxDispatches, b.MaxVisits, b.MaxJudgements = test.budget, 200, 200 }))
+			calls := 0
+			m := modelFunc(func(context.Context, completion.Request) (completion.Result, error) {
+				calls++
+				return completion.Result{Calls: []completion.Call{{ID: "call", Name: "submit", Arguments: json.RawMessage(`{"x":"y"}`)}}}, nil
+			})
+			r := (&process.Engine{Graph: g, Model: m}).Run(context.Background(), process.Request{ProcessID: p.ProcessID, Arguments: map[string]any{"message": "hi"}})
+			if r.Error == nil || r.Error.Code != "dispatch_limit" || calls != test.wantCalls || len(r.Trace) != test.wantTraces {
+				t.Fatalf("calls=%d traces=%d error=%v", calls, len(r.Trace), r.Error)
+			}
+		})
+	}
+}

@@ -44,7 +44,7 @@ function setup(over = {}) {
   const state = { loop: over.loop || loopRead(), revision, validations: [], publishes: [], reads: 0 };
   const client = {
     async catalogue() {
-      return { limits: {}, defaults: { maxVisits: 32 } };
+      return { limits: {}, defaults: { maxVisits: 40 } };
     },
     async loop() {
       state.reads += 1;
@@ -804,7 +804,7 @@ test("a transition added to a step that has a default starts as a condition that
 test("max visits has no upper bound, names the catalogue's default, and refuses a value below one at the field, with the reason", async () => {
   const env = await open();
   assert.match(text(env.view), /Max visits \(at least 1\)/);
-  assert.match(text(env.view), /the engine then allows 32/);
+  assert.match(text(env.view), /the engine then allows 40/);
   for (const [value, reason] of [["0", /0 is below the lowest allowed value, 1/], ["-4", /-4 is below the lowest allowed value, 1/]]) {
     input(env.view, "max-visits", value);
     assert.match(text(byId(env.view, "max-visits-error")), reason);

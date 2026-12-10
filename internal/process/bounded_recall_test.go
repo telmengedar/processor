@@ -313,7 +313,7 @@ func TestV2RecallBoundedV1BuiltinRejectedBeforePublication(t *testing.T) {
 func TestV2RecallBoundedTakesABudgetAboveThirtyTwoKiB(t *testing.T) {
 	t.Parallel()
 	rows := []loop.Candidate{{ID: 1001, Type: "memory", Content: strings.Repeat("x", 20000)}}
-	for _, budget := range []json.Number{"32769", "65536", "1e30"} {
+	for _, budget := range []json.Number{"32769", "65536", "1e30", "9223372036854775808"} {
 		g, _, out := boundedRun(t, rows, map[string]any{"query": "q", "maxBytes": budget}, nil)
 		admission, _ := out["admission"].(map[string]any)
 		if out["ok"] != true || g.recalls != 1 || admission["admitted"] != json.Number("1") {

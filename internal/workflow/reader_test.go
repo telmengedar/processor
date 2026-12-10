@@ -3,6 +3,7 @@ package workflow_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/telmengedar/processor/internal/loop"
@@ -226,5 +227,30 @@ func TestRevisionReadsAnOutageOnlyOnTheInnerPathAsUnavailable(t *testing.T) {
 	}
 	if g.reads[first] != 2 {
 		t.Fatalf("scenario broken: the member was read %d times, want load then describe", g.reads[first])
+	}
+}
+
+func TestAnUnloadableRevisionOfMoreThanOneHundredTwentyEightMembersListsEveryMember(t *testing.T) {
+	t.Parallel()
+	const count = 150
+	b := process.Blueprint{Name: "long chain", Entry: "s0", Inputs: map[string]process.Declaration{"message": {Type: "string"}}, Outputs: map[string]process.Declaration{"reply": {Type: "string"}}}
+	for i := range count - 1 {
+		key := fmt.Sprintf("s%d", i)
+		b.Nodes = append(b.Nodes, process.DraftNode{Symbol: key, Name: key, Type: "process-step", Body: process.Step{Version: 1, Key: key, Kind: "judgement", Prompt: "p"}})
+		b.Edges = append(b.Edges, process.DraftEdge{From: key, To: fmt.Sprintf("s%d", i+1), Default: true})
+	}
+	last := fmt.Sprintf("s%d", count-1)
+	b.Nodes = append(b.Nodes, process.DraftNode{Symbol: last, Name: last, Type: "process-step", Body: process.Step{Version: 1, Key: last, Kind: "return", Output: map[string]any{"reply": "x"}}})
+	g := newMemGraph()
+	p, err := process.Import(context.Background(), g, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := g.nodes[p.Members["s0"]]
+	tampered.Content += " "
+	g.nodes[tampered.ID] = tampered
+	revision, err := (&workflow.Reader{Graph: g, Lister: g}).Revision(context.Background(), p.ProcessID)
+	if err != nil || revision.Integrity.Status != "not_loadable" || len(revision.Members) != count {
+		t.Fatalf("members=%d status=%s err=%v", len(revision.Members), revision.Integrity.Status, err)
 	}
 }

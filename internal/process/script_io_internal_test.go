@@ -12,10 +12,10 @@ func TestScriptInputAndEncodingHaveNoByteBound(t *testing.T) {
 	if local, err := scriptInput(large); err != nil || len(local["large"].(string)) != 4*MaxContextBytes {
 		t.Fatalf("a script input above 32 KiB was refused: %v", err)
 	}
-	if body, err := boundedJSON(large); err != nil || len(body) <= MaxContextBytes {
-		t.Fatalf("a script value above 32 KiB was refused: %d %v", len(body), err)
+	if err := encodable(large); err != nil {
+		t.Fatalf("a script value above 32 KiB was refused: %v", err)
 	}
-	if _, err := boundedJSON(math.NaN()); err == nil {
+	if err := encodable(math.NaN()); err == nil {
 		t.Fatal("a value with no JSON encoding was accepted")
 	}
 }
