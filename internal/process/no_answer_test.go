@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -228,5 +229,112 @@ func TestReasoningTextReachesNeitherTheResponseTheRunRecordTheErrorNorTheLog(t *
 				}
 			}
 		})
+	}
+}
+
+func distinctUnit(bytes int) string {
+	var unit strings.Builder
+	for i := 0; unit.Len() < bytes; i++ {
+		unit.WriteString(fmt.Sprintf("%03d,", i))
+	}
+	return unit.String()[:bytes]
+}
+
+func TestTailRepeatEdgesAreReportedExactly(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, reasoning string
+		want            *process.Repeat
+	}{
+		{"exactly five repeats and nothing else", strings.Repeat("ab ", 5), &process.Repeat{Unit: 3, Count: 5}},
+		{"five repeats after a preamble", "preamble" + strings.Repeat("ab ", 5), &process.Repeat{Unit: 3, Count: 5}},
+		{"four repeats and nothing else", strings.Repeat("ab ", 4), nil},
+		{"largest unit", "preamble" + strings.Repeat(distinctUnit(256), 5), &process.Repeat{Unit: 256, Count: 5}},
+		{"largest unit and nothing else", strings.Repeat(distinctUnit(256), 6), &process.Repeat{Unit: 256, Count: 6}},
+		{"unit one byte over the largest", "preamble" + strings.Repeat(distinctUnit(257), 5), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, r := serve(t, emptyReply(tc.reasoning, "stop"))
+			if r.Error == nil || r.Error.Code != "no_answer" {
+				t.Fatalf("scenario did not end without an answer: %+v", r.Error)
+			}
+			got := r.Trace[len(r.Trace)-1].ReasoningRepeat
+			if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+				t.Fatalf("reasoningRepeat = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReasoningRepeatIsReportedOnlyForNoAnswer(t *testing.T) {
+	t.Parallel()
+	repeating := "preamble" + strings.Repeat("R? ", 40)
+	read := completion.Call{ID: "c1", Name: "read_node", Arguments: json.RawMessage(`{"id":90}`)}
+	for _, tc := range []struct {
+		name   string
+		result completion.Result
+		code   string
+	}{
+		{"answer", completion.Result{Text: "answer", FinishReason: "stop", Reasoning: repeating}, ""},
+		{"length", completion.Result{FinishReason: "length", Reasoning: repeating}, "invalid_decision"},
+		{"multiple calls", completion.Result{Calls: []completion.Call{read, read}, Reasoning: repeating}, "invalid_decision"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, r := serve(t, modelFunc(func(context.Context, completion.Request) (completion.Result, error) { return tc.result, nil }))
+			if (tc.code == "") != (r.Error == nil) || (r.Error != nil && r.Error.Code != tc.code) {
+				t.Fatalf("scenario outcome wrong: %+v", r.Error)
+			}
+			judged := 0
+			for _, entry := range r.Trace {
+				if entry.Kind != "judgement" {
+					continue
+				}
+				judged++
+				if entry.ReasoningBytes == nil || *entry.ReasoningBytes != len(repeating) || entry.ReasoningRepeat != nil {
+					t.Errorf("judgement trace = %+v", entry)
+				}
+			}
+			if judged == 0 {
+				t.Fatal("scenario ran no judgement")
+			}
+		})
+	}
+}
+
+func TestNonJudgementEntriesLeaveTheCallDiagnosticsOffTheWire(t *testing.T) {
+	t.Parallel()
+	temperature := 0.4
+	_, body, r := serve(t, modelFunc(func(context.Context, completion.Request) (completion.Result, error) {
+		return completion.Result{Text: "answer", FinishReason: "stop", Reasoning: "think", Temperature: &temperature}, nil
+	}))
+	if r.Status != "completed" {
+		t.Fatalf("scenario did not complete: %+v", r)
+	}
+	var wire struct {
+		Trace []map[string]any `json:"trace"`
+	}
+	if err := json.Unmarshal(body, &wire); err != nil {
+		t.Fatal(err)
+	}
+	judgements, others := 0, 0
+	for _, entry := range wire.Trace {
+		_, bytes := entry["reasoningBytes"]
+		_, finish := entry["finishReason"]
+		_, temp := entry["temperature"]
+		_, repeat := entry["reasoningRepeat"]
+		if entry["kind"] == "judgement" {
+			judgements++
+			if !bytes || !finish || !temp || repeat {
+				t.Errorf("judgement entry keys wrong: %v", entry)
+			}
+			continue
+		}
+		others++
+		if bytes || finish || temp || repeat {
+			t.Errorf("%v entry carries call diagnostics: %v", entry["kind"], entry)
+		}
+	}
+	if judgements == 0 || others == 0 {
+		t.Fatalf("scenario lacked both entry kinds: %d judgements, %d others", judgements, others)
 	}
 }

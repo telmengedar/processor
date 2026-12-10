@@ -7,7 +7,6 @@ const (
 	minRepeatCount = 5
 )
 
-// tailRepeat measures the shortest unit, up to maxRepeatUnit bytes, that repeats back to back at the very end of the reasoning at least minRepeatCount times. It reads the text and keeps nothing of it.
 func tailRepeat(reasoning string) *Repeat {
 	text := []byte(reasoning)
 	for unit := 1; unit <= maxRepeatUnit && unit*minRepeatCount <= len(text); unit++ {
