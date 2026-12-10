@@ -68,20 +68,22 @@ type ContextItem struct {
 }
 
 type Step struct {
-	Version    int                 `json:"version"`
-	Thinking   completion.Thinking `json:"thinking,omitzero"`
-	Model      completion.ModelID  `json:"model,omitempty"`
-	Key        string              `json:"key"`
-	Kind       string              `json:"kind"`
-	Input      any                 `json:"input,omitempty"`
-	Context    []ContextItem       `json:"context,omitempty"`
-	Tools      []int64             `json:"tools,omitempty"`
-	Prompt     string              `json:"prompt,omitempty"`
-	Tool       int64               `json:"tool,omitempty"`
-	Output     any                 `json:"output,omitempty"`
-	Exports    any                 `json:"exports,omitempty"`
-	templateID int64
-	codeID     int64
+	Version          int                 `json:"version"`
+	Thinking         completion.Thinking `json:"thinking,omitzero"`
+	Model            completion.ModelID  `json:"model,omitempty"`
+	Temperature      *float64            `json:"temperature,omitempty"`
+	FrequencyPenalty *float64            `json:"frequencyPenalty,omitempty"`
+	Key              string              `json:"key"`
+	Kind             string              `json:"kind"`
+	Input            any                 `json:"input,omitempty"`
+	Context          []ContextItem       `json:"context,omitempty"`
+	Tools            []int64             `json:"tools,omitempty"`
+	Prompt           string              `json:"prompt,omitempty"`
+	Tool             int64               `json:"tool,omitempty"`
+	Output           any                 `json:"output,omitempty"`
+	Exports          any                 `json:"exports,omitempty"`
+	templateID       int64
+	codeID           int64
 }
 
 type Tool struct {
@@ -140,28 +142,30 @@ type Admission struct {
 }
 
 type Trace struct {
-	Script        []ScriptPhase   `json:"script,omitempty"`
-	Exception     bool            `json:"exception,omitempty"`
-	Ordinal       int             `json:"ordinal"`
-	StepID        int64           `json:"stepId"`
-	Key           string          `json:"key"`
-	Kind          string          `json:"kind"`
-	Hash          string          `json:"hash"`
-	InputHash     string          `json:"inputHash"`
-	Context       []Admission     `json:"context"`
-	Offered       []int64         `json:"offered"`
-	Outcome       string          `json:"outcome"`
-	Error         *Error          `json:"error,omitempty"`
-	Edge          *Edge           `json:"edge,omitempty"`
-	Usage         *loop.Usage     `json:"usage,omitempty"`
-	Provider      *loop.Provider  `json:"provider,omitempty"`
-	Model         string          `json:"model,omitempty"`
-	ModelSource   string          `json:"modelSource,omitempty"`
-	ElapsedMS     int64           `json:"elapsedMs"`
-	TemplateHash  string          `json:"templateHash,omitempty"`
-	TransportHash string          `json:"transportHash,omitempty"`
-	Receipts      []MemoryReceipt `json:"receipts,omitempty"`
-	Repair        *MemoryResult   `json:"repair,omitempty"`
+	Script           []ScriptPhase   `json:"script,omitempty"`
+	Exception        bool            `json:"exception,omitempty"`
+	Ordinal          int             `json:"ordinal"`
+	StepID           int64           `json:"stepId"`
+	Key              string          `json:"key"`
+	Kind             string          `json:"kind"`
+	Hash             string          `json:"hash"`
+	InputHash        string          `json:"inputHash"`
+	Context          []Admission     `json:"context"`
+	Offered          []int64         `json:"offered"`
+	Outcome          string          `json:"outcome"`
+	Error            *Error          `json:"error,omitempty"`
+	Edge             *Edge           `json:"edge,omitempty"`
+	Usage            *loop.Usage     `json:"usage,omitempty"`
+	Provider         *loop.Provider  `json:"provider,omitempty"`
+	Model            string          `json:"model,omitempty"`
+	ModelSource      string          `json:"modelSource,omitempty"`
+	Temperature      *float64        `json:"temperature,omitempty"`
+	FrequencyPenalty *float64        `json:"frequencyPenalty,omitempty"`
+	ElapsedMS        int64           `json:"elapsedMs"`
+	TemplateHash     string          `json:"templateHash,omitempty"`
+	TransportHash    string          `json:"transportHash,omitempty"`
+	Receipts         []MemoryReceipt `json:"receipts,omitempty"`
+	Repair           *MemoryResult   `json:"repair,omitempty"`
 }
 
 type MemoryTarget struct {

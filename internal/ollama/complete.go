@@ -60,7 +60,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		Stream   bool                `json:"stream"`
 		Think    completion.Thinking `json:"think"`
 		Options  wireOptions         `json:"options"`
-	}{c.modelID, messages, tools, false, in.Thinking, wireOptions{NumPredict: in.MaxTokens, Temperature: temperature, TopP: c.sampling.TopP}})
+	}{c.modelID, messages, tools, false, in.Thinking, wireOptions{NumPredict: in.MaxTokens, Temperature: temperature, TopP: c.sampling.TopP, FrequencyPenalty: in.FrequencyPenalty}})
 	if err != nil {
 		return completion.Result{}, err
 	}
@@ -88,7 +88,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 	if err = json.Unmarshal(raw, &wire); err != nil {
 		return completion.Result{}, fmt.Errorf("decode completion: %w", err)
 	}
-	result := completion.Result{Text: wire.Message.Content, FinishReason: wire.DoneReason, Usage: translateUsage(wire.PromptEvalCount, wire.EvalCount), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatRoute)}}
+	result := completion.Result{Text: wire.Message.Content, FinishReason: wire.DoneReason, Usage: translateUsage(wire.PromptEvalCount, wire.EvalCount), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatRoute)}, Temperature: temperature, FrequencyPenalty: in.FrequencyPenalty}
 	for i, call := range wire.Message.ToolCalls {
 		id := call.ID
 		if id == "" {

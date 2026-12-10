@@ -28,19 +28,22 @@ type Message struct {
 }
 
 type Request struct {
-	Messages    []Message
-	Tools       []Tool
-	Thinking    Thinking
-	MaxTokens   int
-	Temperature *float64
+	Messages         []Message
+	Tools            []Tool
+	Thinking         Thinking
+	MaxTokens        int
+	Temperature      *float64
+	FrequencyPenalty *float64
 }
 
 type Result struct {
-	Text         string
-	Calls        []Call
-	FinishReason string
-	Usage        *loop.Usage
-	Provider     loop.Provider
+	Text             string
+	Calls            []Call
+	FinishReason     string
+	Usage            *loop.Usage
+	Provider         loop.Provider
+	Temperature      *float64
+	FrequencyPenalty *float64
 }
 
 type Model interface {

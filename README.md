@@ -743,6 +743,29 @@ The separate legacy `/runs` boolean config behavior is unchanged. Import and JSO
 serialization preserve omission versus explicit false; old binaries reject the
 new step field, so install support before publishing workflows that use it.
 
+## Authored workflow sampling
+
+A `kind:"judgement"` step, in a v1 or v2 definition, can set `temperature` and
+`frequencyPenalty` for its own calls. Both are optional JSON numbers. `temperature`
+must be at least 0 and has no upper bound in the product; `frequencyPenalty` has no
+range at all, and a value the endpoint refuses surfaces as the usual completion
+failure. A zero is a value, not an omission. Action, code and return steps reject
+both fields.
+
+Omitting `temperature` leaves the deployment's `PROCESSOR_MODEL_TEMPERATURE` in
+force exactly as before. Omitting `frequencyPenalty` sends nothing, so the
+endpoint's or modelfile's default applies. On Ollama the penalty travels as
+`options.frequency_penalty`, on OpenAI-compatible endpoints as top-level
+`frequency_penalty`.
+
+Judgement trace entries carry `temperature` and `frequencyPenalty` as the adapter
+put them on the wire, so a deployment default is visible too; each is absent when
+none was sent. Definitions that name neither field behave as before.
+
+A high frequency penalty can keep a model from ever stopping. The product adds no
+token, time or output bound against that: the author's choice is on the trace, and
+only a client disconnect, shutdown or a deployment run bound ends such a run.
+
 ## Native workflow model selection
 
 `POST /process-runs` accepts an optional invocation default, for example

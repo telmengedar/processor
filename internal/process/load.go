@@ -334,7 +334,20 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 	return s, nil
 }
 
+func validateSampling(step Step) error {
+	if step.Temperature != nil && *step.Temperature < 0 {
+		return fmt.Errorf("temperature must be at least 0")
+	}
+	if (step.Temperature != nil || step.FrequencyPenalty != nil) && step.Kind != "judgement" {
+		return fmt.Errorf("temperature and frequencyPenalty require a judgement")
+	}
+	return nil
+}
+
 func validateStep(step Step, s *Snapshot, keys map[string]bool) error {
+	if err := validateSampling(step); err != nil {
+		return err
+	}
 	if s.Definition.Version == 2 {
 		return validateStepV2(step, s)
 	}
