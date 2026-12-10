@@ -281,17 +281,62 @@ func TestNoAnswerRetrySendsXhighThenMediumAndReportsTheEffectiveCalls(t *testing
 		if len(thinking) == 1 {
 			io.WriteString(w, `{"message":{"content":"","thinking":"abcabcabcabcabc"},"done_reason":"stop","prompt_eval_count":2,"eval_count":3}`)
 		} else {
-			io.WriteString(w, `{"message":{"content":"answer","thinking":"done"},"done_reason":"stop","prompt_eval_count":5,"eval_count":7}`)
+			io.WriteString(w, `{"message":{"content":"answer","thinking":"retry-success-private-reasoning"},"done_reason":"stop","prompt_eval_count":5,"eval_count":7}`)
 		}
 	}))
 	defer srv.Close()
-	r := runRetry(t, retryBlueprint(map[string]any{"attempts": 1, "thinking": "medium"}), ollama.NewClient(srv.URL, "same-model", "", loop.Sampling{}, srv.Client()))
-	if r.Error != nil || !reflect.DeepEqual(thinking, []string{"xhigh", "medium"}) || len(r.Trace[0].Attempts) != 2 {
+	b := retryBlueprint(map[string]any{"attempts": 1, "thinking": "medium"})
+	b.MaxJudgements = 2
+	r := runRetry(t, b, ollama.NewClient(srv.URL, "same-model", "", loop.Sampling{}, srv.Client()))
+	if r.Error != nil || r.Status != "completed" || len(r.Trace) != 2 || !reflect.DeepEqual(thinking, []string{"xhigh", "medium"}) || len(r.Trace[0].Attempts) != 2 {
 		t.Fatalf("thinking=%v response=%+v", thinking, r)
 	}
 	first, last := r.Trace[0].Attempts[0], r.Trace[0].Attempts[1]
-	if first.Thinking != completion.NamedThinking("xhigh") || last.Thinking != completion.NamedThinking("medium") || first.FinishReason != "stop" || last.FinishReason != "stop" || *first.ReasoningBytes != 15 || *last.ReasoningBytes != 4 || *r.Trace[0].Usage != (loop.Usage{InTokens: 7, OutTokens: 10}) {
+	if first.Thinking != completion.NamedThinking("xhigh") || last.Thinking != completion.NamedThinking("medium") || first.FinishReason != "stop" || last.FinishReason != "stop" || *first.ReasoningBytes != 15 || *last.ReasoningBytes != 31 || *r.Trace[0].Usage != (loop.Usage{InTokens: 7, OutTokens: 10}) {
 		t.Fatalf("trace=%+v", r.Trace[0])
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Trace []map[string]json.RawMessage `json:"trace"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if len(wire.Trace) != 2 {
+		t.Fatalf("serialized trace has %d entries, want 2", len(wire.Trace))
+	}
+	attempts, present := wire.Trace[0]["attempts"]
+	if !present {
+		t.Fatalf("canonical attempts missing from judgement trace: %s", raw)
+	}
+	var got, want any
+	if err := json.Unmarshal(attempts, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`[
+		{"temperature":0,"frequencyPenalty":-2,"thinking":"xhigh","usage":{"inTokens":2,"outTokens":3},"finishReason":"stop","reasoningBytes":15,"outcome":"no_answer","reasoningRepeat":{"unit":3,"count":5}},
+		{"temperature":0,"frequencyPenalty":-2,"thinking":"medium","usage":{"inTokens":5,"outTokens":7},"finishReason":"stop","reasoningBytes":31,"outcome":"completed"}
+	]`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("serialized attempts lost ordered call diagnostics: %s", attempts)
+	}
+	var usage map[string]int
+	if err := json.Unmarshal(wire.Trace[0]["usage"], &usage); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(usage, map[string]int{"inTokens": 7, "outTokens": 10}) {
+		t.Fatalf("serialized usage does not sum both calls: %v", usage)
+	}
+	if _, present := wire.Trace[1]["attempts"]; present {
+		t.Fatalf("return step acquired attempts: %s", raw)
+	}
+	if strings.Contains(string(raw), "abcabcabcabcabc") || strings.Contains(string(raw), "retry-success-private-reasoning") {
+		t.Fatalf("reasoning retained in serialized response: %s", raw)
 	}
 }
 
