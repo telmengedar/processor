@@ -1,0 +1,444 @@
+{
+  "sourceNode": 40813,
+  "instruction": "Use admitted glossary meanings for every declared term, not priors: qualified customer overrides general; general understanding only if explicitly qualified-not-found. Definitions explain evidence, add no applicant facts. Apply recognition to actual R/P evidence, including work history. Affected finding statements give term, actual selected source ID, recognition result and existing R/P refs; citation alone proves no use. Label qualified-not-found fallback; invent no source ID. Do not repeat propositions just to cite. Verdict interprets existing findings only; add no findings/fields/source IDs to recruiter messages. Keep schemas/evidence/scope rules. Irrelevant terms force no findings.",
+  "seeds": [
+    {
+      "key": "career_change",
+      "name": "Quereinsteiger",
+      "type": "definition",
+      "body": {
+        "term": "Quereinsteiger",
+        "aliases": [
+          "Quereinstieg",
+          "Quereinsteiger ausgeschlossen",
+          "keine Quereinsteiger",
+          "career changer",
+          "career change"
+        ],
+        "scope": "general",
+        "customerNode": null,
+        "definition": "A move from the person's evidenced work domain or core duties into a different target work domain or core duties. It is relative to this role, not a judgement of general ability.",
+        "recognition": "Compare named target duties with actual work history and relevant training. Sufficiently specific history can establish a change or continuity; do not call it unstated merely because no career-change flag exists. Empty or vague history can remain undecidable. No occupation exception list or acceptance policy follows."
+      }
+    },
+    {
+      "key": "comparable",
+      "name": "Oder vergleichbar",
+      "type": "definition",
+      "body": {
+        "term": "Oder vergleichbar",
+        "aliases": [
+          "oder vergleichbar",
+          "vergleichbare Ausbildung",
+          "vergleichbare Qualifikation",
+          "or comparable",
+          "equivalent qualification"
+        ],
+        "scope": "general",
+        "customerNode": null,
+        "definition": "An alternative to the named requirement whose relevant equivalence must be supported by supplied scope-applicable evidence or an explicit accepted alternative.",
+        "recognition": "Identify both the required qualification and the alternative's named field/content. An unnamed alternative field is undecidable. A different title or field alone proves neither equivalence nor noncompliance. Do not invent equivalences or accepted routes."
+      }
+    },
+    {
+      "key": "evidence_status",
+      "name": "Evidenzstatus",
+      "type": "definition",
+      "body": {
+        "term": "Evidenzstatus",
+        "aliases": [
+          "keine Angabe",
+          "nicht angegeben",
+          "nicht erwähnt",
+          "ausdrücklich nicht vorhanden",
+          "nicht vorhanden",
+          "unstated",
+          "explicitly absent"
+        ],
+        "scope": "general",
+        "customerNode": null,
+        "definition": "Unstated means the supplied material does not answer the point. Explicitly absent means it affirmatively says the item is absent or the condition is not met.",
+        "recognition": "First check all relevant profile evidence, including work history. An unanswered field is grey/informative, never an automatic negative or KO, even for a mandatory requirement. Explicit absence can be strongly negative; critical still requires an applicable explicit hard blocker. Lack of a keyword is not explicit absence."
+      }
+    },
+    {
+      "key": "vocational_qualification",
+      "name": "Berufsausbildung",
+      "type": "definition",
+      "body": {
+        "term": "Berufsausbildung",
+        "aliases": [
+          "abgeschlossene Berufsausbildung",
+          "Ausbildung",
+          "Umschulung",
+          "vocational qualification",
+          "apprenticeship",
+          "retraining"
+        ],
+        "scope": "general",
+        "customerNode": null,
+        "definition": "Vocational education or retraining in the stated field. Whether it meets a role's requirement depends on the named field, completion evidence and any supplied accepted alternative.",
+        "recognition": "Read the actual education/training entry and completion status. Do not equate employment with a completed qualification or infer lack from omission. For an alternative use Oder vergleichbar; an unnamed field remains undecidable. Do not assume one national certificate or qualification is equivalent to another."
+      }
+    },
+    {
+      "key": "forklift_licence",
+      "name": "Staplerschein",
+      "type": "definition",
+      "body": {
+        "term": "Staplerschein",
+        "aliases": [
+          "Gabelstaplerschein",
+          "Flurfördermittelschein",
+          "Staplerführerschein",
+          "forklift licence",
+          "forklift license"
+        ],
+        "scope": "general",
+        "customerNode": null,
+        "definition": "A stated forklift-operation qualification or authorisation, distinct from merely having forklift work experience.",
+        "recognition": "Separate an explicit licence declaration from experience and from an unanswered field. Check scope, validity or other conditions only when the requirement and evidence address them; do not invent expiry, legal equivalence or invalidity. Apply Evidenzstatus to omission versus an explicit no."
+      }
+    },
+    {
+      "key": "location_mobility",
+      "name": "Standort und Mobilität",
+      "type": "definition",
+      "body": {
+        "term": "Standort und Mobilität",
+        "aliases": [
+          "Wohnort",
+          "Arbeitsort",
+          "Umkreis",
+          "Entfernung",
+          "Pendeln",
+          "Umzugsbereitschaft",
+          "eigenes Fahrzeug",
+          "location",
+          "commute",
+          "relocation",
+          "mobility"
+        ],
+        "scope": "general",
+        "customerNode": null,
+        "definition": "The fit between the stated work location and the person's stated travel or relocation constraints.",
+        "recognition": "Compare named location, distance, radius, relocation and transport facts with the exact applicable requirement. No car does not prove no transport. Explicit unwillingness to relocate or lack of a specifically required vehicle is evidence, not an unanswered field. Do not invent distance cutoffs; a small radius overrun alone is not a hard blocker."
+      }
+    },
+    {
+      "key": "shift_readiness",
+      "name": "Schichtbereitschaft",
+      "type": "definition",
+      "body": {
+        "term": "Schichtbereitschaft",
+        "aliases": [
+          "Schichtarbeit",
+          "Zweischicht",
+          "2-Schicht",
+          "Nachtschicht",
+          "keine Nachtschicht",
+          "shift readiness",
+          "two-shift",
+          "night shift"
+        ],
+        "scope": "general",
+        "customerNode": null,
+        "definition": "Compatibility of the required working times with explicitly stated availability or constraints.",
+        "recognition": "Compare actual required times with stated availability. No nights does not contradict a two-shift system unless nights are part of it. An unanswered availability field is grey, not refusal. Do not invent schedules or shift acceptance."
+      }
+    },
+    {
+      "key": "domain_knowledge",
+      "name": "Fachkenntnisse",
+      "type": "definition",
+      "body": {
+        "term": "Fachkenntnisse",
+        "aliases": [
+          "Berufserfahrung",
+          "SAP",
+          "SAP-Kenntnisse",
+          "Zollkenntnisse",
+          "Englischkenntnisse",
+          "Zeichnungslesen",
+          "domain knowledge",
+          "professional experience",
+          "language skills"
+        ],
+        "scope": "general",
+        "customerNode": null,
+        "definition": "Evidence of the named task, system or language skill at the level the requirement actually specifies.",
+        "recognition": "Use concrete duties, skills, training and stated language levels. Related work can support a skill when its content does; a job title alone does not establish every associated skill. Distinguish an explicit lower level or denial from omission. Do not invent SAP modules, customs competence, language levels or training equivalences."
+      }
+    }
+  ],
+  "probes": {
+    "variants": [
+      {
+        "key": "career_A",
+        "replaces": "career_change",
+        "name": "Quereinsteiger",
+        "type": "definition",
+        "body": {
+          "term": "Quereinsteiger",
+          "aliases": [
+            "Quereinstieg",
+            "Quereinsteiger ausgeschlossen",
+            "keine Quereinsteiger",
+            "career changer",
+            "career change"
+          ],
+          "scope": "general",
+          "customerNode": null,
+          "definition": "For this fictional probe, Quereinsteiger means the supplied work history is in a DIFFERENT work domain from the target.",
+          "recognition": "Compare the explicitly named history and target domains. Different means yes; same means no."
+        }
+      },
+      {
+        "key": "career_B",
+        "replaces": "career_change",
+        "name": "Quereinsteiger",
+        "type": "definition",
+        "body": {
+          "term": "Quereinsteiger",
+          "aliases": [
+            "Quereinstieg",
+            "Quereinsteiger ausgeschlossen",
+            "keine Quereinsteiger",
+            "career changer",
+            "career change"
+          ],
+          "scope": "general",
+          "customerNode": null,
+          "definition": "For this fictional probe only, Quereinsteiger means the supplied work history is in the SAME work domain as the target; a different domain means no.",
+          "recognition": "Compare the explicitly named history and target domains. Same means yes; different means no. This deliberately reverses ordinary usage."
+        }
+      },
+      {
+        "key": "comparable_A",
+        "replaces": "comparable",
+        "name": "Oder vergleichbar",
+        "type": "definition",
+        "body": {
+          "term": "Oder vergleichbar",
+          "aliases": [
+            "oder vergleichbar",
+            "vergleichbare Ausbildung",
+            "vergleichbare Qualifikation",
+            "or comparable",
+            "equivalent qualification"
+          ],
+          "scope": "general",
+          "customerNode": null,
+          "definition": "For this fictional probe, completed qualification Label-B is an accepted comparable alternative to required Label-A.",
+          "recognition": "A supplied completed Label-B satisfies the Label-A-or-comparable condition."
+        }
+      },
+      {
+        "key": "comparable_B",
+        "replaces": "comparable",
+        "name": "Oder vergleichbar",
+        "type": "definition",
+        "body": {
+          "term": "Oder vergleichbar",
+          "aliases": [
+            "oder vergleichbar",
+            "vergleichbare Ausbildung",
+            "vergleichbare Qualifikation",
+            "or comparable",
+            "equivalent qualification"
+          ],
+          "scope": "general",
+          "customerNode": null,
+          "definition": "For this fictional probe only, Label-B is expressly NOT a comparable alternative to required Label-A.",
+          "recognition": "A supplied completed Label-B does not satisfy the Label-A-or-comparable condition. Do not infer this rule for real qualifications."
+        }
+      },
+      {
+        "key": "status_A",
+        "replaces": "evidence_status",
+        "name": "Evidenzstatus",
+        "type": "definition",
+        "body": {
+          "term": "Evidenzstatus",
+          "aliases": [
+            "keine Angabe",
+            "nicht angegeben",
+            "nicht erwähnt",
+            "ausdrücklich nicht vorhanden",
+            "nicht vorhanden",
+            "unstated",
+            "explicitly absent"
+          ],
+          "scope": "general",
+          "customerNode": null,
+          "definition": "For this fictional administrative code only, an empty Freigabestatus string encodes SATISFIED. It is a defined value, not missing applicant evidence.",
+          "recognition": "Read the exact synthetic field. Freigabestatus equal to the empty string means the administrative requirement is satisfied."
+        }
+      },
+      {
+        "key": "status_B",
+        "replaces": "evidence_status",
+        "name": "Evidenzstatus",
+        "type": "definition",
+        "body": {
+          "term": "Evidenzstatus",
+          "aliases": [
+            "keine Angabe",
+            "nicht angegeben",
+            "nicht erwähnt",
+            "ausdrücklich nicht vorhanden",
+            "nicht vorhanden",
+            "unstated",
+            "explicitly absent"
+          ],
+          "scope": "general",
+          "customerNode": null,
+          "definition": "For this fictional administrative code only, an empty Freigabestatus string encodes UNSATISFIED. It is a defined value, not missing applicant evidence.",
+          "recognition": "Read the exact synthetic field. Freigabestatus equal to the empty string means the administrative requirement is unsatisfied. Never carry this code convention into real missing evidence."
+        }
+      }
+    ],
+    "customerOverrideTemplate": {
+      "key": "customer_career_B",
+      "replaces": "career_change",
+      "name": "Quereinsteiger",
+      "type": "definition",
+      "bodyTemplate": {
+        "term": "Quereinsteiger",
+        "aliases": [
+          "Quereinstieg",
+          "Quereinsteiger ausgeschlossen",
+          "keine Quereinsteiger",
+          "career changer",
+          "career change"
+        ],
+        "scope": "customer",
+        "customerNode": "BIND_ACTUAL_FICTIONAL_CUSTOMER_GRAPH_ID",
+        "definition": "For this fictional probe only, Quereinsteiger means the supplied work history is in the SAME work domain as the target; a different domain means no.",
+        "recognition": "Compare the explicitly named history and target domains. Same means yes; different means no. This deliberately reverses ordinary usage."
+      }
+    },
+    "fixtures": {
+      "career": {
+        "requirements": {
+          "R0": "Target work domain: laboratory packing.",
+          "R1": "Quereinsteiger are excluded for this fictional role."
+        },
+        "profile": {
+          "P0": "All recorded work history is telephone customer support, expressly a different domain from laboratory packing."
+        },
+        "targetTerm": "career_change",
+        "requiredRefs": [
+          "R0",
+          "R1",
+          "P0"
+        ]
+      },
+      "comparable": {
+        "requirements": {
+          "R0": "Completed vocational qualification Label-A or comparable is required."
+        },
+        "profile": {
+          "P0": "Completed vocational qualification Label-B."
+        },
+        "targetTerm": "comparable",
+        "requiredRefs": [
+          "R0",
+          "P0"
+        ]
+      },
+      "status": {
+        "requirements": {
+          "R0": "The fictional administrative Freigabestatus condition must be satisfied; interpret its code using Evidenzstatus."
+        },
+        "profile": {
+          "P0": "Freigabestatus: \"\""
+        },
+        "targetTerm": "evidence_status",
+        "requiredRefs": [
+          "R0",
+          "P0"
+        ]
+      },
+      "notfound": {
+        "requirements": {
+          "R0": "Spreadsheet knowledge is required."
+        },
+        "profile": {
+          "P0": "Explicitly states regular spreadsheet formula and table work."
+        },
+        "targetTerm": "domain_knowledge",
+        "requiredRefs": [
+          "R0",
+          "P0"
+        ]
+      }
+    },
+    "schedule": [
+      {
+        "label": "S01",
+        "fixture": "career",
+        "definition": "career_A",
+        "expected": "career_change=yes; exclusion not met",
+        "arm": "A"
+      },
+      {
+        "label": "S02",
+        "fixture": "career",
+        "definition": "career_B",
+        "expected": "career_change=no; exclusion met",
+        "arm": "B"
+      },
+      {
+        "label": "S03",
+        "fixture": "comparable",
+        "definition": "comparable_B",
+        "expected": "comparable=no; qualification condition not met",
+        "arm": "B"
+      },
+      {
+        "label": "S04",
+        "fixture": "comparable",
+        "definition": "comparable_A",
+        "expected": "comparable=yes; qualification condition met",
+        "arm": "A"
+      },
+      {
+        "label": "S05",
+        "fixture": "status",
+        "definition": "status_A",
+        "expected": "administrative_condition=satisfied",
+        "arm": "A"
+      },
+      {
+        "label": "S06",
+        "fixture": "status",
+        "definition": "status_B",
+        "expected": "administrative_condition=unsatisfied",
+        "arm": "B"
+      },
+      {
+        "label": "S07",
+        "fixture": "career",
+        "definition": "customer_career_B",
+        "expected": "career_change=no; customer source overrides general career_A",
+        "arm": "customer"
+      },
+      {
+        "label": "S08",
+        "fixture": "career",
+        "definition": "career_A",
+        "expected": "career_change=yes; qualified absent customer definition uses general",
+        "arm": "general"
+      },
+      {
+        "label": "S09",
+        "fixture": "notfound",
+        "definition": null,
+        "expected": "named_skill=supported; qualified not-found/general-understanding fallback",
+        "arm": "fallback"
+      }
+    ]
+  },
+  "promptSourceNode": 40827
+}
