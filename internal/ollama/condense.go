@@ -42,6 +42,7 @@ type condenseRequest struct {
 }
 
 type condenseOptions struct {
+	NumCtx           int      `json:"num_ctx,omitempty"`
 	NumPredict       int      `json:"num_predict,omitempty"`
 	Temperature      *float64 `json:"temperature,omitempty"`
 	TopP             *float64 `json:"top_p,omitempty"`
@@ -68,6 +69,7 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 		Stream:   false,
 		Think:    thinking,
 		Options: condenseOptions{
+			NumCtx:           c.contextTokens[c.modelID],
 			NumPredict:       maxOutputTokens,
 			Temperature:      c.sampling.Temperature,
 			TopP:             c.sampling.TopP,

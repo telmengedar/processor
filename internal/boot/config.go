@@ -65,12 +65,13 @@ type GraphConfig struct {
 
 // ModelConfig is what a model client needs to reach a model endpoint.
 type ModelConfig struct {
-	Protocol    string
-	URL         string
-	ID          string
-	Key         string
-	Temperature *float64
-	TopP        *float64
+	Protocol      string
+	URL           string
+	ID            string
+	Key           string
+	Temperature   *float64
+	TopP          *float64
+	ContextTokens map[string]int
 }
 
 type lookupFunc func(key string) (string, bool)
@@ -275,10 +276,19 @@ func loadModel(lookup lookupFunc) (ModelConfig, error) {
 		return ModelConfig{}, err
 	}
 
-	return ModelConfig{Protocol: protocol, URL: url, ID: id, Key: key, Temperature: temperature, TopP: topP}, nil
+	contextTokens, err := loadOllamaContextTokens(lookup)
+	if err != nil {
+		return ModelConfig{}, err
+	}
+
+	return ModelConfig{Protocol: protocol, URL: url, ID: id, Key: key, Temperature: temperature, TopP: topP, ContextTokens: contextTokens}, nil
 }
 
 func loadCondenseModel(lookup lookupFunc) (ModelConfig, bool, error) {
+	contextTokens, err := loadOllamaContextTokens(lookup)
+	if err != nil {
+		return ModelConfig{}, false, err
+	}
 	url, present := lookup(envCondenseModelURL)
 	if !present {
 		return ModelConfig{}, false, nil
@@ -315,7 +325,7 @@ func loadCondenseModel(lookup lookupFunc) (ModelConfig, bool, error) {
 		return ModelConfig{}, false, err
 	}
 
-	return ModelConfig{Protocol: protocol, URL: url, ID: id, Key: key, Temperature: temperature, TopP: topP}, true, nil
+	return ModelConfig{Protocol: protocol, URL: url, ID: id, Key: key, Temperature: temperature, TopP: topP, ContextTokens: contextTokens}, true, nil
 }
 
 func loadProtocol(lookup lookupFunc, key string) (string, error) {

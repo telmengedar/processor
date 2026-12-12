@@ -52,11 +52,12 @@ var _ loop.ModelPort = (*Client)(nil)
 
 // Client is a client for ollama's native chat protocol.
 type Client struct {
-	baseURL    string
-	modelID    string
-	apiKey     string
-	sampling   loop.Sampling
-	httpClient *http.Client
+	baseURL       string
+	modelID       string
+	apiKey        string
+	contextTokens map[string]int
+	sampling      loop.Sampling
+	httpClient    *http.Client
 }
 
 // NewClient builds a Client against baseURL, requesting modelID and sampling on every call, a judgement call's own temperature replacing the sampling's for that call.
@@ -113,6 +114,7 @@ func (c *Client) judge(ctx context.Context, in loop.JudgeInput, endpoint string)
 		Stream:   false,
 		Think:    in.Thinking,
 		Options: wireOptions{
+			NumCtx:      c.contextTokens[c.modelID],
 			NumPredict:  in.MaxOutputTokens,
 			Temperature: sampling.Temperature,
 			TopP:        sampling.TopP,

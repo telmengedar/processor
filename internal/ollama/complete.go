@@ -64,7 +64,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		Stream   bool                `json:"stream"`
 		Think    completion.Thinking `json:"think"`
 		Options  wireOptions         `json:"options"`
-	}{c.modelID, messages, tools, false, thinking, wireOptions{NumPredict: in.MaxTokens, Temperature: temperature, TopP: c.sampling.TopP, FrequencyPenalty: in.FrequencyPenalty}})
+	}{c.modelID, messages, tools, false, thinking, wireOptions{NumCtx: c.contextTokens[c.modelID], NumPredict: in.MaxTokens, Temperature: temperature, TopP: c.sampling.TopP, FrequencyPenalty: in.FrequencyPenalty}})
 	if err != nil {
 		return completion.Result{}, err
 	}
