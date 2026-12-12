@@ -161,6 +161,7 @@ type Admission struct {
 }
 
 type Trace struct {
+	ControlCaptureID string              `json:"controlCaptureId,omitempty"`
 	Attempts         []Attempt           `json:"attempts,omitempty"`
 	Thinking         completion.Thinking `json:"thinking,omitzero"`
 	Script           []ScriptPhase       `json:"script,omitempty"`
@@ -270,12 +271,13 @@ func failure(code, message string) *Error {
 }
 
 type Engine struct {
-	caller   *callerTask
-	scope    *taskScope
-	Operator *Operator
-	Graph    Graph
-	Model    completion.Model
-	Python   Python
+	ControlCapture *ControlCapture
+	caller         *callerTask
+	scope          *taskScope
+	Operator       *Operator
+	Graph          Graph
+	Model          completion.Model
+	Python         Python
 	// ContextBytes overrides the byte ceiling on a v2 judgement's rendered messages with the transport, and on the transport itself; zero leaves MaxContextBytes.
 	ContextBytes int
 	// RunBound is the deadline a deployment sets on one run; zero leaves the run without one.

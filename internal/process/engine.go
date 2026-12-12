@@ -54,6 +54,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 		response.Error = asError(err, "model_unavailable")
 		return response
 	}
+	capture := e.ControlCapture.begin(s)
 	state := map[string]any{}
 	var transport *transportRuntime
 	if s.Definition.Version == 2 {
@@ -97,6 +98,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 		}
 		input, bindErr := resolve(step.Input)
 		trace.InputHash = hashJSON(input)
+		var control *controlEvent
 		var value any
 		var local map[string]any
 		skipNative := false
@@ -265,6 +267,13 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					}
 					calls++
 					result, callErr := model.Complete(ctx, call)
+					if control != nil {
+						capture.collector.emit(control.record)
+					}
+					control = capture.observe(s, step, trace, attempt+1, call, result, callErr)
+					if control != nil {
+						trace.ControlCaptureID = capture.id
+					}
 					entry := Attempt{Outcome: "model_unavailable"}
 					trace.FinishReason, trace.ReasoningBytes, trace.ReasoningRepeat = "", nil, nil
 					trace.Temperature, trace.FrequencyPenalty, trace.Thinking = nil, nil, completion.Thinking{}
@@ -296,6 +305,9 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 								entry.ReasoningRepeat = trace.ReasoningRepeat
 							}
 						}
+					}
+					if control != nil {
+						control.converted(value, pending, err)
 					}
 					attempts = append(attempts, entry)
 					if len(attempts) > 1 {
@@ -363,10 +375,13 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 				}
 				transport.local = local
 			} else {
-				edge, err = nextEdge(s.Edges[current], jsonValue(value))
+				edge, err = nextEdgeObserved(s.Edges[current], jsonValue(value), control)
 			}
 			if err == nil && transport != nil {
 				err = transport.advance(step.Exports, request.Arguments, value)
+				if control != nil {
+					control.exports(value, err)
+				}
 			}
 			if err == nil && step.codeID != 0 && edge.Target == 0 {
 				if err = e.arguments(ctx, s.Definition.Outputs, transport.data, true); err != nil {
@@ -381,6 +396,9 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 				previous = current
 				current = edge.Target
 			}
+		}
+		if control != nil {
+			capture.collector.emit(control.record)
 		}
 		trace.ElapsedMS = time.Since(started).Milliseconds()
 		if transport != nil {
@@ -514,6 +532,13 @@ func decision(s *Snapshot, step Step, id int64, result completion.Result) (any, 
 }
 
 func nextEdge(edges []Edge, result any) (Edge, error) {
+	return nextEdgeObserved(edges, result, nil)
+}
+
+func nextEdgeObserved(edges []Edge, result any, control *controlEvent) (selected Edge, routeErr error) {
+	if control != nil {
+		defer func() { control.routed(selected, routeErr) }()
+	}
 	var matches []Edge
 	var fallback *Edge
 	for _, edge := range edges {
@@ -521,10 +546,17 @@ func nextEdge(edges []Edge, result any) (Edge, error) {
 		if t.Default {
 			copy := edge
 			fallback = &copy
+			if control != nil {
+				control.record.DefaultPresent = true
+			}
 			continue
 		}
 		v, err := pathValue(result, t.When.Path)
-		if err == nil && reflect.DeepEqual(jsonValue(v), jsonValue(t.When.Equals)) {
+		matched := err == nil && reflect.DeepEqual(jsonValue(v), jsonValue(t.When.Equals))
+		if control != nil {
+			control.predicate(edge, v, err, matched)
+		}
+		if matched {
 			matches = append(matches, edge)
 		}
 	}
