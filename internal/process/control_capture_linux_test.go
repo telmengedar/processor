@@ -24,6 +24,7 @@ type captureModel struct {
 	fallback bool
 }
 
+func (m *captureModel) ModelID() string { return "qwen3.8:27b" }
 func (m *captureModel) Complete(_ context.Context, _ completion.Request) (completion.Result, error) {
 	if m.fallback {
 		panic("configured client used")
@@ -81,15 +82,15 @@ func captureFixture(t *testing.T) (*draftGraph, Request, *Snapshot, controlPins)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pins := controlPins{root: Member{snap.ID, snap.Hash}, tool: Member{pub.Members["selection"], snap.Hashes[pub.Members["selection"]]}}
+	pins := controlPins{Steps: make([]Member, 2), Templates: make([]Member, 2), StageTools: []int64{0, pub.Members["selection"]}, Edges: make([]controlEdgePin, 4), Root: Member{snap.ID, snap.Hash}, AssessmentTool: Member{pub.Members["selection"], snap.Hashes[pub.Members["selection"]]}}
 	at := 0
 	for i, name := range []string{"participation", "assessment"} {
 		id := pub.Members[name]
 		step := snap.Steps[id]
-		pins.steps[i] = Member{id, snap.Hashes[id]}
-		pins.templates[i] = Member{step.templateID, snap.Hashes[step.templateID]}
+		pins.Steps[i] = Member{id, snap.Hashes[id]}
+		pins.Templates[i] = Member{step.templateID, snap.Hashes[step.templateID]}
 		for _, edge := range snap.Edges[id] {
-			pins.edges[at] = controlEdgePin{edge.Source, edge.Target, Hash(edge.Context)}
+			pins.Edges[at] = controlEdgePin{edge.Source, edge.Target, Hash(edge.Context)}
 			at++
 		}
 	}
@@ -256,15 +257,15 @@ func TestControlCaptureFiltersAndActualPredicateResult(t *testing.T) {
 			case "root":
 				s.Hash = "drift"
 			case "step":
-				s.Hashes[p.steps[0].ID] = "drift"
+				s.Hashes[p.Steps[0].ID] = "drift"
 			case "template":
-				s.Hashes[p.templates[0].ID] = "drift"
+				s.Hashes[p.Templates[0].ID] = "drift"
 			case "tool":
-				s.Hashes[p.tool.ID] = "drift"
+				s.Hashes[p.AssessmentTool.ID] = "drift"
 			case "edge":
-				s.Edges[p.steps[0].ID][0].Context += " "
+				s.Edges[p.Steps[0].ID][0].Context += " "
 			case "added_edge":
-				s.Edges[p.steps[0].ID] = append(s.Edges[p.steps[0].ID], s.Edges[p.steps[0].ID][0])
+				s.Edges[p.Steps[0].ID] = append(s.Edges[p.Steps[0].ID], s.Edges[p.Steps[0].ID][0])
 			}
 			if c.begin(s) != nil {
 				t.Fatal("drift captured")
@@ -276,14 +277,14 @@ func TestControlCaptureFiltersAndActualPredicateResult(t *testing.T) {
 	if session == nil {
 		t.Fatal("positive fixture refused")
 	}
-	step := snapshot.Steps[pins.steps[0].ID]
-	trace := Trace{StepID: pins.steps[0].ID, Model: "qwen3.8:27b"}
+	step := snapshot.Steps[pins.Steps[0].ID]
+	trace := Trace{StepID: pins.Steps[0].ID, Model: "qwen3.8:27b"}
 	if session.observe(snapshot, step, trace, 1, completion.Request{}, completion.Result{Text: "secret"}, nil) != nil {
 		t.Fatal("wrong model captured")
 	}
 	event := &controlEvent{}
 	calls := 0
-	edges := snapshot.Edges[pins.steps[0].ID]
+	edges := snapshot.Edges[pins.Steps[0].ID]
 	value := map[string]any{"kind": "reply", "reply": "REPLY"}
 	before, _ := nextEdge(edges, value)
 	actual, err := nextEdgeObserved(edges, value, event)
@@ -492,7 +493,7 @@ func TestRunControlCaptureNoAnswerRetryAndExportFailure(t *testing.T) {
 			g, request, snap, pins := captureFixture(t)
 			var results []completion.Result
 			if scenario == "retry" {
-				id := pins.steps[0].ID
+				id := pins.Steps[0].ID
 				var body map[string]any
 				json.Unmarshal([]byte(g.nodes[id].Content), &body)
 				body["noAnswerRetry"] = map[string]any{"attempts": 1, "thinking": false}
@@ -502,7 +503,7 @@ func TestRunControlCaptureNoAnswerRetryAndExportFailure(t *testing.T) {
 				g.nodes[id] = node
 				results = []completion.Result{{Reasoning: "private-reasoning-sentinel"}, {Text: "SILENCE"}}
 			} else {
-				id := pins.steps[1].ID
+				id := pins.Steps[1].ID
 				var body map[string]any
 				json.Unmarshal([]byte(g.nodes[id].Content), &body)
 				body["exports"] = map[string]any{"facts": map[string]any{"source": "result", "path": "args.missing"}}
@@ -526,9 +527,9 @@ func TestRunControlCaptureNoAnswerRetryAndExportFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			pins.root.SHA256 = snap.Hash
-			for i := range pins.steps {
-				pins.steps[i].SHA256 = snap.Hashes[pins.steps[i].ID]
+			pins.Root.SHA256 = snap.Hash
+			for i := range pins.Steps {
+				pins.Steps[i].SHA256 = snap.Hashes[pins.Steps[i].ID]
 			}
 			c := captureMemory(pins)
 			m := &captureModel{results: results, fallback: true}
