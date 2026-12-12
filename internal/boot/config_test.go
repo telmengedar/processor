@@ -2,6 +2,7 @@ package boot
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode"
@@ -982,7 +983,7 @@ func TestLoadCondenseModelIsUnconfiguredWhenOnlyTheTurnsModelIsSet(t *testing.T)
 	if configured {
 		t.Fatal("configured = true with no PROCESSOR_CONDENSE_MODEL_* set, want false — the turn's own model must never be a fallback")
 	}
-	if cfg != (ModelConfig{}) {
+	if !reflect.DeepEqual(cfg, ModelConfig{}) {
 		t.Fatalf("cfg = %+v, want the zero value when unconfigured", cfg)
 	}
 }

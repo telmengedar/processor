@@ -288,7 +288,7 @@ decides how much of it is honoured.
 
 ### Configuration
 
-Twenty-three environment variables, seventeen in the table below and the six `PROCESSOR_CONDENSE_MODEL_*` ones after it, read once — still the module's one environment read site
+Environment variables, including the `PROCESSOR_CONDENSE_MODEL_*` settings described below, read once — still the module's one environment read site
 (`internal/boot/config.go`). `cmd/processor` calls every loader at startup and stops at the first one that
 refuses, so a startup error names the variable that caused it:
 
@@ -311,6 +311,7 @@ refuses, so a startup error names the variable that caused it:
 | `PROCESSOR_MODEL_TIMEOUT` | `5m` | The timeout of one call to the judgement model, as a Go duration, under both protocols; the boot report of call-site affordability uses it. Absent means five minutes. The fill and the condense model keep their own bound. Present-but-empty, unparsable, zero or negative is a startup error naming the variable. |
 | `PROCESSOR_CONTEXT_BYTES` | `32768` | The byte ceiling on one version-2 judgement — its rendered messages plus all incoming transport — and on the transport a step hands on, as a whole number of bytes. Absent means 32768. Version-1 definitions and the judgement of an operator task keep 32768, while the transport a version-2 step of an operator task hands on takes the configured ceiling. Present-but-empty, unparsable, zero or negative is a startup error naming the variable. |
 | `PROCESSOR_MODEL_TOP_P` | *(none — optional, nothing is sent)* | The nucleus-sampling mass sent with every model call. **Absent means the parameter is omitted from the request entirely**, not sent as `0`: `temperature: 0` is the conventional spelling of greedy decoding, but `top_p: 0` is *endpoint-dependent* — the OpenAI-compatible protocol does not specify what a runtime must do with it, and runtimes differ — so there is no value that spells "unset" and none is invented. Asserting `1.0` instead would claim knowledge of an endpoint this service deliberately does not have. Present-but-empty is a startup error, and so is a non-numeric value; both name the variable. |
+| `PROCESSOR_OLLAMA_CONTEXT_TOKENS` | *(none — optional, nothing is sent)* | JSON object mapping exact Ollama model IDs to positive integer context token counts. Shared by judgement and condense model profiles, including run/step model selections, tools, retries and derivation. An absent model entry omits `options.num_ctx`; it never inherits another model's count. Unset or `{}` preserves endpoint defaults. Present blank/null/non-object, duplicate or invalid model IDs, trailing JSON and values other than positive JSON integers representable as Go `int` are startup errors. No token count is hardcoded and OpenAI-compatible requests are unchanged. |
 
 ```sh
 PROCESSOR_HTTP_ADDR=:9090 \
@@ -820,6 +821,25 @@ OpenAI-compatible calls report false for their fixed `reasoning_effort:"none"`.
 Validation warns about unchanged greedy retry sampling at temperature zero; an
 omitted initial temperature makes that warning conditional on the deployment default.
 The catalogue exposes the policy through the editor's existing JSON field control.
+
+## Per-model Ollama context tokens
+
+Set the startup registry explicitly when qwen4 should request 65,536 tokens:
+
+```sh
+PROCESSOR_OLLAMA_CONTEXT_TOKENS='{"qwen4:35b-a3b-q4_K_M":65536,"another-model:tag":32768}'
+```
+
+The second entry illustrates an independent setting. Keys match the exact selected
+model ID, including case and tag; aliases need their own entries. This applies to
+every Ollama `/api/chat` call from both model profiles. Native judgement/run/model
+selection keeps its existing precedence; there is no per-run or per-step token-window
+override. The registry is read at startup and copied into each configured client.
+
+An unlisted model sends no `num_ctx` and uses the endpoint/modelfile behavior. The
+example is configuration, not a built-in qwen4 default or evidence of active GPU
+allocation. `num_ctx` counts tokens; `PROCESSOR_CONTEXT_BYTES` separately controls
+Processor's rendered context bytes. Neither setting is converted into the other.
 
 ## Native workflow model selection
 

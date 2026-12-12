@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -60,7 +61,7 @@ func TestBootBuildsTheFillPortOverTheJudgementModelWhenNoCondenseModelIsConfigur
 	judgement := boot.ModelConfig{Protocol: boot.ProtocolOpenAICompat, URL: "http://judge.invalid/v1", ID: "judge-model"}
 
 	cfg, fromJudgement := FillModel(boot.ModelConfig{}, false, judgement)
-	if !fromJudgement || cfg != judgement {
+	if !fromJudgement || !reflect.DeepEqual(cfg, judgement) {
 		t.Fatalf("FillModel = %+v (from judgement %v), want the judgement model's configuration", cfg, fromJudgement)
 	}
 
@@ -81,7 +82,7 @@ func TestACondenseModelWhenConfiguredIsTheOneTheFillRunsOn(t *testing.T) {
 	condensing := boot.ModelConfig{Protocol: boot.ProtocolOllama, URL: "http://condense.invalid", ID: "condense-model"}
 
 	cfg, fromJudgement := FillModel(condensing, true, judgement)
-	if fromJudgement || cfg != condensing {
+	if fromJudgement || !reflect.DeepEqual(cfg, condensing) {
 		t.Fatalf("FillModel = %+v (from judgement %v), want the condense model's configuration", cfg, fromJudgement)
 	}
 }

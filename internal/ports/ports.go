@@ -106,7 +106,11 @@ func fillModel(cfg boot.ModelConfig, sampling loop.Sampling) (condense.ModelPort
 	case boot.ProtocolOpenAICompat:
 		return &fillOpenAICompatModel{client: openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, nil)}, nil
 	case boot.ProtocolOllama:
-		return &fillOllamaModel{client: ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, nil)}, nil
+		client, err := ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, nil).WithContextTokens(cfg.ContextTokens)
+		if err != nil {
+			return nil, err
+		}
+		return &fillOllamaModel{client: client}, nil
 	}
 	return nil, fmt.Errorf("condense model protocol %q has no adapter in this binary", cfg.Protocol)
 }
@@ -147,7 +151,7 @@ func Model(cfg boot.ModelConfig, sampling loop.Sampling, timeout time.Duration) 
 	case boot.ProtocolOpenAICompat:
 		return openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, client), nil
 	case boot.ProtocolOllama:
-		return ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, client), nil
+		return ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, client).WithContextTokens(cfg.ContextTokens)
 	}
 	return nil, fmt.Errorf("model protocol %q has no adapter in this binary", cfg.Protocol)
 }
