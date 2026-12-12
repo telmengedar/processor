@@ -2,6 +2,7 @@ package process
 
 import (
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,7 @@ import (
 )
 
 const controlModel = "qwen4:35b-a3b-q4_K_M"
-const controlPinsHash = "deababfe578e325d9b154edb2b01f0f10bf4e10ad4768053277d14113d70df5f"
+const controlPinsHash = "d8608882ace58cd08cb62f8a32db571c0b9ca257cefc498395b92f11cdc51b8a"
 const controlByteLimit = 256 << 10
 const controlStatusBytes = 512
 const controlMarkerBytes = 6
@@ -31,26 +32,29 @@ type controlManifest struct {
 }
 
 type controlPins struct {
-	root      Member
-	steps     [2]Member
-	templates [2]Member
-	tool      Member
-	edges     [4]controlEdgePin
+	Root              Member           `json:"root"`
+	Steps             []Member         `json:"steps"`
+	Templates         []Member         `json:"templates"`
+	StageTools        []int64          `json:"stageTools"`
+	ParticipationTool Member           `json:"participationTool"`
+	AssessmentTool    Member           `json:"assessmentTool"`
+	Dependency        Member           `json:"dependency"`
+	Edges             []controlEdgePin `json:"edges"`
 }
 
 type controlEdgePin struct {
-	source, target int64
-	hash           string
+	Source int64  `json:"source"`
+	Target int64  `json:"target"`
+	SHA256 string `json:"sha256"`
 }
 
+//go:embed artifacts/control-capture-profile.json
+var controlProfile string
+
 func approvedControlPins() controlPins {
-	return controlPins{
-		root:      Member{153064, "2216078d245a1651e674a4edfc0315772c0c342313bfb767136a541bb0c8b182"},
-		steps:     [2]Member{{153071, "5d47913ea52f208840c37bec012cc6f7e5e78340007f64ee221d8b5f8f7c1a43"}, {153066, "383c18391e54f28435824f4c070afc5eda5baadfa7f49e45ab7d47501fbb894e"}},
-		templates: [2]Member{{151125, "44527b726cf37b821b865d53950041f72d8407219f4b3a2fe49a16534f226d42"}, {152813, "466fe99111f970e2f6de82eab715b6ba811abfa6390f85f914b3b640c610dd86"}},
-		tool:      Member{151128, "5d4c57f7835fcea9708fbb938ca443a2faa682a51dfcfcb933130f54b77baf54"},
-		edges:     [4]controlEdgePin{{153066, 153067, "8941d7b02be76d39d4e92532f79f2b6afcaccea65ba1e6aa1960382861ecf4c7"}, {153071, 153072, "8e855ca7b7885ac247b87a29deb86b71ece84cfa1413fa07cb39b9498879e4a3"}, {153071, 153073, "152492983322404ba70afc4adb0fcdcaece520350f5ad6bfca2e9f73eeccb230"}, {153071, 153074, "d50b0a1cc5dfe460f88849e106820b7defc5ab9fbe6a668f460a82aa590ff29b"}},
-	}
+	var pins controlPins
+	_ = decode(controlProfile, &pins)
+	return pins
 }
 
 // ControlCapture retains only pinned, finite control metadata in a bounded private sink.
@@ -76,7 +80,10 @@ type controlSession struct {
 	id        string
 	root      Member
 }
-type controlEvent struct{ record controlRecord }
+type controlEvent struct {
+	record              controlRecord
+	participationToolID int64
+}
 
 type controlPredicate struct {
 	Target      int64  `json:"target"`
@@ -87,48 +94,51 @@ type controlPredicate struct {
 }
 
 type controlRecord struct {
-	CaptureID          string              `json:"captureId"`
-	UTC                time.Time           `json:"utc"`
-	Root               Member              `json:"root"`
-	Step               Member              `json:"step"`
-	Template           Member              `json:"template"`
-	Ordinal            int                 `json:"ordinal"`
-	Attempt            int                 `json:"attempt"`
-	ModelSource        string              `json:"modelSource"`
-	Thinking           string              `json:"thinking"`
-	Finish             string              `json:"finish"`
-	ProviderError      bool                `json:"providerError"`
-	ToolCount          int                 `json:"toolCount"`
-	ReplyBytes         int                 `json:"replyBytes"`
-	ReplyPresent       bool                `json:"replyPresent"`
-	ExactReply         bool                `json:"exactReply"`
-	ExactSilence       bool                `json:"exactSilence"`
-	TrimControl        bool                `json:"trimControl"`
-	CaseControl        bool                `json:"caseControl"`
-	QuoteControl       bool                `json:"quoteControl"`
-	PunctuationControl bool                `json:"punctuationControl"`
-	FenceControl       bool                `json:"fenceControl"`
-	ClassifierBound    bool                `json:"classifierBound"`
-	OfferedTool        bool                `json:"offeredTool"`
-	AssessmentTool     bool                `json:"assessmentTool"`
-	ArgumentsType      string              `json:"argumentsType"`
-	FactsType          string              `json:"factsType"`
-	MoveType           string              `json:"moveType"`
-	ExtraArguments     int                 `json:"extraArguments"`
-	Schema             string              `json:"schema"`
-	NativeKind         string              `json:"nativeKind"`
-	NativeError        string              `json:"nativeError"`
-	NativeReplyType    string              `json:"nativeReplyType"`
-	NativeKindType     string              `json:"nativeKindType"`
-	Predicates         [3]controlPredicate `json:"predicates"`
-	PredicateCount     int                 `json:"predicateCount"`
-	MatchingCount      int                 `json:"matchingCount"`
-	DefaultPresent     bool                `json:"defaultPresent"`
-	SelectedTarget     int64               `json:"selectedTarget"`
-	Routing            string              `json:"routing"`
-	Exports            string              `json:"exports"`
-	ExportFactsType    string              `json:"exportFactsType"`
-	ExportMoveType     string              `json:"exportMoveType"`
+	CaptureID            string              `json:"captureId"`
+	UTC                  time.Time           `json:"utc"`
+	Root                 Member              `json:"root"`
+	Step                 Member              `json:"step"`
+	Template             Member              `json:"template"`
+	Ordinal              int                 `json:"ordinal"`
+	Attempt              int                 `json:"attempt"`
+	ModelSource          string              `json:"modelSource"`
+	Thinking             string              `json:"thinking"`
+	Finish               string              `json:"finish"`
+	ProviderError        bool                `json:"providerError"`
+	ToolCount            int                 `json:"toolCount"`
+	ReplyBytes           int                 `json:"replyBytes"`
+	ReplyPresent         bool                `json:"replyPresent"`
+	ExactReply           bool                `json:"exactReply"`
+	ExactSilence         bool                `json:"exactSilence"`
+	TrimControl          bool                `json:"trimControl"`
+	CaseControl          bool                `json:"caseControl"`
+	QuoteControl         bool                `json:"quoteControl"`
+	PunctuationControl   bool                `json:"punctuationControl"`
+	FenceControl         bool                `json:"fenceControl"`
+	ClassifierBound      bool                `json:"classifierBound"`
+	OfferedTool          bool                `json:"offeredTool"`
+	ParticipationTool    bool                `json:"participationTool"`
+	ArgumentReplyType    string              `json:"argumentReplyType"`
+	AcceptedReplyBoolean *bool               `json:"acceptedReplyBoolean"`
+	AssessmentTool       bool                `json:"assessmentTool"`
+	ArgumentsType        string              `json:"argumentsType"`
+	FactsType            string              `json:"factsType"`
+	MoveType             string              `json:"moveType"`
+	ExtraArguments       *int                `json:"extraArguments"`
+	Schema               string              `json:"schema"`
+	NativeKind           string              `json:"nativeKind"`
+	NativeError          string              `json:"nativeError"`
+	NativeReplyType      string              `json:"nativeReplyType"`
+	NativeKindType       string              `json:"nativeKindType"`
+	Predicates           [3]controlPredicate `json:"predicates"`
+	PredicateCount       int                 `json:"predicateCount"`
+	MatchingCount        int                 `json:"matchingCount"`
+	DefaultPresent       bool                `json:"defaultPresent"`
+	SelectedTarget       int64               `json:"selectedTarget"`
+	Routing              string              `json:"routing"`
+	Exports              string              `json:"exports"`
+	ExportFactsType      string              `json:"exportFactsType"`
+	ExportMoveType       string              `json:"exportMoveType"`
 }
 
 // OpenControlCapture fails capture closed without changing service startup or inference.
@@ -207,22 +217,47 @@ func (c *ControlCapture) begin(s *Snapshot) *controlSession {
 		return nil
 	}
 	c.runs++
-	return &controlSession{c, hex.EncodeToString(id[:]), c.pins.root}
+	return &controlSession{c, hex.EncodeToString(id[:]), c.pins.Root}
 }
 
 func (c *ControlCapture) matches(s *Snapshot) bool {
 	p := c.pins
-	if s.ID != p.root.ID || s.Hash != p.root.SHA256 || s.Hashes[p.tool.ID] != p.tool.SHA256 {
+	if s.ID != p.Root.ID || s.Hash != p.Root.SHA256 || s.Hashes[p.AssessmentTool.ID] != p.AssessmentTool.SHA256 {
 		return false
 	}
-	for i, pin := range p.steps {
+	if p.ParticipationTool.ID != 0 && s.Hashes[p.ParticipationTool.ID] != p.ParticipationTool.SHA256 {
+		return false
+	}
+	if p.Dependency.ID != 0 && s.Hashes[p.Dependency.ID] != p.Dependency.SHA256 {
+		return false
+	}
+	for i, pin := range p.Steps {
 		step, ok := s.Steps[pin.ID]
-		if !ok || step.Kind != "judgement" || step.codeID != 0 || s.Hashes[pin.ID] != pin.SHA256 || step.templateID != p.templates[i].ID || s.Hashes[step.templateID] != p.templates[i].SHA256 {
+		if !ok || step.Kind != "judgement" || step.codeID != 0 || s.Hashes[pin.ID] != pin.SHA256 || step.templateID != p.Templates[i].ID || s.Hashes[step.templateID] != p.Templates[i].SHA256 {
+			return false
+		}
+		tool := p.StageTools[i]
+		if tool == 0 && len(step.Tools) != 0 || tool != 0 && (len(step.Tools) != 1 || step.Tools[0] != tool) {
+			return false
+		}
+		promptRef, toolRef := 0, 0
+		for _, ref := range s.References {
+			if ref.Target == pin.ID {
+				if ref.Source == step.templateID && ref.LinkType == "Unidirectional" && Hash(ref.Context) == "673da399f96492bbdad08908a976bb45f5b63b984ad23a2225a1da08dd639290" {
+					promptRef++
+				} else if tool != 0 && ref.Source == tool && ref.LinkType == "Unidirectional" && Hash(ref.Context) == "a903fedb17301ec38a0f55628ad5bbe7f7f00d210b2ad8b3c916706571c32a14" {
+					toolRef++
+				} else {
+					return false
+				}
+			}
+		}
+		if promptRef != 1 || tool != 0 && toolRef != 1 {
 			return false
 		}
 		want := 0
-		for _, ep := range p.edges {
-			if ep.source == pin.ID {
+		for _, ep := range p.Edges {
+			if ep.Source == pin.ID {
 				want++
 			}
 		}
@@ -231,8 +266,8 @@ func (c *ControlCapture) matches(s *Snapshot) bool {
 		}
 		for _, edge := range s.Edges[pin.ID] {
 			matched := false
-			for _, ep := range p.edges {
-				if ep.source == edge.Source && ep.target == edge.Target && ep.hash == Hash(edge.Context) && edge.LinkType == "Unidirectional" {
+			for _, ep := range p.Edges {
+				if ep.Source == edge.Source && ep.Target == edge.Target && ep.SHA256 == Hash(edge.Context) && edge.LinkType == "Unidirectional" {
 					matched = true
 				}
 			}
@@ -249,7 +284,7 @@ func (s *controlSession) observe(snapshot *Snapshot, step Step, trace Trace, att
 		return nil
 	}
 	found := false
-	for _, p := range s.collector.pins.steps {
+	for _, p := range s.collector.pins.Steps {
 		if p.ID == trace.StepID {
 			found = true
 		}
@@ -257,7 +292,7 @@ func (s *controlSession) observe(snapshot *Snapshot, step Step, trace Trace, att
 	if !found {
 		return nil
 	}
-	r := controlRecord{CaptureID: s.id, UTC: time.Now().UTC(), Root: s.root, Step: Member{trace.StepID, trace.Hash}, Template: Member{step.templateID, snapshot.Hashes[step.templateID]}, Ordinal: trace.Ordinal, Attempt: attempt, ModelSource: controlEnum(trace.ModelSource, "step", "run", "configured"), Thinking: controlThinking(call.Thinking), Finish: controlEnum(result.FinishReason, "stop", "length", "tool_calls"), ProviderError: callErr != nil, ToolCount: controlCount(len(result.Calls)), ReplyBytes: controlCount(len(result.Text)), ReplyPresent: result.Text != "", Schema: "not_applicable", NativeKind: "absent", NativeError: "none", NativeReplyType: "absent", NativeKindType: "absent", ArgumentsType: "absent", FactsType: "absent", MoveType: "absent", Routing: "not_reached", Exports: "not_reached", ExportFactsType: "absent", ExportMoveType: "absent"}
+	r := controlRecord{CaptureID: s.id, UTC: time.Now().UTC(), Root: s.root, Step: Member{trace.StepID, trace.Hash}, Template: Member{step.templateID, snapshot.Hashes[step.templateID]}, Ordinal: trace.Ordinal, Attempt: attempt, ModelSource: controlEnum(trace.ModelSource, "step", "run", "configured"), Thinking: controlThinking(call.Thinking), Finish: controlEnum(result.FinishReason, "stop", "length", "tool_calls"), ProviderError: callErr != nil, ToolCount: controlCount(len(result.Calls)), ReplyBytes: controlCount(len(result.Text)), ReplyPresent: result.Text != "", Schema: "not_applicable", NativeKind: "absent", NativeError: "none", NativeReplyType: "absent", NativeKindType: "absent", ArgumentsType: "absent", ArgumentReplyType: "absent", FactsType: "absent", MoveType: "absent", Routing: "not_reached", Exports: "not_reached", ExportFactsType: "absent", ExportMoveType: "absent"}
 	r.ExactReply = result.Text == "REPLY"
 	r.ExactSilence = result.Text == "SILENCE"
 	if len(result.Text) <= 4096 {
@@ -275,7 +310,8 @@ func (s *controlSession) observe(snapshot *Snapshot, step Step, trace Trace, att
 		for _, id := range step.Tools {
 			if snapshot.Tools[id].Name == selected.Name {
 				r.OfferedTool = true
-				r.AssessmentTool = id == s.collector.pins.tool.ID
+				r.AssessmentTool = id == s.collector.pins.AssessmentTool.ID
+				r.ParticipationTool = id == s.collector.pins.ParticipationTool.ID
 			}
 		}
 		if len(selected.Arguments) <= MaxDefinitionBytes {
@@ -285,10 +321,15 @@ func (s *controlSession) observe(snapshot *Snapshot, step Step, trace Trace, att
 				if object, ok := args.(map[string]any); ok {
 					r.FactsType = controlMemberType(object, "factsBrief")
 					r.MoveType = controlMemberType(object, "nextMoveText")
-					for key := range object {
-						if key != "factsBrief" && key != "nextMoveText" {
-							r.ExtraArguments++
+					r.ArgumentReplyType = controlMemberType(object, "reply")
+					if r.ParticipationTool || r.AssessmentTool {
+						extra := 0
+						for key := range object {
+							if r.ParticipationTool && key != "reply" || r.AssessmentTool && key != "factsBrief" && key != "nextMoveText" {
+								extra++
+							}
 						}
+						r.ExtraArguments = &extra
 					}
 				}
 			} else {
@@ -299,7 +340,7 @@ func (s *controlSession) observe(snapshot *Snapshot, step Step, trace Trace, att
 		}
 		r.Schema = "unknown"
 	}
-	return &controlEvent{r}
+	return &controlEvent{record: r, participationToolID: s.collector.pins.ParticipationTool.ID}
 }
 
 func (e *controlEvent) converted(value any, selected *selectedCall, err error) {
@@ -314,6 +355,11 @@ func (e *controlEvent) converted(value any, selected *selectedCall, err error) {
 	}
 	if selected != nil {
 		r.Schema = "pass"
+		if err == nil && r.ParticipationTool && selected.ToolID == e.participationToolID {
+			if accepted, ok := selected.Arguments["reply"].(bool); ok {
+				r.AcceptedReplyBoolean = &accepted
+			}
+		}
 	} else if r.NativeError == "tool_input" {
 		r.Schema = "fail"
 	}
