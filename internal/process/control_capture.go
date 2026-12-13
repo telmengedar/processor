@@ -152,22 +152,39 @@ func OpenControlCapture(path string) (*ControlCapture, string) {
 	}
 	var m controlManifest
 	now := time.Now()
-	if len(raw) > 8192 || decode(string(raw), &m) != nil || m.Version != 1 || m.PinsSHA256 != controlPinsHash || m.StateDirectory != controlStateDirectory || len(m.ArmingID) != 32 || m.ArmingID != strings.ToLower(m.ArmingID) {
+	if len(raw) > 8192 || decode(string(raw), &m) != nil || (m.Version != 1 && m.Version != 2) || m.PinsSHA256 != controlPinsHash || m.StateDirectory != controlStateDirectory || len(m.ArmingID) != 32 || m.ArmingID != strings.ToLower(m.ArmingID) {
 		return nil, "manifest_refused"
 	}
 	if _, err = hex.DecodeString(m.ArmingID); err != nil {
 		return nil, "manifest_refused"
 	}
-	if m.ArmedAt.After(now) || !m.ExpiresAt.After(now) || !m.ExpiresAt.After(m.ArmedAt) || m.ExpiresAt.Sub(m.ArmedAt) > 30*time.Minute {
+	deadline, valid := controlDeadline(m, now)
+	if !valid {
 		return nil, "expired_or_invalid"
 	}
 	events, status, dir, err := openControlSink(m)
 	if err != nil {
 		return nil, "sink_refused"
 	}
-	c := &ControlCapture{pins: approvedControlPins(), armingID: m.ArmingID, expiresAt: m.ExpiresAt, deadline: now.Add(m.ExpiresAt.Sub(now)), queue: make(chan controlRecord, 8), stop: make(chan struct{}), done: make(chan struct{}), bytes: controlStatusBytes + controlMarkerBytes, events: events, status: status, directory: dir}
+	c := &ControlCapture{pins: approvedControlPins(), armingID: m.ArmingID, expiresAt: m.ExpiresAt, deadline: deadline, queue: make(chan controlRecord, 8), stop: make(chan struct{}), done: make(chan struct{}), bytes: controlStatusBytes + controlMarkerBytes, events: events, status: status, directory: dir}
 	go c.write()
 	return c, "enabled"
+}
+
+func controlDeadline(m controlManifest, now time.Time) (time.Time, bool) {
+	var limit time.Duration
+	switch m.Version {
+	case 1:
+		limit = 30 * time.Minute
+	case 2:
+		limit = 2 * time.Hour
+	default:
+		return time.Time{}, false
+	}
+	if m.ArmedAt.After(now) || !m.ExpiresAt.After(now) || !m.ExpiresAt.After(m.ArmedAt) || m.ExpiresAt.Sub(m.ArmedAt) > limit {
+		return time.Time{}, false
+	}
+	return now.Add(m.ExpiresAt.Sub(now)), true
 }
 
 func (c *ControlCapture) halt(reason uint32) {
