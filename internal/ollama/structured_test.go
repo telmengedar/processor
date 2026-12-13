@@ -138,7 +138,7 @@ func TestExplicitSelectCarrierKnownCloud(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			chats, shows := 0, 0
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/show" {
 					shows++
 					io.WriteString(w, tc.metadata)
@@ -146,13 +146,17 @@ func TestExplicitSelectCarrierKnownCloud(t *testing.T) {
 				}
 				chats++
 				json.NewEncoder(w).Encode(map[string]any{"done": true, "done_reason": "stop", "remote_host": tc.remote, "message": map[string]any{"role": "assistant", "content": "{}"}})
-			}))
-			defer srv.Close()
-			base := srv.URL
+			})
+			client := &http.Client{Transport: thinkingTransport(func(r *http.Request) (*http.Response, error) {
+				recorder := httptest.NewRecorder()
+				handler.ServeHTTP(recorder, r)
+				return recorder.Result(), nil
+			})}
+			base := "http://fixture.invalid"
 			if tc.base != "" {
 				base = tc.base
 			}
-			configured := NewClient(base, "q3", "", loop.Sampling{}, srv.Client())
+			configured := NewClient(base, "q3", "", loop.Sampling{}, client)
 			var model completion.Model = configured
 			if tc.metadata != "" {
 				selected, err := configured.SelectModel(context.Background(), "q4")
@@ -176,7 +180,7 @@ func TestExplicitSelectCarrierKnownCloud(t *testing.T) {
 			if chats != wantChats || shows > 1 {
 				t.Fatalf("unexpected probes/chats %d/%d", shows, chats)
 			}
-			if tc.base == "" {
+			{
 				ordinary, err := model.Complete(context.Background(), completion.Request{})
 				if err != nil || ordinary.Text != "{}" || ordinary.Structured != nil {
 					t.Fatalf("ordinary cloud path changed: %+v %v", ordinary, err)
@@ -201,5 +205,84 @@ func TestExplicitSelectCarrierOrdinaryRemoteMetadataUnchanged(t *testing.T) {
 	_, err = c.Complete(context.Background(), completion.Request{ResponseSchema: json.RawMessage(`{"type":"object"}`)})
 	if !errors.Is(err, completion.ErrInvalidStructuredResponse) || calls != 2 {
 		t.Fatalf("declared envelope not checked: %v calls%d", err, calls)
+	}
+}
+
+func TestExplicitSelectCarrierAmbiguousEnvelope(t *testing.T) {
+	for _, tc := range []struct{ name, raw string }{
+		{"done", `{"done":false,"Done":true,"message":{"role":"assistant","content":"{}"}}`},
+		{"role", `{"done":true,"message":{"role":"user","Role":"assistant","content":"{}"}}`},
+		{"content", `{"done":true,"message":{"role":"assistant","content":"private-sentinel","Content":"{}"}}`},
+		{"message", `{"done":true,"message":{"role":"user","content":"private-sentinel"},"Message":{"role":"assistant","content":"{}"}}`},
+		{"error", `{"done":true,"error":"private-sentinel","Error":"","message":{"role":"assistant","content":"{}"}}`},
+		{"doneReason", `{"done":true,"done_reason":"length","Done_Reason":"stop","message":{"role":"assistant","content":"{}"}}`},
+		{"remoteHost", `{"done":true,"remote_host":"https://ollama.com","Remote_Host":"","message":{"role":"assistant","content":"{}"}}`},
+		{"toolCalls", `{"done":true,"message":{"role":"assistant","content":"{}","tool_calls":[{}],"Tool_Calls":[]}}`},
+
+		{"doneReversed", `{"Done":false,"done":true,"message":{"role":"assistant","content":"{}"}}`},
+		{"roleReversed", `{"done":true,"message":{"Role":"user","role":"assistant","content":"{}"}}`},
+		{"contentReversed", `{"done":true,"message":{"Content":"private-sentinel","content":"{}","role":"assistant"}}`},
+		{"messageReversed", `{"done":true,"Message":{"role":"user","content":"private-sentinel"},"message":{"role":"assistant","content":"{}"}}`},
+		{"errorReversed", `{"done":true,"Error":"private-sentinel","error":"","message":{"role":"assistant","content":"{}"}}`},
+		{"reasonReversed", `{"done":true,"Done_Reason":"length","done_reason":"stop","message":{"role":"assistant","content":"{}"}}`},
+		{"remoteReversed", `{"done":true,"Remote_Host":"https://ollama.com","remote_host":"","message":{"role":"assistant","content":"{}"}}`},
+		{"callsReversed", `{"done":true,"message":{"role":"assistant","content":"{}","Tool_Calls":[{}],"tool_calls":[]}}`},
+		{"doneAliasOnly", `{"Done":true,"message":{"role":"assistant","content":"{}"}}`},
+		{"messageAliasOnly", `{"done":true,"MESSAGE":{"role":"assistant","content":"{}"}}`},
+		{"roleAliasOnly", `{"done":true,"message":{"ROLE":"assistant","content":"{}"}}`},
+		{"contentAliasOnly", `{"done":true,"message":{"role":"assistant","CONTENT":"{}"}}`},
+		{"errorAliasOnly", `{"done":true,"ERROR":"","message":{"role":"assistant","content":"{}"}}`},
+		{"reasonAliasOnly", `{"done":true,"DONE_REASON":"stop","message":{"role":"assistant","content":"{}"}}`},
+		{"remoteAliasOnly", `{"done":true,"REMOTE_HOST":"","message":{"role":"assistant","content":"{}"}}`},
+		{"callsAliasOnly", `{"done":true,"message":{"role":"assistant","content":"{}","TOOL_CALLS":[]}}`},
+		{"nullError", `{"done":true,"error":null,"message":{"role":"assistant","content":"{}"}}`},
+		{"nullReason", `{"done":true,"done_reason":null,"message":{"role":"assistant","content":"{}"}}`},
+		{"nullRemote", `{"done":true,"remote_host":null,"message":{"role":"assistant","content":"{}"}}`},
+		{"nullCalls", `{"done":true,"message":{"role":"assistant","content":"{}","tool_calls":null}}`},
+		{"wrongError", `{"done":true,"error":false,"message":{"role":"assistant","content":"{}"}}`},
+		{"wrongReason", `{"done":true,"done_reason":[],"message":{"role":"assistant","content":"{}"}}`},
+		{"wrongRemote", `{"done":true,"remote_host":{},"message":{"role":"assistant","content":"{}"}}`},
+		{"wrongCalls", `{"done":true,"message":{"role":"assistant","content":"{}","tool_calls":{}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := structuredContent([]byte(tc.raw))
+			if !errors.Is(err, completion.ErrInvalidStructuredResponse) || got != nil {
+				t.Fatalf("ambiguous or wrong-type envelope accepted: error=%v", err)
+			}
+			if strings.Contains(err.Error(), "private-sentinel") {
+				t.Fatal("private value leaked")
+			}
+		})
+	}
+}
+
+func TestExplicitSelectCarrierCanonicalEnvelope(t *testing.T) {
+	for _, raw := range []string{
+		`{"done":true,"message":{"role":"assistant","content":"{}"}}`,
+		` { "done" : true, "error" : "", "done_reason" : "stop", "remote_host" : "", "message" : { "role" : "assistant", "content" : "{}", "tool_calls" : [] } } `,
+		`{"done":true,"provider_metric":1,"message":{"role":"assistant","content":"{}","other_metric":"unchanged"}}`,
+	} {
+		got, err := structuredContent([]byte(raw))
+		if err != nil || string(got) != "{}" {
+			t.Fatalf("canonical envelope rejected: %v", err)
+		}
+	}
+}
+
+func TestExplicitSelectCarrierOrdinaryAliasesUnchanged(t *testing.T) {
+	for _, raw := range []string{
+		`{"done":false,"Done":true,"message":{"role":"assistant","content":"{}"}}`,
+		`{"done":true,"message":{"role":"user","Role":"assistant","content":"{}"}}`,
+		`{"done":true,"message":{"role":"assistant","content":"private-sentinel","Content":"{}"}}`,
+	} {
+		calls := 0
+		client := &http.Client{Transport: thinkingTransport(func(*http.Request) (*http.Response, error) {
+			calls++
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(raw)), Header: make(http.Header)}, nil
+		})}
+		result, err := NewClient("http://fixture.invalid", "q4", "", loop.Sampling{}, client).Complete(context.Background(), completion.Request{})
+		if err != nil || result.Text != "{}" || result.Structured != nil || calls != 1 {
+			t.Fatalf("ordinary alias behavior changed: err=%v calls=%d", err, calls)
+		}
 	}
 }

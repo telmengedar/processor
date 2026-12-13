@@ -453,3 +453,37 @@ func TestExplicitSelectCarrierSentinelMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitSelectCarrierAmbiguousEnvelopeNative(t *testing.T) {
+	content := `{\"factsBrief\":\"grounded\",\"nextMoveText\":\"reply\"}`
+	for _, tc := range []struct{ name, raw string }{
+		{"done", `{"done":false,"Done":true,"message":{"role":"assistant","content":"` + content + `"}}`},
+		{"role", `{"done":true,"message":{"role":"user","Role":"assistant","content":"` + content + `"}}`},
+		{"content", `{"done":true,"message":{"role":"assistant","content":"private-sentinel","Content":"` + content + `"}}`},
+		{"doneReversed", `{"Done":false,"done":true,"message":{"role":"assistant","content":"` + content + `"}}`},
+		{"roleReversed", `{"done":true,"message":{"Role":"user","role":"assistant","content":"` + content + `"}}`},
+		{"contentReversed", `{"done":true,"message":{"Content":"private-sentinel","content":"` + content + `","role":"assistant"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				var in map[string]json.RawMessage
+				if json.NewDecoder(r.Body).Decode(&in) != nil || in["format"] == nil || in["tools"] != nil {
+					t.Error("declared mode scenario missing")
+				}
+				io.WriteString(w, tc.raw)
+			}))
+			defer srv.Close()
+			b := selectBlueprint()
+			draftBody(&b, "s0")["noAnswerRetry"] = map[string]any{"attempts": 2, "temperature": .3}
+			result := runSelect(t, b, ollama.NewClient(srv.URL, "q4", "", loop.Sampling{}, srv.Client()))
+			if calls != 1 || result.Error == nil || result.Error.Code != "invalid_decision" || result.Status == "completed" {
+				t.Fatalf("ambiguous envelope reached native selection: calls=%d status=%s error=%v", calls, result.Status, result.Error)
+			}
+			if strings.Contains(result.Error.Message, "private-sentinel") {
+				t.Fatal("private value leaked")
+			}
+		})
+	}
+}
