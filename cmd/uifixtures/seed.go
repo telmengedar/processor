@@ -89,7 +89,6 @@ func seed(ctx context.Context, g *memGraph, runs *workflow.Runs, loops *workflow
 		for i := 0; i < extraRunCount; i++ {
 			s.record(retry, "completed", nil, "initialize", "code", "attempt", "code", "check", "code", "finish", "return")
 		}
-		runs.Close(ctx)
 	}
 	return nil
 }

@@ -37,27 +37,33 @@ func run(ctx context.Context, args []string, out, diagnostic io.Writer) int {
 	if flags.Parse(args) != nil || flags.NArg() != 0 || *delay < 0 || !slices.Contains([]string{"", failIncomplete, failUnverified}, *failPublish) {
 		return 2
 	}
-	handler, err := newHandler(ctx, options{token: *token, noRuns: *noRuns, lossy: *lossy, noLoops: *noLoops, noLoopSeeds: *noLoopSeeds, failPublish: *failPublish, delay: *delay})
+	handlerCtx, cancelHandler := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelHandler()
+	handler, err := newHandler(handlerCtx, options{token: *token, noRuns: *noRuns, lossy: *lossy, noLoops: *noLoops, noLoopSeeds: *noLoopSeeds, failPublish: *failPublish, delay: *delay})
 	if err != nil {
 		fmt.Fprintln(diagnostic, "seeding failed:", err)
 		return 1
 	}
+	defer handler.close()
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		fmt.Fprintln(diagnostic, "listen failed:", err)
 		return 1
 	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: shutdownBound}
+	shutdownDone := make(chan struct{})
 	go func() {
 		<-ctx.Done()
 		bound, cancel := context.WithTimeout(context.Background(), shutdownBound)
 		defer cancel()
 		_ = server.Shutdown(bound)
+		close(shutdownDone)
 	}()
 	fmt.Fprintf(out, "UI http://%s/ui/ token %q\n", ln.Addr(), *token)
 	if err := server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintln(diagnostic, "serve failed:", err)
 		return 1
 	}
+	<-shutdownDone
 	return 0
 }

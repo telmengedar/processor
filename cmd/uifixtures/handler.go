@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
 
+	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/server/ui"
 	"github.com/telmengedar/processor/internal/server/workflowapi"
 	"github.com/telmengedar/processor/internal/workflow"
@@ -22,7 +24,7 @@ type options struct {
 	delay       time.Duration
 }
 
-func newHandler(ctx context.Context, o options) (http.Handler, error) {
+func newHandler(ctx context.Context, o options) (*fixtureHandler, error) {
 	graph := newMemGraph()
 	graph.lossy = o.lossy
 	var runs *workflow.Runs
@@ -35,14 +37,36 @@ func newHandler(ctx context.Context, o options) (http.Handler, error) {
 		loops = workflow.NewLoops(graph, reader, loopRoot)
 	}
 	if err := seed(ctx, graph, runs, loops, !o.noLoopSeeds); err != nil {
+		if runs != nil {
+			runs.Close(ctx)
+		}
 		return nil, err
+	}
+	if runs != nil {
+		bound, cancel := context.WithTimeout(ctx, shutdownBound)
+		defer cancel()
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
+		for stats := runs.Stats(); stats.Written+stats.Failed < stats.Enqueued; stats = runs.Stats() {
+			select {
+			case <-bound.Done():
+				runs.Close(bound)
+				return nil, fmt.Errorf("fixture seed recording did not finish: %w", bound.Err())
+			case <-tick.C:
+			}
+		}
 	}
 	graph.failPublish = o.failPublish
 	mux := http.NewServeMux()
-	mux.Handle("/workflow/", late(o.delay, workflowapi.New(o.token, reader, runs, loops, nil)))
+	engine := &process.Engine{Graph: executionGraph{Graph: graph}, Model: fixtureCompletion{}, RunBound: shutdownBound}
+	mux.Handle("/workflow/", late(o.delay, workflowapi.New(o.token, reader, runs, loops, engine)))
 	mux.Handle("/ui/", ui.Handler())
 	mux.Handle("/", http.RedirectHandler("/ui/", http.StatusFound))
-	return mux, nil
+	handler := &fixtureHandler{Handler: mux, runs: runs}
+	if ctx.Done() != nil && runs != nil {
+		go func() { <-ctx.Done(); handler.close() }()
+	}
+	return handler, nil
 }
 
 // late lets next do its work, then holds its answer back until delay has passed or the client has gone.
