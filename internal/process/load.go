@@ -181,6 +181,9 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 			var fields map[string]json.RawMessage
 			_ = json.Unmarshal([]byte(node.Content), &fields)
 			for key, raw := range fields {
+				if strings.EqualFold(key, "decisionMode") && strings.TrimSpace(string(raw)) == "null" {
+					return nil, refuse("decisionMode must be a string", "decisionMode")
+				}
 				if (strings.EqualFold(key, "temperature") || strings.EqualFold(key, "frequencyPenalty")) && strings.TrimSpace(string(raw)) == "null" {
 					field := canonicalField[Step](key)
 					return nil, refuse(field+" must be a finite number", field)
@@ -366,6 +369,16 @@ func validateSampling(step Step) error {
 }
 
 func validateStep(step Step, s *Snapshot, keys map[string]bool) error {
+	if step.DecisionMode != "" {
+		if step.DecisionMode != "select-schema" || step.Version != 2 || step.Kind != "judgement" || step.codeID != 0 || len(step.Tools) != 1 {
+			return inField("decisionMode", fmt.Errorf("invalid select schema binding"))
+		}
+		tool := s.Tools[step.Tools[0]]
+		if tool.Builtin != "select" || tool.Python != "" || tool.Memory != nil || tool.Schema.Type != "object" || tool.Schema.check() != nil {
+			return inField("decisionMode", fmt.Errorf("invalid select schema binding"))
+		}
+	}
+
 	if retry := step.NoAnswerRetry; retry != nil {
 		var reason string
 		switch {

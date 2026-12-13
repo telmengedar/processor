@@ -28,6 +28,7 @@ type Message struct {
 }
 
 type Request struct {
+	ResponseSchema   json.RawMessage
 	Messages         []Message
 	Tools            []Tool
 	Thinking         Thinking
@@ -37,6 +38,7 @@ type Request struct {
 }
 
 type Result struct {
+	Structured   json.RawMessage
 	Thinking     Thinking
 	Text         string
 	Calls        []Call

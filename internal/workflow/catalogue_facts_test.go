@@ -607,6 +607,7 @@ func TestFieldShapesMatchWhatTheLoaderAccepts(t *testing.T) {
 		{"exports", "binding-map", "action", []any{map[string]any{"a": bind("result", "")}}, []any{"text"}},
 		{"context", "context-list", "judgement", []any{[]any{map[string]any{"key": "c", "value": "x", "required": true}}}, []any{map[string]any{"key": "c"}}},
 		{"model", "model-name", "judgement", []any{"fixture-model"}, []any{3}},
+		{"decisionMode", "text", "judgement", []any{"select-schema", ""}, []any{"other", true}},
 		{"thinking", "thinking", "judgement", []any{true, false, "medium"}, []any{3, []any{}}},
 		{"temperature", "number", "judgement", []any{0, 0.3, 5}, []any{-0.1, "hot"}},
 		{"frequencyPenalty", "number", "judgement", []any{0, -2, 2.5}, []any{"hot", true}},
@@ -652,6 +653,9 @@ func TestFieldShapesMatchWhatTheLoaderAccepts(t *testing.T) {
 	}
 	check("step", shapes.Step, steps, func(p shapeProbe, value any) process.Blueprint {
 		b := baseBlueprint(2, p.host)
+		if p.field == "decisionMode" {
+			b.Edges = append(b.Edges, process.DraftEdge{From: "pick", To: "s", Role: "tool"})
+		}
 		if value != nil {
 			body(&b, "s")[p.field] = value
 		}

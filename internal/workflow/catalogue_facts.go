@@ -143,6 +143,7 @@ func fieldShapes() FieldShapes {
 			{Field: "exports", Shape: "binding-map", Description: "Values the step adds to the transport for later steps."},
 			{Field: "context", Shape: "context-list", Description: "What a judgement is shown besides its input: named nodes and values."},
 			{Field: "model", Shape: "model-name", Description: "The model a judgement uses instead of the default."},
+			{Field: "decisionMode", Shape: "text", Description: "Optional select-schema binds exactly one data-only select tool schema to a structured response on a native v2 judgement; omitted leaves optional replies and tools unchanged."},
 			{Field: "thinking", Shape: "thinking", Description: "How hard a judgement thinks: off, on, or a named level."},
 			{Field: "temperature", Shape: "number", Description: "The sampling temperature of a judgement's calls, at least 0; absent leaves the deployment's."},
 			{Field: "frequencyPenalty", Shape: "number", Description: "The frequency penalty of a judgement's calls; absent sends none, so the endpoint's default applies."},

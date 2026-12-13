@@ -250,6 +250,9 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					break
 				}
 				call := completion.Request{Messages: messages, Tools: tools, Thinking: step.Thinking, Temperature: step.Temperature, FrequencyPenalty: step.FrequencyPenalty}
+				if step.DecisionMode == "select-schema" {
+					call.ResponseSchema = append(json.RawMessage(nil), tools[0].Parameters...)
+				}
 				var attempts []Attempt
 				for attempt := 0; ; attempt++ {
 					if ctx.Err() != nil {
@@ -280,6 +283,15 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					trace.Provider = nil
 					if callErr != nil {
 						err = failure("model_unavailable", "step completion failed")
+						if step.DecisionMode == "select-schema" {
+							if ctx.Err() != nil {
+								err = failure("process_cancelled", "process deadline or cancellation reached")
+							} else if errors.Is(callErr, completion.ErrUnsupportedResponseSchema) {
+								err = failure("invalid_model", "selected adapter does not support schema responses")
+							} else if errors.Is(callErr, completion.ErrInvalidStructuredResponse) {
+								err = failure("invalid_decision", "invalid structured completion response")
+							}
+						}
 					} else {
 						if result.Usage != nil {
 							if e.scope != nil {
@@ -503,6 +515,27 @@ func selectedValue(call *selectedCall) map[string]any {
 }
 
 func decision(s *Snapshot, step Step, id int64, result completion.Result) (any, *selectedCall, error) {
+	if step.DecisionMode == "select-schema" {
+		if result.Structured == nil || result.Text != "" || len(result.Calls) != 0 || result.FinishReason == "length" {
+			return nil, nil, failure("invalid_decision", "invalid structured completion response")
+		}
+		var args map[string]any
+		if decode(string(result.Structured), &args) != nil || args == nil {
+			return nil, nil, failure("invalid_decision", "invalid structured completion response")
+		}
+		toolID := step.Tools[0]
+		tool := s.Tools[toolID]
+		if tool.Schema.validate(args) != nil {
+			return nil, nil, failure("tool_input", "model tool arguments do not satisfy schema")
+		}
+		call := completion.Call{ID: fmt.Sprintf("structured-%d", id), Name: tool.Name, Arguments: result.Structured}
+		selected := &selectedCall{StepID: id, ToolID: toolID, Arguments: args, Call: call, Allowed: append([]int64{}, step.Tools...)}
+		return selectedValue(selected), selected, nil
+	}
+	if result.Structured != nil {
+		return nil, nil, failure("invalid_decision", "unexpected structured completion response")
+	}
+
 	if result.FinishReason == "length" || len(result.Calls) > 1 {
 		return nil, nil, failure("invalid_decision", "truncated or multiple tool decisions")
 	}

@@ -18,9 +18,12 @@ func (c *Client) SelectModel(ctx context.Context, modelID string) (completion.Mo
 	}
 	selected := *c
 	selected.modelID = modelID
-	if _, err := selected.modelMetadata(ctx); err != nil {
+	metadata, err := selected.modelMetadata(ctx)
+	if err != nil {
 		return nil, err
 	}
+	selected.remoteHost = ""
+	_ = json.Unmarshal(metadata["remote_host"], &selected.remoteHost)
 	return &selected, nil
 }
 

@@ -86,6 +86,7 @@ type Attempt struct {
 }
 
 type Step struct {
+	DecisionMode     string              `json:"decisionMode,omitempty"`
 	NoAnswerRetry    *RetryPolicy        `json:"noAnswerRetry,omitempty"`
 	Version          int                 `json:"version"`
 	Thinking         completion.Thinking `json:"thinking,omitzero"`

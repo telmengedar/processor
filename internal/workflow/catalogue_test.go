@@ -96,7 +96,7 @@ func TestStepKindFieldRulesMatchTheLoader(t *testing.T) {
 	samples := map[string]any{
 		"tool": ref("pick"), "tools": []any{ref("pick")}, "prompt": "p", "output": map[string]any{"reply": "x"}, "input": map[string]any{},
 		"context": []any{map[string]any{"key": "c", "value": "x", "required": false}}, "exports": map[string]any{"x": "y"},
-		"model": "fixture-model", "thinking": completion.NamedThinking("medium"), "temperature": 0.3, "frequencyPenalty": 0.3, "noAnswerRetry": map[string]any{"attempts": 1, "thinking": "medium"},
+		"decisionMode": "select-schema", "model": "fixture-model", "thinking": completion.NamedThinking("medium"), "temperature": 0.3, "frequencyPenalty": 0.3, "noAnswerRetry": map[string]any{"attempts": 1, "thinking": "medium"},
 	}
 	catalogue := workflow.NewCatalogue()
 	for _, version := range []int{1, 2} {
@@ -110,6 +110,9 @@ func TestStepKindFieldRulesMatchTheLoader(t *testing.T) {
 				}
 				for _, field := range kind.Forbidden {
 					b := baseBlueprint(version, kind.Kind)
+					if field == "decisionMode" && version == 2 && kind.Kind == "judgement" {
+						b.Edges = append(b.Edges, process.DraftEdge{From: "pick", To: "s", Role: "tool"})
+					}
 					body(&b, "s")[field] = samples[field]
 					if accepted(b) == nil {
 						t.Errorf("%s is listed as forbidden but the loader accepts it", field)
@@ -120,6 +123,9 @@ func TestStepKindFieldRulesMatchTheLoader(t *testing.T) {
 						continue
 					}
 					b := baseBlueprint(version, kind.Kind)
+					if field == "decisionMode" && version == 2 && kind.Kind == "judgement" {
+						b.Edges = append(b.Edges, process.DraftEdge{From: "pick", To: "s", Role: "tool"})
+					}
 					body(&b, "s")[field] = samples[field]
 					if err := accepted(b); err != nil {
 						t.Errorf("%s is not listed as forbidden but the loader refuses it: %v", field, err)

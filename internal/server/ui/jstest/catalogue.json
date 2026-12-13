@@ -323,6 +323,11 @@
         "shape": "model-name"
       },
       {
+        "description": "Optional select-schema binds exactly one data-only select tool schema to a structured response on a native v2 judgement; omitted leaves optional replies and tools unchanged.",
+        "field": "decisionMode",
+        "shape": "text"
+      },
+      {
         "description": "How hard a judgement thinks: off, on, or a named level.",
         "field": "thinking",
         "shape": "thinking"
@@ -467,6 +472,7 @@
           "model",
           "thinking",
           "exports",
+          "decisionMode",
           "temperature",
           "frequencyPenalty",
           "noAnswerRetry"
@@ -483,7 +489,8 @@
           "output",
           "model",
           "thinking",
-          "exports"
+          "exports",
+          "decisionMode"
         ],
         "kind": "judgement",
         "required": [
@@ -501,6 +508,7 @@
           "model",
           "thinking",
           "exports",
+          "decisionMode",
           "temperature",
           "frequencyPenalty",
           "noAnswerRetry"
@@ -524,7 +532,8 @@
           "thinking",
           "temperature",
           "frequencyPenalty",
-          "noAnswerRetry"
+          "noAnswerRetry",
+          "decisionMode"
         ],
         "kind": "code",
         "required": [
@@ -543,7 +552,8 @@
           "thinking",
           "temperature",
           "frequencyPenalty",
-          "noAnswerRetry"
+          "noAnswerRetry",
+          "decisionMode"
         ],
         "kind": "action",
         "required": []
@@ -572,7 +582,8 @@
           "thinking",
           "temperature",
           "frequencyPenalty",
-          "noAnswerRetry"
+          "noAnswerRetry",
+          "decisionMode"
         ],
         "kind": "return",
         "required": [

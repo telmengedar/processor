@@ -52,6 +52,7 @@ var _ loop.ModelPort = (*Client)(nil)
 
 // Client is a client for ollama's native chat protocol.
 type Client struct {
+	remoteHost    string
 	baseURL       string
 	modelID       string
 	apiKey        string
