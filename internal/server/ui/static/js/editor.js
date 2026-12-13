@@ -1,4 +1,4 @@
-import { echoBlueprint } from "./createmodel.js";
+import { echoBlueprint, newCreationId } from "./createmodel.js";
 import { stepControls } from "./stepcontrols.js";
 import { ApiError } from "./api.js";
 import { conflictPanel, proposalOf } from "./conflictpanel.js";
@@ -84,8 +84,11 @@ export async function editorView(context, route) {
     const ability = editability(revision);
     if (!ability.allowed) return refusal(loop, ability.reason);
     draft = newDraft(loop, revision);
-    if (creating) { draft.newProcess = true; draft.processName = ""; draft.description = ""; store.save(draft); }
+    if (creating) { draft.creationId = newCreationId(); draft.newProcess = true; draft.processName = ""; draft.description = ""; store.save(draft); }
   }
+
+  const creationId = creating ? draft.creationId : null;
+  const ownsCreation = (stored) => !creating || Boolean(stored && creationId && stored.creationId === creationId);
 
   const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || (creating ? draft.working.entry : ""), busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: recoveredNew ? { text: "Recovered new-process draft. Continue editing or explicitly discard it.", tone: "caution" } : null, failure: null, landed: null, check: null, json: "", removed: null, removedDecls: { inputs: new Map(), outputs: new Map() }, declOpen: false, fieldJson: new Set(), rowsGone: new Map(), shapeMemory: new Map(), goneCount: 0 };
   let cancelTimer = () => {};
@@ -122,7 +125,11 @@ export async function editorView(context, route) {
   const byId = (id) => root.querySelectorAll(`[id="${id}"]`)[0];
 
   function persist() {
-    if (creating) draft.outcomeUnknown ||= store.load(loopId)?.outcomeUnknown || null;
+    if (creating) {
+      const stored = store.load(loopId);
+      if (!ownsCreation(stored)) return;
+      draft.outcomeUnknown ||= stored.outcomeUnknown || null;
+    }
     const ok = store.save(draft);
     if (state.storageFailed === !ok) return;
     state.storageFailed = !ok;
@@ -140,7 +147,11 @@ export async function editorView(context, route) {
   }
 
   function publishBlock() {
-    if (creating) draft.outcomeUnknown ||= store.load(loopId)?.outcomeUnknown || null;
+    if (creating) {
+      const stored = store.load(loopId);
+      if (!ownsCreation(stored)) return "This local draft was discarded or replaced. Open Create to continue its current draft.";
+      draft.outcomeUnknown ||= stored.outcomeUnknown || null;
+    }
     if (state.busy) return "A request is in flight.";
     if (creating && !draft.processName?.trim()) return "Enter a process name.";
     if (creating && draft.outcomeUnknown) return "Save outcome unknown — inspect the server before explicitly discarding this draft. It will not be replayed.";
@@ -890,7 +901,7 @@ export async function editorView(context, route) {
     const block = publishBlock();
     const pending = Object.keys(draft.invalid).length;
     const confirm = state.confirming ? publishConfirm({ changes, note: draft.note, warnings: state.validation ? state.validation.result.warnings : [], baseName: baseName(), busy: setHeld(), onConfirm: () => doPublish(), onCancel: () => closeConfirm() }) : null;
-    const discard = state.discarding ? discardConfirm({ count: changeCount(draft), onConfirm: () => doDiscard(), onCancel: () => closeDiscard() }) : null;
+    const discard = state.discarding ? discardConfirm({ count: changeCount(draft), creating, onConfirm: () => doDiscard(), onCancel: () => closeDiscard() }) : null;
     drawHeader();
     noteInput.disabled = setHeld();
     nameInput.disabled = setHeld();
@@ -1012,6 +1023,7 @@ export async function editorView(context, route) {
   }
 
   function doDiscard() {
+    if (creating && !ownsCreation(store.load(loopId))) return;
     store.clear(loopId);
     state.discarding = false;
     if (alive()) window.location.hash = creating ? "#/loops" : loopHash(loopId);
@@ -1023,7 +1035,7 @@ export async function editorView(context, route) {
     state.confirming = false;
     state.failure = null;
     persist();
-    const sent = { baseId: draft.base.id, working: cloneBlueprint(draft.working), note: draft.note, draft: cloneBlueprint(draft) };
+    const sent = { creationId, baseId: draft.base.id, working: cloneBlueprint(draft.working), note: draft.note, draft: cloneBlueprint(draft) };
     const matchesAttempt = (stored) => stored && sameValue(stored, sent.draft);
     const attemptedAt = now().toISOString();
     draw();
@@ -1031,17 +1043,26 @@ export async function editorView(context, route) {
       const answer = creating ? await client.createLoop({ name: sent.draft.processName.trim(), description: sent.draft.description, blueprint: sent.working, note: sent.note }) : await client.publish(loopId, { baseRevision: sent.baseId, blueprint: sent.working, note: sent.note });
       if (creating && (!Number.isSafeInteger(answer?.revision?.id) || answer.revision.id <= 0 || !Number.isSafeInteger(answer?.loop?.id) || answer.loop.id <= 0)) throw new ApiError("network", 0, "", "Save answer could not be verified.");
       const stored = store.load(loopId);
-      if (matchesAttempt(stored)) store.clear(loopId);
+      if (creating && (!stored || stored.creationId !== sent.creationId)) { state.busy = ""; return; }
+      const unchanged = matchesAttempt(stored);
+      if (unchanged) store.clear(loopId);
       state.busy = "";
       if (alive()) {
+        if (creating && !unchanged) {
+          draft = stored;
+          state.notice = { text: `Saved the submitted snapshot as revision ${answer.revision.id}. Your newer edits remain unsaved.`, tone: "success" };
+          draw();
+          return;
+        }
         const made = answer && answer.revision ? answer.revision : null;
         if (context.flash) context.flash.set(loopId, `Published as ${made && made.name ? made.name : `${state.loop.name || `loop ${loopId}`} · revision ${made ? made.id : ""}`.trim()}.`);
         window.location.hash = creating ? processHash(made.id) : loopHash(loopId);
       }
     } catch (error) {
+      if (creating && !ownsCreation(store.load(loopId))) { state.busy = ""; return; }
       if (creating && isKind(error, "network")) {
         const stored = store.load(loopId);
-        if (stored) { stored.outcomeUnknown = { at: attemptedAt }; store.save(stored); }
+        if (stored && stored.creationId === sent.creationId) { stored.outcomeUnknown = { at: attemptedAt }; store.save(stored); }
       }
       state.busy = "";
       await publishFailed(error, attemptedAt);
@@ -1049,6 +1070,7 @@ export async function editorView(context, route) {
   }
 
   async function publishFailed(error, attemptedAt) {
+    if (creating && !ownsCreation(store.load(loopId))) return;
     if (isKind(error, "unauthorized")) {
       fail(error);
       return;
@@ -1064,7 +1086,11 @@ export async function editorView(context, route) {
       state.validation = { generation: state.generation, result: { valid: false, lint: error.body.lint || [], warnings: error.body.warnings || [], error: error.body.error, location: error.body.location } };
       state.failure = { text: "The server refused the draft as not valid. The findings are shown below; your draft is kept.", allocated: [] };
     } else if (isKind(error, "network") || (error instanceof ApiError && error.status === 0)) {
-      if (creating) draft = store.load(loopId) || draft;
+      if (creating) {
+        const stored = store.load(loopId);
+        if (!ownsCreation(stored)) return;
+        draft = stored;
+      }
       draft.outcomeUnknown = { at: attemptedAt };
       state.check = null;
       persist();
@@ -1079,7 +1105,7 @@ export async function editorView(context, route) {
   }
 
   async function reconcile() {
-    if (creating) { state.check = null; state.notice = { text: "Inspect the Loops list and published definition. A matching name alone does not establish save success. Your draft is retained.", tone: "caution" }; draw(); return; }
+    if (creating) { if (!ownsCreation(store.load(loopId))) return; state.check = null; state.notice = { text: "Inspect the Loops list and published definition. A matching name alone does not establish save success. Your draft is retained.", tone: "caution" }; draw(); return; }
     if (setHeld()) return;
     state.busy = "reconcile";
     draw();

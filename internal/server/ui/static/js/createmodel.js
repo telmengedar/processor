@@ -1,5 +1,16 @@
 import { cloneBlueprint, parseName } from "./draftmodel.js";
 
+let creationSequence = 0;
+
+/** Mints nonsecret local draft ownership metadata, including on ordinary HTTP origins.
+ * @param loadedId An existing identity to avoid; this is not server idempotency or authentication.
+ */
+export function newCreationId(loadedId = "") {
+  let id;
+  do { id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${++creationSequence}`; } while (id === loadedId);
+  return id;
+}
+
 /** Makes the model-free starter; no definition is allocated until the user saves. */
 export function echoBlueprint() {
   return { version: 2, name: "New process", entry: "return_result", inputs: { text: { type: "string" } }, outputs: { text: { type: "string" } }, nodes: [{ symbol: "return_result", name: "Return input text", type: "process-step", body: { version: 2, key: "return_result", kind: "return", output: { text: { source: "argument", path: "text" } } } }], edges: [] };
