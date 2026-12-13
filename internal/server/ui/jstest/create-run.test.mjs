@@ -299,3 +299,36 @@ test("CF3 neighbours: explicit request rejection is distinct from an unknown exe
     assert.doesNotMatch(root.textContent, /Run outcome unknown/);
   }
 });
+
+test("CF6: late lost first Save preserves newer work AND unresolved creation uncertainty", async () => {
+  for (const edit of ["description", "name", "note"]) {
+    let reject;
+    let live = true;
+    const env = await newEditor({ client: { createLoop: () => new Promise((_, no) => { reject = no; }) } });
+    typeName(env.view, `Synthetic unknown with newer ${edit}`);
+    await validate(env);
+    env.context.live = () => live;
+    const savingView = await editorView(env.context, { name: "create", id: 0 });
+    await tick();
+    button(savingView, "Save process…").click();
+    const saving = button(savingView, "Save process").click();
+    live = false;
+    const newerView = await editorView({ ...env.context, live: () => true }, { name: "create", id: 0 });
+    await tick();
+    const id = { description: "process-description", name: "process-name", note: "draft-note" }[edit];
+    const input = byId(newerView, id);
+    input.value = `Newer ${edit} to retain`;
+    input.listeners.get("input")();
+    reject(new ApiError("network", 0, "", "lost answer after possible publication"));
+    await saving;
+    const stored = env.store.load(0);
+    assert.equal(stored[edit === "name" ? "processName" : edit], input.value);
+    assert.ok(stored.outcomeUnknown, "newer authoring must not erase prior creation uncertainty");
+    input.value += " edited again";
+    input.listeners.get("input")();
+    assert.ok(env.store.load(0).outcomeUnknown, "the already open newer view must preserve the marker when editing again");
+    const reopened = await newEditor({ store: env.store });
+    assert.equal(button(reopened.view, "Save process…").disabled, true);
+    assert.equal(reopened.sent.length, 0);
+  }
+});

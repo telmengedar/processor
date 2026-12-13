@@ -57,8 +57,9 @@ function sourceSelect(id, current, sources, disabled, onchange) {
  * @param options.disabled Whether the controls are held.
  * @param options.onValue Called with the new value, the id to focus when the control must be drawn again, and whether the value is a member node.
  * @param options.onText Called with the pending text of the number or JSON control.
+ * @param options.helpId Shared field-level binding guidance; absent keeps standalone guidance.
  */
-export function valueControl({ id, label, value, read, remember, bindable, sources, members, isNode, memberList, pending, disabled, onValue, onText }) {
+export function valueControl({ id, label, value, read, remember, bindable, sources, members, isNode, memberList, pending, disabled, onValue, onText, helpId }) {
   const nodes = members && (memberList.length > 0 || isNode);
   const kind = isNode ? NODE_KIND : bindable && bindingOf(value) ? BINDING_KIND : literalKind(value);
   const kinds = [...(bindable ? [[BINDING_KIND, "a binding"]] : []), ...(nodes ? [[NODE_KIND, "a member node"]] : []), ...LITERALS];
@@ -93,11 +94,11 @@ export function valueControl({ id, label, value, read, remember, bindable, sourc
   }
 
   const parts = [h("div", { class: "sf-part" }, h("label", { for: `${id}-kind` }, "Value is"), choose)];
-  if (members && !nodes) parts.push(h("p", { class: "muted field-hint" }, "A member node cannot be chosen: no member of this process can be used here."));
+  if (members && !nodes && !helpId) parts.push(h("p", { class: "muted field-hint" }, "A member node cannot be chosen: no member of this process can be used here."));
   if (kind === BINDING_KIND) {
     const binding = bindingOf(value);
-    const path = control("input", { type: "text", id: `${id}-path`, "data-focus": `${id}-path`, autocomplete: "off", spellcheck: "false", disabled, "aria-describedby": `${id}-path-hint`, oninput: () => onValue({ source: bindingOf(read()).source, path: path.value }, undefined, false) }, binding.path);
-    parts.push(field("Source", `${id}-source`, sourceSelect(`${id}-source`, binding.source, sources, disabled, (source) => onValue({ source, path: bindingOf(read()).path }, undefined, false))), field("Path", `${id}-path`, path, h("p", { class: "muted field-hint", id: `${id}-path-hint` }, `${PATH_HELP} Leave it empty for the whole value. It is not checked here.`)));
+    const path = control("input", { type: "text", id: `${id}-path`, "data-focus": `${id}-path`, autocomplete: "off", spellcheck: "false", disabled, "aria-describedby": helpId || `${id}-path-hint`, oninput: () => onValue({ source: bindingOf(read()).source, path: path.value }, undefined, false) }, binding.path);
+    parts.push(field("Source", `${id}-source`, sourceSelect(`${id}-source`, binding.source, sources, disabled, (source) => onValue({ source, path: bindingOf(read()).path }, undefined, false))), field("Path", `${id}-path`, path, helpId ? null : h("p", { class: "muted field-hint", id: `${id}-path-hint` }, `${PATH_HELP} Leave it empty for the whole value. It is not checked here.`)));
   } else if (kind === NODE_KIND) {
     const current = value.nodeRef;
     const names = memberList.map((member) => member.symbol);
@@ -174,6 +175,7 @@ function withGone(rows, gone, build) {
  * @param options.handlers The callbacks that change the draft.
  */
 export function mapForm({ symbol, field: name, value, invalid, sources, disabled, handlers }) {
+  const helpId = partId(name, "help", "path");
   const entries = entriesOf(value);
   const live = () => entriesOf(handlers.valueOf(symbol, name));
   const pendingNew = Object.keys(invalid).filter((key) => key.startsWith(`part:${symbol}:${name}:`) && key.endsWith(":name")).map((key) => Number(key.split(":")[3])).filter((index) => index >= entries.length);
@@ -198,6 +200,7 @@ export function mapForm({ symbol, field: name, value, invalid, sources, disabled
       valueControl({
         id: partId(name, index, "value"),
         label: `Entry ${entryName}`,
+        helpId,
         value: entryValue,
         read: () => live()[index][1],
         remember: handlers.memoryOf(symbol, name, index),
@@ -227,7 +230,7 @@ export function mapForm({ symbol, field: name, value, invalid, sources, disabled
   });
   const gone = handlers.goneOf(symbol, name);
   const cards = withGone(rows, gone, (card) => goneCard({ noun: "entry", name: card.kept.entry[0], id: `restore-${partId(name, "gone", card.id)}`, taken: entries.some(([existing]) => existing === card.kept.entry[0]), disabled, onRestore: () => handlers.onRowRestore(symbol, name, card.id) }));
-  return h("div", { class: "sf-rows" }, entries.length === 0 && fresh.length === 0 && gone.length === 0 ? h("p", { class: "muted" }, "No entries yet.") : null, ...cards, ...fresh, h("button", { type: "button", id: partId(name, "add", "entry"), "data-focus": partId(name, "add", "entry"), disabled: disabled || fresh.length > 0, onclick: () => handlers.onPart(symbol, name, entries.length, "name", "", partId(name, entries.length, "name")) }, "Add entry"));
+  return h("div", { class: "sf-rows" }, h("p", { class: "muted field-hint", id: helpId }, `${PATH_HELP} Leave it empty for the whole value. It is not checked here.`), entries.length === 0 && fresh.length === 0 && gone.length === 0 ? h("p", { class: "muted" }, "No entries yet.") : null, ...cards, ...fresh, h("button", { type: "button", id: partId(name, "add", "entry"), "data-focus": partId(name, "add", "entry"), disabled: disabled || fresh.length > 0, onclick: () => handlers.onPart(symbol, name, entries.length, "name", "", partId(name, entries.length, "name")) }, "Add entry"));
 }
 
 /**
@@ -266,11 +269,11 @@ function itemWith(item, changes) {
   return next;
 }
 
-function checkbox(id, label, about, checked, disabled, onchange) {
-  const box = h("input", { type: "checkbox", id, "data-focus": id, disabled, "aria-describedby": `${id}-about` });
+function checkbox(id, label, aboutId, checked, disabled, onchange) {
+  const box = h("input", { type: "checkbox", id, "data-focus": id, disabled, "aria-describedby": aboutId });
   box.checked = checked;
   box.addEventListener("change", () => onchange(box.checked));
-  return h("div", { class: "sf-check" }, box, h("label", { for: id }, label), h("p", { class: "muted field-hint", id: `${id}-about` }, about));
+  return h("div", { class: "sf-check" }, box, h("label", { for: id }, label));
 }
 
 /**
@@ -286,6 +289,9 @@ function checkbox(id, label, about, checked, disabled, onchange) {
  * @param options.handlers The callbacks that change the draft.
  */
 export function contextForm({ symbol, field: name, value, invalid, sources, memberList, disabled, handlers }) {
+  const helpId = partId(name, "help", "path");
+  const requiredHelp = partId(name, "help", "required");
+  const toolHelp = partId(name, "help", "toolresult");
   const write = (next, opts) => handlers.onValue(symbol, name, next, opts);
   const live = () => handlers.valueOf(symbol, name);
   const pendingNew = Object.keys(invalid).filter((key) => key.startsWith(`part:${symbol}:${name}:`) && key.endsWith(":name")).map((key) => Number(key.split(":")[3])).filter((index) => index >= value.length);
@@ -307,6 +313,7 @@ export function contextForm({ symbol, field: name, value, invalid, sources, memb
       valueControl({
         id: partId(name, index, "value"),
         label: `Context item ${item.key}`,
+        helpId,
         value: isNode ? item.node : item.value,
         read: () => (Object.hasOwn(live()[index], "node") ? live()[index].node : live()[index].value),
         remember: handlers.memoryOf(symbol, name, index),
@@ -320,8 +327,8 @@ export function contextForm({ symbol, field: name, value, invalid, sources, memb
         onValue: (next, focus, asNode) => write(live().map((existing, i) => (i === index ? itemWith(existing, asNode ? { node: next, value: undefined } : { value: next, node: undefined }) : existing)), { focus, clear: [[index, "value"]] }),
         onText: (typed) => handlers.onPart(symbol, name, index, "value", typed),
       }),
-      checkbox(partId(name, index, "required"), "Required", "The step cannot run while this item is not available.", item.required === true, disabled, (checked) => write(live().map((existing, i) => (i === index ? itemWith(existing, { required: checked }) : existing)), {})),
-      checkbox(partId(name, index, "toolresult"), "Tool result", "This item hands the result of a tool call back to the model.", item.toolResult === true, disabled, (checked) => write(live().map((existing, i) => (i === index ? itemWith(existing, { toolResult: checked ? true : undefined }) : existing)), {})),
+      checkbox(partId(name, index, "required"), "Required", requiredHelp, item.required === true, disabled, (checked) => write(live().map((existing, i) => (i === index ? itemWith(existing, { required: checked }) : existing)), {})),
+      checkbox(partId(name, index, "toolresult"), "Tool result", toolHelp, item.toolResult === true, disabled, (checked) => write(live().map((existing, i) => (i === index ? itemWith(existing, { toolResult: checked ? true : undefined }) : existing)), {})),
       removeButton(`Remove context item ${item.key}`, disabled, () => handlers.onRowRemoved(symbol, name, index, value.filter((_, i) => i !== index), partId(name, "add", "item"), { item })),
     );
   });
@@ -339,7 +346,7 @@ export function contextForm({ symbol, field: name, value, invalid, sources, memb
   });
   const gone = handlers.goneOf(symbol, name);
   const cards = withGone(rows, gone, (card) => goneCard({ noun: "context item", name: card.kept.item.key, id: `restore-${partId(name, "gone", card.id)}`, taken: value.some((item) => item.key === card.kept.item.key), disabled, onRestore: () => handlers.onRowRestore(symbol, name, card.id) }));
-  return h("div", { class: "sf-rows" }, value.length === 0 && fresh.length === 0 && gone.length === 0 ? h("p", { class: "muted" }, "No context items yet.") : null, ...cards, ...fresh, h("button", { type: "button", id: partId(name, "add", "item"), "data-focus": partId(name, "add", "item"), disabled: disabled || fresh.length > 0, onclick: () => handlers.onPart(symbol, name, value.length, "name", "", partId(name, value.length, "name")) }, "Add context item"));
+  return h("div", { class: "sf-rows" }, h("p", { class: "sf-help muted field-hint" }, h("span", { id: helpId }, `${PATH_HELP} Leave it empty for the whole value. It is not checked here.`), " ", h("span", { id: requiredHelp }, "Required: the step cannot run while this item is not available."), " ", h("span", { id: toolHelp }, "Tool result: this item hands the result of a tool call back to the model."), memberList !== null && memberList.length === 0 && !value.some((item) => Object.hasOwn(item, "node")) ? " A member node cannot be chosen: no member of this process can be used here." : ""), value.length === 0 && fresh.length === 0 && gone.length === 0 ? h("p", { class: "muted" }, "No context items yet.") : null, ...cards, ...fresh, h("button", { type: "button", id: partId(name, "add", "item"), "data-focus": partId(name, "add", "item"), disabled: disabled || fresh.length > 0, onclick: () => handlers.onPart(symbol, name, value.length, "name", "", partId(name, value.length, "name")) }, "Add context item"));
 }
 
 function textPart({ id, label, hintText, emptyText, current, pending, disabled, onEmpty, onText }) {
@@ -483,16 +490,17 @@ export function memoryForm({ symbol, field: name, value, memberList, disabled, h
  * @param options.words What the catalogue says the value is.
  * @param options.disabled Whether the controls are held.
  * @param options.handlers The callbacks that change the draft.
+ * @param options.helpId Shared connection guidance; absent keeps standalone guidance.
  */
-export function conditionForm({ symbol, index, path, equals, pathError, pending, words, disabled, handlers }) {
+export function conditionForm({ symbol, index, path, equals, pathError, pending, words, disabled, handlers, helpId }) {
   const id = `row-${index}-when`;
   const error = fieldError(`${id}-error`, pathError);
-  const input = control("input", { type: "text", id, "data-focus": id, autocomplete: "off", spellcheck: "false", disabled, "aria-describedby": `${id}-error ${id}-hint`, oninput: () => setError(error, handlers.onWhenPath(symbol, index, input.value)) }, path);
+  const input = control("input", { type: "text", id, "data-focus": id, autocomplete: "off", spellcheck: "false", disabled, "aria-describedby": `${id}-error ${helpId || `${id}-hint`}`, oninput: () => setError(error, handlers.onWhenPath(symbol, index, input.value)) }, path);
   return h(
     "div",
-    { class: "sf-value", role: "group", "aria-label": `Condition of transition ${index + 1}` },
-    field("Path", id, input, [h("p", { class: "muted field-hint", id: `${id}-hint` }, `${PATH_HELP} It points into the step's result.`), error]),
-    h("p", { class: "muted field-hint" }, words.equals),
+    { class: "sf-value condition-fields", role: "group", "aria-label": `Condition of transition ${index + 1}` },
+    field("Path", id, input, [helpId ? null : h("p", { class: "muted field-hint", id: `${id}-hint` }, `${PATH_HELP} It points into the step's result.`), error]),
+    helpId ? null : h("p", { class: "muted field-hint" }, words.equals),
     valueControl({
       id: `row-${index}-equals`,
       label: "Value the result must equal",
@@ -506,4 +514,12 @@ export function conditionForm({ symbol, index, path, equals, pathError, pending,
       onText: (text) => handlers.onWhenText(symbol, index, text),
     }),
   );
+}
+
+
+/** Explains conditional connections once per selected step, shared by every path control.
+ * @param words The catalogue's equality explanation.
+ */
+export function conditionHelp(words) {
+  return h("p", { class: "muted field-hint", id: "condition-help" }, `${PATH_HELP} It points into the step's result. ${words.equals}`);
 }

@@ -4,7 +4,7 @@ import { h, mount } from "./dom.js";
 import { stepForm, toolForm } from "./nodeform.js";
 import { definition, fieldError, setError, toolBadges } from "./parts.js";
 import { builtinsOf, conditionFacts, dataMembersOf, formOffered, sourcesFor, stepKindNames, toolFacts } from "./rules.js";
-import { conditionForm } from "./shapeforms.js";
+import { conditionForm, conditionHelp } from "./shapeforms.js";
 import { fieldHoldsParts, holdReason, whenParts } from "./shapemodel.js";
 
 function findingItems(found) {
@@ -170,7 +170,9 @@ export function editPanel({ outdated, entry, model, steps, rows, mapped, edited,
   if (entry.isStep && entry.kind !== "return") {
     if (refList.length > 0) parts.push(h("h3", {}, "Uses"), chipSlot);
     const coded = entry.codes.length > 0;
+    const conditionWords = conditionFacts(catalogue, version);
     parts.push(h("h3", {}, "Next step"), h("p", { class: "muted" }, coded ? "Each transition is the default or carries a name that the step's code picks. A step has at most one default." : "Each transition is the default or holds a condition on the step's output. A step has at most one default."));
+    if (!coded && conditionWords) parts.push(conditionHelp(conditionWords));
     const others = steps.filter((step) => step !== symbol);
     const targets = [...new Set([...others, ...rows.map((row) => row.to)])];
     const list = h("div", { class: "rows" });
@@ -203,7 +205,7 @@ export function editPanel({ outdated, entry, model, steps, rows, mapped, edited,
         const words = conditionFacts(catalogue, version);
         if (words && typedWhen.ok && (!json.has(`${symbol}:${index}`) || pendingEquals !== undefined)) {
           const pathError = pendingWhen !== undefined && pendingWhen.trim() !== "" ? parseWhen(pendingWhen).error || "" : "";
-          detail.push(conditionForm({ symbol, index, path: typedWhen.path, equals: typedWhen.equals, pathError, pending: pendingEquals, words, disabled, handlers }));
+          detail.push(conditionForm({ symbol, index, path: typedWhen.path, equals: typedWhen.equals, pathError, pending: pendingEquals, words, disabled, handlers, helpId: "condition-help" }));
           toggle = h("button", { type: "button", id: `row-${index}-when-switch`, "data-focus": `row-${index}-when-switch`, "data-when": String(index), disabled: disabled || pendingEquals !== undefined, "aria-label": `Edit condition ${index + 1} as JSON`, onclick: () => handlers.onWhenJson(symbol, index, true) }, "Edit as JSON");
         } else {
           const whenText = pendingWhen !== undefined ? pendingWhen : JSON.stringify(row.when);

@@ -549,7 +549,7 @@ test("the tool panel names the fixed member name and the editable tool name apar
 test("a step panel says its key once, as fixed, and uses the same words as the summary", async () => {
   const env = await open();
   assert.match(text(env.view), /Member name/);
-  assert.match(text(env.view), /Step key assess_situation: fixed, it is the symbol above\./);
+  assert.equal(findAll(env.view, (n) => n.tag === "p" && text(n) === "The symbol, the node type and the member name are fixed in this editor.").length, 1);
 });
 
 test("new fields are not errors until they hold text, and the errors explain what to type with an example", async () => {

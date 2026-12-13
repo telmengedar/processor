@@ -213,7 +213,7 @@ test("choosing a kind that needs a member the form cannot attach says so beside 
   const env = await open({}, "recall_context");
   assert.equal(findAll(byId(env.view, "kind-note"), (n) => n.classes.has("kind-needs")).length, 0, "an action with its tool needs nothing");
   choose(env.view, "node-kind", "judgement");
-  assert.match(text(byId(env.view, "kind-note")), /A judgement step needs one prompt template, and this step has none attached\. This editor cannot attach members yet\./);
+  assert.match(text(byId(env.view, "kind-note")), /A judgement step needs one prompt template, and this step has none attached\. Use Attach required references beside the graph\./);
   assert.deepEqual(Object.keys(stepBody(env, "recall_context")).filter((k) => k === "kind"), ["kind"]);
   choose(env.view, "node-kind", "action");
   assert.equal(findAll(byId(env.view, "kind-note"), (n) => n.classes.has("kind-needs")).length, 0);
@@ -972,16 +972,16 @@ test("each flag and each memory part says in one visible line what it is, and th
   assert.match(text(byId(tool.view, "sf-memory-0-anchor-hint")), /The node each new note is attached to\./);
   assert.deepEqual(findAll(byId(tool.view, "sf-memory-0-access"), (n) => n.tag === "option").map(text), ["not set", "0: only the owner of the node", "1: others may read it", "2: others may write it", "3: others may read and write it"]);
   const env = await open({}, "assess_situation");
-  assert.match(text(byId(env.view, "sf-context-0-required-about")), /cannot run while this item is not available/);
-  assert.match(text(byId(env.view, "sf-context-0-toolresult-about")), /hands the result of a tool call back to the model/);
+  assert.match(text(byId(env.view, byId(env.view, "sf-context-0-required").getAttribute("aria-describedby"))), /cannot run while this item is not available/);
+  assert.match(text(byId(env.view, byId(env.view, "sf-context-0-toolresult").getAttribute("aria-describedby"))), /hands the result of a tool call back to the model/);
 });
 
 test("no message says loader, the path is worded once and the held JSON switch tells empty from invalid", async () => {
   const env = await open({}, "assess_situation");
   assert.doesNotMatch(text(env.view), /loader/i);
   const hint = (id) => text(byId(env.view, id));
-  assert.equal(hint("sf-context-0-value-path-hint").startsWith("Keys joined by dots, for example reply.text."), true);
-  assert.match(text(byId(env.view, "row-0-when-hint")), /^Keys joined by dots, for example reply\.text\./);
+  assert.equal(hint(byId(env.view, "sf-context-0-value-path").getAttribute("aria-describedby")).startsWith("Keys joined by dots, for example reply.text."), true);
+  assert.match(text(byId(env.view, "condition-help")), /^Keys joined by dots, for example reply\.text\./);
   assert.doesNotMatch(text(env.view), /validator checks it/i);
   button(env.view, "Add context item").click();
   const holds = () => findAll(env.view, (n) => n.getAttribute("data-hold-hint") === "context").map(text)[0];
@@ -1032,4 +1032,19 @@ test("a refused entry restore leaves focus on the entry that holds the name, not
   typeInto(env.view, "sf-input-0-name", "query");
   button(env.view, "Restore query").click();
   assert.equal(focused().getAttribute("id"), "sf-input-0-name");
+});
+
+
+test("compact context and connection rows share guidance while every accessible control retains its description", async () => {
+  const env = await open({}, "assess_situation");
+  for (const [first, second] of [["sf-context-0-value-path", "sf-context-1-value-path"], ["sf-context-0-required", "sf-context-1-required"], ["sf-context-0-toolresult", "sf-context-1-toolresult"]]) {
+    const help = byId(env.view, first).getAttribute("aria-describedby");
+    assert.equal(byId(env.view, second).getAttribute("aria-describedby"), help);
+    assert.equal(findAll(env.view, (n) => n.getAttribute("id") === help).length, 1);
+    assert.ok(text(byId(env.view, help)).length > 20);
+  }
+  for (const row of [0, 1]) assert.ok(byId(env.view, `row-${row}-when`).getAttribute("aria-describedby").includes("condition-help"));
+  assert.equal(findAll(env.view, (n) => n.getAttribute("id") === "condition-help").length, 1);
+  assert.ok(findAll(env.view, (n) => n.tag === "button" && n.getAttribute("aria-label") === "Remove field context").length === 1);
+  assert.ok(findAll(env.view, (n) => n.tag === "button" && (n.getAttribute("aria-label") || "").startsWith("Remove context item")).length >= 2);
 });

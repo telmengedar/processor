@@ -122,6 +122,7 @@ export async function editorView(context, route) {
   const byId = (id) => root.querySelectorAll(`[id="${id}"]`)[0];
 
   function persist() {
+    if (creating) draft.outcomeUnknown ||= store.load(loopId)?.outcomeUnknown || null;
     const ok = store.save(draft);
     if (state.storageFailed === !ok) return;
     state.storageFailed = !ok;
@@ -139,6 +140,7 @@ export async function editorView(context, route) {
   }
 
   function publishBlock() {
+    if (creating) draft.outcomeUnknown ||= store.load(loopId)?.outcomeUnknown || null;
     if (state.busy) return "A request is in flight.";
     if (creating && !draft.processName?.trim()) return "Enter a process name.";
     if (creating && draft.outcomeUnknown) return "Save outcome unknown — inspect the server before explicitly discarding this draft. It will not be replayed.";
@@ -917,7 +919,7 @@ export async function editorView(context, route) {
   }
 
   function openConfirm() {
-    if (publishBlock() !== "") return;
+    if (publishBlock() !== "") { drawSummary(); return; }
     state.confirming = true;
     drawSummary("confirm");
   }
@@ -1039,7 +1041,7 @@ export async function editorView(context, route) {
     } catch (error) {
       if (creating && isKind(error, "network")) {
         const stored = store.load(loopId);
-        if (matchesAttempt(stored)) { stored.outcomeUnknown = { at: attemptedAt }; store.save(stored); }
+        if (stored) { stored.outcomeUnknown = { at: attemptedAt }; store.save(stored); }
       }
       state.busy = "";
       await publishFailed(error, attemptedAt);
@@ -1062,6 +1064,7 @@ export async function editorView(context, route) {
       state.validation = { generation: state.generation, result: { valid: false, lint: error.body.lint || [], warnings: error.body.warnings || [], error: error.body.error, location: error.body.location } };
       state.failure = { text: "The server refused the draft as not valid. The findings are shown below; your draft is kept.", allocated: [] };
     } else if (isKind(error, "network") || (error instanceof ApiError && error.status === 0)) {
+      if (creating) draft = store.load(loopId) || draft;
       draft.outcomeUnknown = { at: attemptedAt };
       state.check = null;
       persist();
