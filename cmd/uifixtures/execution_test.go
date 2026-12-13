@@ -270,3 +270,52 @@ func TestFixtureUnauthorizedRunNeverEnqueuesAnExecution(t *testing.T) {
 		t.Fatalf("unauthorized run: %d stats=%+v before=%+v", response.Code, handler.runs.Stats(), before)
 	}
 }
+
+func TestFixtureHandlerRefusesScriptsBeforeACancelledRunCanExecute(t *testing.T) {
+	t.Parallel()
+	for _, blueprint := range []process.Blueprint{process.PythonExample(), process.WorkflowRetryExample()} {
+		t.Run(blueprint.Name, func(t *testing.T) {
+			arguments := map[string]any{"text": "Synthetic cancellation"}
+			if blueprint.Version == 2 {
+				arguments = map[string]any{"failures": 0}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			raw := newMemGraph()
+			publication, err := process.Import(context.Background(), raw, blueprint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			control := (&process.Engine{Graph: raw, Model: fixtureCompletion{}}).Run(ctx, process.Request{ProcessID: publication.ProcessID, Arguments: arguments})
+			if control.Error == nil || control.Error.Code != "process_cancelled" || control.Process.ID != publication.ProcessID || len(control.Trace) != 0 {
+				t.Fatalf("independent cancellation did not stop the raw-graph control before execution: %+v", control)
+			}
+			handler, err := newHandler(context.Background(), options{token: "fixture"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer handler.close()
+			payload, err := json.Marshal(process.Request{Process: blueprint.Name, Arguments: arguments})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/workflow/runs", strings.NewReader(string(payload))).WithContext(ctx)
+			request.Header.Set("Authorization", "Bearer fixture")
+			request.Header.Set("Content-Type", "application/json")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			var started wire.RunStarted
+			if err := json.Unmarshal(response.Body.Bytes(), &started); err != nil {
+				t.Fatal(err)
+			}
+			if response.Code != http.StatusBadGateway || !workflow.ValidRunID(started.RunID) || started.Response.Error == nil || started.Response.Error.Code != "graph_unavailable" || started.Response.Error.Message != "member read failed" || len(started.Response.Trace) != 0 {
+				t.Fatalf("handler did not refuse script members during native Load: status=%d run=%+v", response.Code, started)
+			}
+			handler.close()
+			record, err := handler.runs.Get(context.Background(), started.RunID)
+			if err != nil || record.Error == nil || record.Error.Code != "graph_unavailable" || len(record.Trace) != 0 {
+				t.Fatalf("recorded script refusal: record=%+v error=%v", record, err)
+			}
+		})
+	}
+}
