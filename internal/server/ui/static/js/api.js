@@ -132,6 +132,18 @@ export function createClient({ fetch, tokenStore }) {
     } catch {
       throw new ApiError("network", 0, "", "network failure");
     }
+    if (write && write.execution && response.status === 401) {
+      tokenStore.forget();
+      throw await failure(response);
+    }
+    if (write && write.execution) {
+      let body;
+      try { body = await response.json(); } catch { throw new ApiError("network", 0, "", "Run outcome unknown — the execution answer could not be read."); }
+      if (body && typeof body.runId === "string" && body.runId && body.response && ["completed", "failed"].includes(body.response.status)) return body;
+      const error = await failure({ status: response.status, statusText: response.statusText, json: async () => body });
+      if (error.kind === "unauthorized") tokenStore.forget();
+      throw error;
+    }
     if (!response.ok) {
       const error = await failure(response);
       if (error.kind === "unauthorized") tokenStore.forget();
@@ -175,8 +187,11 @@ export function createClient({ fetch, tokenStore }) {
     loop(id) {
       return request(`loops/${encodeURIComponent(id)}`, {}, tokenStore.get());
     },
-    createLoop({ name, description, adopt, note }) {
-      return request("loops", {}, tokenStore.get(), { method: "POST", body: { name, description, adopt, note } });
+    createLoop({ name, description, adopt, blueprint, note }) {
+      return request("loops", {}, tokenStore.get(), { method: "POST", body: { name, description, ...(blueprint ? { blueprint } : { adopt }), note } });
+    },
+    startRun(processId, argumentsValue) {
+      return request("runs", {}, tokenStore.get(), { method: "POST", body: { processId: Number(processId), arguments: argumentsValue }, execution: true });
     },
     setCurrent(id, { revisionId, baseRevision }) {
       return request(`loops/${encodeURIComponent(id)}/current`, {}, tokenStore.get(), { method: "PUT", body: { revisionId, baseRevision } });

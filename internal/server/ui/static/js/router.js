@@ -25,6 +25,7 @@ export function parseRoute(hash) {
   const parts = path.split("/").filter((part) => part !== "");
   const select = params.get("select") || "";
   if (parts.length === 0 || (parts.length === 1 && parts[0] === "loops")) return { name: "loops" };
+  if (parts.length === 2 && parts[0] === "processes" && parts[1] === "new") return { name: "create", select };
   if (parts.length === 1 && parts[0] === "processes") return { name: "processes" };
   if (parts.length === 2 && parts[0] === "loops" && /^[1-9]\d*$/.test(parts[1])) return { name: "loop", id: parts[1] };
   if (parts.length === 3 && parts[0] === "loops" && /^[1-9]\d*$/.test(parts[1]) && parts[2] === "edit") return { name: "edit", id: parts[1], select };

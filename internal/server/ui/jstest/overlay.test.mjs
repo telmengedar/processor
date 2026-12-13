@@ -301,17 +301,17 @@ test("the process view lists the latest runs, marks those of another revision, a
   assert.equal(link.getAttribute("href"), "#/runs/r0");
 
   nodeOf(view, "execute_tool").click();
-  const panel = findAll(view, (n) => n.classes.has("panel"))[0];
+  const panel = findAll(view, (n) => n.tag === "div" && n.classes.has("panel"))[0];
   assert.match(text(panel), /execute_tool was visited 2 times/);
   const visits = findAll(panel, (n) => n.tag === "a").map((n) => [text(n), n.getAttribute("href")]);
   assert.deepEqual(visits, [["1st visit, trace step 3", "#/runs/r0?step=3"], ["2nd visit, trace step 6", "#/runs/r0?step=6"]]);
   assert.deepEqual(history.calls.at(-1), [null, "", "#/processes/7?select=execute_tool&run=r0"]);
   nodeOf(view, "repair_response").click();
-  assert.match(text(findAll(view, (n) => n.classes.has("panel"))[0]), /repair_response was not visited by this run/);
+  assert.match(text(findAll(view, (n) => n.tag === "div" && n.classes.has("panel"))[0]), /repair_response was not visited by this run/);
 
   await choose(view, "");
   assert.equal(findAll(view, (n) => n.classes.has("edge") && n.classes.has("taken")).length, 0);
-  assert.doesNotMatch(text(findAll(view, (n) => n.classes.has("panel"))[0]), /In the shown run/);
+  assert.doesNotMatch(text(findAll(view, (n) => n.tag === "div" && n.classes.has("panel"))[0]), /In the shown run/);
   assert.equal(history.calls.at(-1)[2], "#/processes/7?select=repair_response");
 });
 
@@ -490,7 +490,7 @@ test("the panel says for each transition out whether the shown run took it and h
   const client = clientFor(revision, null, { runs: async () => ({ runs: runsOf(revision, ["r0"]) }), run: async () => record });
   const view = await processView({ client }, { id: "7", select: "", run: "" });
   nodeOf(view, "assess_again").click();
-  const outs = () => findAll(findAll(view, (n) => n.classes.has("panel"))[0], (n) => n.tag === "button" && text(n).includes("→")).map(text);
+  const outs = () => findAll(findAll(view, (n) => n.tag === "div" && n.classes.has("panel"))[0], (n) => n.tag === "button" && text(n).includes("→")).map(text);
   assert.deepEqual(outs(), ["kind = \"tool\" → execute_tool", "kind = \"reply\" → load_persona"]);
   await choose(view, "r0");
   assert.deepEqual(outs(), ["kind = \"tool\" → execute_tool · taken once (loop back)", "kind = \"reply\" → load_persona · taken once"]);

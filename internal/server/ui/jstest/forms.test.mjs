@@ -690,7 +690,7 @@ test("the clash's edit control focuses the clashing field when the node is shown
   typeInto(env.view, "nf-exports", JSON.stringify({ mine: { source: "argument", path: "mine" } }));
   await env.queued.pop()();
   await later();
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   button(env.view, "Publish revision").click();
   await later();
   await later();
@@ -749,7 +749,7 @@ test("the clash text after a restore shows the restored field as unchanged", asy
   typeInto(env.view, "nf-exports", JSON.stringify(mineExports));
   await env.queued.pop()();
   await later();
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   button(env.view, "Publish revision").click();
   await later();
   await later();

@@ -496,7 +496,7 @@ test("the transition condition is a path and a value, the value is a literal, an
 
 test("a new condition starts empty, asks for a path first and writes once the path reads", async () => {
   const env = await open({}, "assess_situation");
-  button(env.view, "Add transition").click();
+  button(env.view, "Add connection").click();
   const rows = () => workingOf(env).edges.filter((e) => e.from === "assess_situation" && !e.role);
   const added = rows().length - 1;
   assert.equal(added, rows().length - 1);
@@ -593,7 +593,7 @@ test("the condition's switch to JSON is held at once while its value holds text 
   typeInto(env.view, "row-0-equals-number", "abc");
   assert.equal(byId(env.view, "row-0-when-switch").disabled, true, "held as soon as the text is pending");
   assert.equal(env.store.load(3).invalid["whenvalue:assess_situation:0"], "abc");
-  button(env.view, "Add transition").click();
+  button(env.view, "Add connection").click();
   assert.equal(byId(env.view, "row-0-equals-number").value, "abc", "the text is still shown after the panel is drawn again");
   assert.equal(byId(env.view, "row-0-when-switch").disabled, true);
   typeInto(env.view, "row-0-equals-number", "4");
@@ -646,7 +646,7 @@ test("Keep theirs is held while a form part holds text, with the pending text le
   typeInto(env.view, "row-0-equals-text", "OK");
   await env.queued.pop()();
   await later();
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   button(env.view, "Publish revision").click();
   await later();
   await later();

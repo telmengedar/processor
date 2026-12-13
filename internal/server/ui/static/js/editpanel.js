@@ -161,15 +161,16 @@ export function editPanel({ outdated, entry, model, steps, rows, mapped, edited,
 
   const parts = [
     h("h2", { tabindex: "-1" }, symbol, editedTag),
-    definition(["Type", entry.type], ["Member name", entry.name], ["Kind", entry.isStep ? entry.kind : ""], symbol === model.entry ? ["Role", "entry"] : null, symbol === model.exception ? ["Role", "exception handler"] : null),
+    definition(["Type", entry.type], ["Member name", entry.name], symbol === model.entry ? ["Role", "entry"] : null, symbol === model.exception ? ["Role", "exception handler"] : null),
     h("p", { class: "muted" }, "The symbol, the node type and the member name are fixed in this editor."),
     clashes.length > 0 ? h("p", { class: "notice caution", role: "status" }, h("strong", {}, "Clash. "), "What you edit here clashes with the newer revision and stays open until you choose. ", h("button", { type: "button", class: "link", onclick: () => handlers.toClash(clashes[0]) }, "Go to the clash")) : null,
   ];
 
-  if (entry.isStep) {
+  const definitionAt = parts.length;
+  if (entry.isStep && entry.kind !== "return") {
     if (refList.length > 0) parts.push(h("h3", {}, "Uses"), chipSlot);
     const coded = entry.codes.length > 0;
-    parts.push(h("h3", {}, "Transitions out"), h("p", { class: "muted" }, coded ? "Each transition is the default or carries a name that the step's code picks. A step has at most one default." : "Each transition is the default or holds a condition on the step's output. A step has at most one default."));
+    parts.push(h("h3", {}, "Next step"), h("p", { class: "muted" }, coded ? "Each transition is the default or carries a name that the step's code picks. A step has at most one default." : "Each transition is the default or holds a condition on the step's output. A step has at most one default."));
     const others = steps.filter((step) => step !== symbol);
     const targets = [...new Set([...others, ...rows.map((row) => row.to)])];
     const list = h("div", { class: "rows" });
@@ -234,12 +235,13 @@ export function editPanel({ outdated, entry, model, steps, rows, mapped, edited,
         ),
       );
     });
-    parts.push(rows.length === 0 ? h("p", { class: "muted" }, "None; the process ends here.") : null, list, h("button", { type: "button", "data-focus": "add-row", disabled: disabled || others.length === 0, onclick: () => handlers.onAdd(symbol) }, "Add transition"));
-  } else {
+    parts.push(rows.length === 0 ? h("p", { class: "muted" }, "None; the process ends here.") : null, list, h("button", { type: "button", "data-focus": "add-row", disabled: disabled || others.length === 0, onclick: () => handlers.onAdd(symbol) }, "Add connection"));
+  } else if (!entry.isStep) {
     const users = model.steps.filter((step) => [...step.prompts, ...step.tools, ...step.codes].includes(entry));
     parts.push(h("h3", {}, "Used by"), users.length === 0 ? h("p", { class: "muted" }, "No step references this member.") : h("ul", { class: "chips-list" }, ...users.map((step) => h("li", {}, h("button", { type: "button", onclick: () => handlers.select(step.symbol) }, step.symbol)))));
   }
 
+  const definitionEnd = parts.length;
   const offered = entry.body !== null && typeof entry.body === "object" && !Array.isArray(entry.body) && formOffered(catalogue, version, entry.type);
   const shownMode = offered ? bodyMode(invalid, symbol, mode) : "json";
   parts.push(h("h3", {}, entry.isStep ? "Step definition" : "Body"));
@@ -260,6 +262,8 @@ export function editPanel({ outdated, entry, model, steps, rows, mapped, edited,
     body.value = pendingBody !== undefined ? pendingBody : bodyToText(entry.body);
     parts.push(h("label", { for: "body-edit", class: "sr-only" }, `Body of ${symbol}`), body, bodyError);
   }
+  const editable = parts.splice(definitionEnd);
+  parts.splice(definitionAt, 0, ...editable);
   parts.push(h("h3", {}, "Findings"), staleNote, own);
 
   const element = h("div", { class: "panel edit-panel", "aria-live": "polite" }, ...parts);

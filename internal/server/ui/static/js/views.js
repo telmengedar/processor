@@ -9,6 +9,7 @@ import { badge, definition, toolBadges } from "./parts.js";
 import { createPager } from "./pager.js";
 import { buildModel } from "./model.js";
 import { takenText, visitText } from "./overlay.js";
+import { runForm } from "./runform.js";
 import { runPicker } from "./runpicker.js";
 import { loopHash, processHash, runHash } from "./router.js";
 import { ordinalWord } from "./runmodel.js";
@@ -143,7 +144,7 @@ export async function processListView({ client, fail }) {
   );
 
   show(await pager.reset(""), true);
-  return h("section", {}, h("h1", {}, "Processes"), h("p", { class: "muted" }, "Every published process revision, newest first."), form, status, table, more);
+  return h("section", {}, h("h1", {}, "Processes"), h("a", { href: "#/processes/new", class: "button-link" }, "Create new process"), h("p", { class: "muted" }, "Every published process revision, newest first."), form, status, table, more);
 }
 
 function loopCell(process, loops) {
@@ -378,7 +379,7 @@ export async function processView({ client, live, fail }, route) {
     if (inPanel) panel.querySelector("h2").focus({ preventScroll: true });
   });
   choose(route.select, false, false);
-  return h("section", {}, head, adoption.panel, layoutRoot);
+  return h("section", {}, head, revision.loop ? h("p", {}, h("a", { href: `#/loops/${revision.loop}/edit`, class: "button-link" }, "Edit steps")) : null, runForm({ client, revision, fail, alive }), adoption.panel, layoutRoot);
 }
 
 /** The view for an unknown route. */

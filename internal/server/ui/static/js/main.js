@@ -75,6 +75,10 @@ async function render() {
         document.title = `Loop ${route.id} · Processor`;
         view = await loopView(context, route);
         break;
+      case "create":
+        document.title = "New process · Processor";
+        view = await editorView(context, { ...route, id: 0 });
+        break;
       case "edit":
         document.title = `Editing loop ${route.id} · Processor`;
         view = await editorView(context, route);
