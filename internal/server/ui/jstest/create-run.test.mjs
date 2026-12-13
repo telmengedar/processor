@@ -204,3 +204,98 @@ test("InvalidDraftCorrectionRetainsWork: late green does not release a newer inv
   assert.equal(button(env.view, "Save process…").disabled, true);
   assert.equal(env.store.load(0).processName, "");
 });
+
+test("CF2: unreadable successful Save is unknown, held and never posts twice", async () => {
+  const api = clientWith(() => ({ ok: true, status: 201, json: async () => { throw new SyntaxError("synthetic truncated answer"); } }));
+  const env = await newEditor({ client: { createLoop: (body) => api.client.createLoop(body) } });
+  typeName(env.view, "Synthetic unreadable Save");
+  await validate(env);
+  await save(env);
+  if (!button(env.view, "Save process…").disabled) await save(env);
+  assert.deepEqual({ unknown: Boolean(env.store.load(0)?.outcomeUnknown), held: button(env.view, "Save process…").disabled, writes: api.calls.length }, { unknown: true, held: true, writes: 1 });
+});
+
+test("CF3: malformed successful Run envelope stays unknown and cannot issue another execution", async () => {
+  for (const body of [{}, { runId: "", response: { status: "completed" } }, { runId: "synthetic", response: { status: "other" } }]) {
+    const api = clientWith(() => response(200, body));
+    const root = runForm({ client: api.client, revision: { process: { id: 71 }, blueprint: echoBlueprint() } });
+    byId(root, "run-argument-text").value = "synthetic";
+    await submit(root.querySelector("form"));
+    await submit(root.querySelector("form"));
+    assert.deepEqual({ held: button(root, "Run process").disabled, unknown: root.textContent.includes("Run outcome unknown"), writes: api.calls.length }, { held: true, unknown: true, writes: 1 });
+  }
+});
+
+test("CF4: late first-Save success preserves newer description after revisiting Create", async () => {
+  let resolve;
+  let live = true;
+  const env = await newEditor({ client: { createLoop: () => new Promise((yes) => { resolve = yes; }) } });
+  typeName(env.view, "Synthetic newer description");
+  await validate(env);
+  env.context.live = () => live;
+  const oldView = await editorView(env.context, { name: "create", id: 0 });
+  await tick();
+  button(oldView, "Save process…").click();
+  const saving = button(oldView, "Save process").click();
+  live = false;
+  const newer = await editorView({ ...env.context, live: () => true }, { name: "create", id: 0 });
+  await tick();
+  const description = byId(newer, "process-description");
+  description.value = "Newer description to retain";
+  description.listeners.get("input")();
+  assert.equal(env.store.load(0).description, description.value);
+  resolve({ loop: { id: 81 }, revision: { id: 82 } });
+  await saving;
+  assert.equal(env.store.load(0)?.description, "Newer description to retain");
+});
+
+test("CF5: runForm consumes the displayed saved revision identity and exact typed arguments", async () => {
+  const api = clientWith(() => response(200, { runId: "synthetic-saved-run", response: { status: "completed", output: { text: "entered" }, trace: [] } }));
+  const revision = { process: { id: 7182, name: "Saved echo" }, blueprint: echoBlueprint() };
+  const root = runForm({ client: api.client, revision });
+  assert.match(root.textContent, /Run Saved echo/);
+  byId(root, "run-argument-text").value = "entered";
+  await submit(root.querySelector("form"));
+  assert.equal(api.calls.length, 1);
+  assert.equal(api.calls[0].url, "/workflow/runs");
+  assert.deepEqual(JSON.parse(api.calls[0].init.body), { processId: 7182, arguments: { text: "entered" } });
+  assert.match(root.textContent, /Revision 7182 · run synthetic-saved-run/);
+});
+
+test("CF4 neighbours: late first-Save success preserves newer name, note and invalid body text", async () => {
+  for (const change of ["name", "note", "invalid"]) {
+    let resolve;
+    let live = true;
+    const env = await newEditor({ client: { createLoop: () => new Promise((yes) => { resolve = yes; }) } });
+    typeName(env.view, `Synthetic late ${change}`);
+    await validate(env);
+    env.context.live = () => live;
+    const oldView = await editorView(env.context, { name: "create", id: 0 });
+    await tick();
+    button(oldView, "Save process…").click();
+    const saving = button(oldView, "Save process").click();
+    live = false;
+    const newer = await editorView({ ...env.context, live: () => true }, { name: "create", id: 0 });
+    await tick();
+    if (change === "name") typeName(newer, "Newer raw name to keep ");
+    if (change === "note") { const field = byId(newer, "draft-note"); field.value = "Newer note to keep"; field.listeners.get("input")(); }
+    if (change === "invalid") { button(newer, "Edit as JSON").click(); const field = byId(newer, "body-edit"); field.value = "{"; field.listeners.get("input")(); }
+    const before = env.store.load(0);
+    assert.ok(before);
+    resolve({ loop: { id: 81 }, revision: { id: 82 } });
+    await saving;
+    assert.deepEqual(env.store.load(0), before);
+  }
+});
+
+test("CF3 neighbours: explicit request rejection is distinct from an unknown execution and is not automatically repeated", async () => {
+  for (const [status, code] of [[400, "invalid_request"], [503, "runs_unavailable"]]) {
+    const api = clientWith(() => response(status, { error: { code, message: "synthetic explicit refusal" } }));
+    const root = runForm({ client: api.client, revision: { process: { id: 71 }, blueprint: echoBlueprint() } });
+    byId(root, "run-argument-text").value = "entered";
+    await submit(root.querySelector("form"));
+    assert.equal(api.calls.length, 1);
+    assert.equal(button(root, "Run process").disabled, false);
+    assert.doesNotMatch(root.textContent, /Run outcome unknown/);
+  }
+});

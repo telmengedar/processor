@@ -1020,14 +1020,16 @@ export async function editorView(context, route) {
     state.busy = "publish";
     state.confirming = false;
     state.failure = null;
-    const sent = { baseId: draft.base.id, working: cloneBlueprint(draft.working), note: draft.note };
+    persist();
+    const sent = { baseId: draft.base.id, working: cloneBlueprint(draft.working), note: draft.note, draft: cloneBlueprint(draft) };
+    const matchesAttempt = (stored) => stored && sameValue(stored, sent.draft);
     const attemptedAt = now().toISOString();
     draw();
     try {
-      const answer = creating ? await client.createLoop({ name: draft.processName.trim(), description: draft.description, blueprint: sent.working, note: sent.note }) : await client.publish(loopId, { baseRevision: sent.baseId, blueprint: sent.working, note: sent.note });
+      const answer = creating ? await client.createLoop({ name: sent.draft.processName.trim(), description: sent.draft.description, blueprint: sent.working, note: sent.note }) : await client.publish(loopId, { baseRevision: sent.baseId, blueprint: sent.working, note: sent.note });
       if (creating && (!Number.isSafeInteger(answer?.revision?.id) || answer.revision.id <= 0 || !Number.isSafeInteger(answer?.loop?.id) || answer.loop.id <= 0)) throw new ApiError("network", 0, "", "Save answer could not be verified.");
       const stored = store.load(loopId);
-      if (stored && stored.base.id === sent.baseId && sameValue(stored.working, sent.working) && stored.note === sent.note) store.clear(loopId);
+      if (matchesAttempt(stored)) store.clear(loopId);
       state.busy = "";
       if (alive()) {
         const made = answer && answer.revision ? answer.revision : null;
@@ -1037,7 +1039,7 @@ export async function editorView(context, route) {
     } catch (error) {
       if (creating && isKind(error, "network")) {
         const stored = store.load(loopId);
-        if (stored && stored.base.id === sent.baseId && sameValue(stored.working, sent.working) && stored.note === sent.note) { stored.outcomeUnknown = { at: attemptedAt }; store.save(stored); }
+        if (matchesAttempt(stored)) { stored.outcomeUnknown = { at: attemptedAt }; store.save(stored); }
       }
       state.busy = "";
       await publishFailed(error, attemptedAt);

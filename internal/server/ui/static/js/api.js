@@ -140,6 +140,7 @@ export function createClient({ fetch, tokenStore }) {
       let body;
       try { body = await response.json(); } catch { throw new ApiError("network", 0, "", "Run outcome unknown — the execution answer could not be read."); }
       if (body && typeof body.runId === "string" && body.runId && body.response && ["completed", "failed"].includes(body.response.status)) return body;
+      if (response.ok || !body?.error || typeof body.error.code !== "string") throw new ApiError("network", 0, "", "Run outcome unknown — the execution answer was incomplete.");
       const error = await failure({ status: response.status, statusText: response.statusText, json: async () => body });
       if (error.kind === "unauthorized") tokenStore.forget();
       throw error;
@@ -149,7 +150,11 @@ export function createClient({ fetch, tokenStore }) {
       if (error.kind === "unauthorized") tokenStore.forget();
       throw error;
     }
-    return response.json();
+    try { return await response.json(); }
+    catch (error) {
+      if (write) throw new ApiError("network", 0, "", "Write outcome unknown — the successful answer could not be read.");
+      throw error;
+    }
   }
 
   return {
