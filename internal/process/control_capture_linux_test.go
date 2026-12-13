@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -611,6 +613,288 @@ func TestRunControlCaptureDisabledExpiredAndFullSinkPreserveExecution(t *testing
 			}
 			if c != nil && (scenario == "record_cap" || scenario == "queue_full") && !c.disabled.Load() {
 				t.Fatal("full sink did not stop capture")
+			}
+		})
+	}
+}
+
+func TestControlCaptureManifestPolicyBoundaries(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name          string
+		version       int
+		age, lifetime time.Duration
+		valid         bool
+	}{
+		{"v1-minimum", 1, 0, time.Nanosecond, true},
+		{"v1-limit", 1, time.Minute, 30 * time.Minute, true},
+		{"v1-over", 1, time.Minute, 30*time.Minute + time.Nanosecond, false},
+		{"v2-minimum", 2, 0, time.Nanosecond, true},
+		{"v2-over-v1", 2, time.Minute, 30*time.Minute + time.Nanosecond, true},
+		{"v2-limit", 2, time.Minute, 2 * time.Hour, true},
+		{"v2-over", 2, time.Minute, 2*time.Hour + time.Nanosecond, false},
+		{"v2-zero", 2, 0, 0, false},
+		{"v2-negative", 2, 0, -time.Nanosecond, false},
+		{"v2-future", 2, -time.Nanosecond, time.Hour, false},
+		{"v2-expired", 2, time.Hour, time.Hour, false},
+		{"missing-version", 0, 0, time.Minute, false},
+		{"negative-version", -1, 0, time.Minute, false},
+		{"unknown-version", 3, 0, time.Minute, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := controlManifest{Version: tc.version, ArmedAt: now.Add(-tc.age)}
+			m.ExpiresAt = m.ArmedAt.Add(tc.lifetime)
+			deadline, valid := controlDeadline(m, now)
+			if valid != tc.valid {
+				t.Fatalf("valid=%v want %v", valid, tc.valid)
+			}
+			if valid && (deadline.Sub(now) != tc.lifetime-tc.age || !deadline.Equal(m.ExpiresAt)) {
+				t.Fatal("absolute remaining lifetime changed")
+			}
+			if !valid && !deadline.IsZero() {
+				t.Fatal("invalid policy produced deadline")
+			}
+		})
+	}
+	for _, version := range []int{1, 2, 3} {
+		t.Run(fmt.Sprintf("startup-v%d", version), func(t *testing.T) {
+			m := controlManifest{Version: version, ArmingID: strings.Repeat("d", 32), ArmedAt: time.Now().Add(-time.Minute), ExpiresAt: time.Now().Add(time.Hour), PinsSHA256: controlPinsHash, StateDirectory: controlStateDirectory, OutputDirectory: filepath.Join(t.TempDir(), "absent")}
+			raw, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "manifest.json")
+			if err = os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			want := map[int]string{1: "expired_or_invalid", 2: "sink_refused", 3: "manifest_refused"}[version]
+			if c, reason := OpenControlCapture(path); c != nil || reason != want {
+				if c != nil {
+					c.Close()
+				}
+				t.Fatalf("startup reason=%s want %s", reason, want)
+			}
+		})
+	}
+}
+
+func TestControlCaptureManifestV2RemainingDeadline(t *testing.T) {
+	now := time.Now()
+	m := controlManifest{Version: 2, ArmedAt: now.Add(-2*time.Hour + 20*time.Millisecond), ExpiresAt: now.Add(20 * time.Millisecond)}
+	deadline, valid := controlDeadline(m, now)
+	if !valid || deadline.Sub(now) != 20*time.Millisecond || !strings.Contains(deadline.String(), "m=") {
+		t.Fatal("startup lost remaining monotonic deadline")
+	}
+	out, err := os.MkdirTemp("/dev/shm", "processor-control-v2-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(out)
+	m.ArmingID = strings.Repeat("e", 32)
+	m.StateDirectory = captureStateDir(t)
+	m.OutputDirectory = out
+	events, status, dir, err := openControlSink(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := captureMemory(approvedControlPins())
+	c.deadline = deadline
+	c.expiresAt = m.ExpiresAt
+	c.events = events
+	c.status = status
+	c.directory = dir
+	go c.write()
+	select {
+	case <-c.done:
+	case <-time.After(time.Second):
+		t.Fatal("remaining deadline did not close writer")
+	}
+	if !c.disabled.Load() || c.reason.Load() != 2 {
+		t.Fatal("timer failed capture-only expiry")
+	}
+	_, _, snapshot, pins := captureFixture(t)
+	for _, boundary := range []string{"begin", "emit"} {
+		t.Run(boundary, func(t *testing.T) {
+			c := captureMemory(pins)
+			c.deadline = deadline
+			if boundary == "begin" {
+				if c.begin(snapshot) != nil {
+					t.Fatal("expired run admitted")
+				}
+			} else {
+				c.emit(controlRecord{})
+			}
+			if !c.disabled.Load() || c.reason.Load() != 2 || c.runs != 0 || len(c.queue) != 0 {
+				t.Fatal("expired capture boundary remained open")
+			}
+		})
+	}
+}
+
+func TestControlCaptureManifestCrossVersionConsumedIDRefused(t *testing.T) {
+	for _, versions := range [][2]int{{1, 2}, {2, 1}, {2, 2}} {
+		t.Run(fmt.Sprintf("v%d-to-v%d", versions[0], versions[1]), func(t *testing.T) {
+			state := captureStateDir(t)
+			m := controlManifest{Version: versions[0], ArmingID: strings.Repeat("f", 32), StateDirectory: state}
+			output := func() string {
+				out, err := os.MkdirTemp("/dev/shm", "processor-control-replay-")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { os.RemoveAll(out) })
+				return out
+			}
+			m.OutputDirectory = output()
+			events, status, dir, err := openControlSink(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			events.Close()
+			status.Close()
+			dir.Close()
+			marker := filepath.Join(state, "armed-"+m.ArmingID)
+			before, err := os.ReadFile(marker)
+			if err != nil || string(before) != "armed\n" {
+				t.Fatal("first arming marker absent")
+			}
+			m.Version = versions[1]
+			m.OutputDirectory = output()
+			if _, _, _, err = openControlSink(m); err == nil {
+				t.Fatal("consumed ID reused across manifest policy")
+			}
+			entries, err := os.ReadDir(m.OutputDirectory)
+			if err != nil || len(entries) != 0 {
+				t.Fatal("replay created output files")
+			}
+			after, err := os.ReadFile(marker)
+			if err != nil || string(after) != string(before) {
+				t.Fatal("durable marker changed")
+			}
+		})
+	}
+}
+
+func TestControlCaptureManifestV2WireAndBudgets(t *testing.T) {
+	now := time.Now()
+	m := controlManifest{Version: 2, ArmingID: strings.Repeat("a", 32), ArmedAt: now, ExpiresAt: now.Add(2 * time.Hour), StateDirectory: captureStateDir(t)}
+	deadline, valid := controlDeadline(m, now)
+	if !valid {
+		t.Fatal("v2 policy rejected")
+	}
+	out, err := os.MkdirTemp("/dev/shm", "processor-control-wire-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(out)
+	m.OutputDirectory = out
+	events, status, dir, err := openControlSink(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, snapshot, pins := captureFixture(t)
+	c := captureMemory(pins)
+	c.deadline = deadline
+	c.armingID = m.ArmingID
+	c.expiresAt = m.ExpiresAt
+	c.events = events
+	c.status = status
+	c.directory = dir
+	c.queue = make(chan controlRecord, 8)
+	if c.bytes != 512+6 {
+		t.Fatal("status/marker reservation changed")
+	}
+	for i := 0; i < 10; i++ {
+		if c.begin(snapshot) == nil {
+			t.Fatal("run budget reduced")
+		}
+	}
+	if c.begin(snapshot) != nil || c.reason.Load() != 3 {
+		t.Fatal("run budget extended")
+	}
+	c = captureMemory(pins)
+	c.deadline = deadline
+	c.armingID = m.ArmingID
+	c.expiresAt = m.ExpiresAt
+	c.events = events
+	c.status = status
+	c.directory = dir
+	c.queue = make(chan controlRecord, 8)
+	row := controlRecord{CaptureID: "synthetic-control", NativeKind: "reply"}
+	encoded, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first controlRecord
+	for i := 0; i < 128; i++ {
+		c.emit(row)
+		if c.disabled.Load() {
+			t.Fatal("event budget reduced")
+		}
+		r := <-c.queue
+		if i == 0 {
+			first = r
+		}
+	}
+	if c.records != 128 || c.bytes != 512+6+128*(len(encoded)+1) {
+		t.Fatal("framing/reservation accounting changed")
+	}
+	c.emit(row)
+	if !c.disabled.Load() || c.reason.Load() != 4 || c.records != 128 {
+		t.Fatal("event cap extended")
+	}
+	if !c.writeRecord(first) {
+		t.Fatal("wire write failed")
+	}
+	raw, err := os.ReadFile(filepath.Join(out, "status.json"))
+	if err != nil || len(raw) != 512 {
+		t.Fatal("status size changed")
+	}
+	var wire map[string]any
+	if json.Unmarshal(raw, &wire) != nil || wire["version"] != float64(1) {
+		t.Fatal("manifest version leaked into status wire")
+	}
+	keys := func(m map[string]any) []string {
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		return keys
+	}
+	if !reflect.DeepEqual(keys(wire), []string{"armingId", "disabled", "dropped", "expiresAt", "reason", "records", "reservedBytes", "runs", "version"}) {
+		t.Fatal("status schema changed")
+	}
+	raw, err = os.ReadFile(filepath.Join(out, "events.jsonl"))
+	if err != nil || len(raw) != len(encoded)+1 || raw[len(raw)-1] != '\n' {
+		t.Fatal("event framing changed")
+	}
+	var event map[string]any
+	if json.Unmarshal(raw, &event) != nil {
+		t.Fatal("event invalid")
+	}
+	expected := strings.Fields("acceptedReplyBoolean argumentReplyType argumentsType assessmentTool attempt captureId caseControl classifierBound defaultPresent exactReply exactSilence exportFactsType exportMoveType exports extraArguments factsType fenceControl finish matchingCount modelSource moveType nativeError nativeKind nativeKindType nativeReplyType offeredTool ordinal participationTool predicateCount predicates providerError punctuationControl quoteControl replyBytes replyPresent root routing schema selectedTarget step template thinking toolCount trimControl utc")
+	if !reflect.DeepEqual(keys(event), expected) {
+		t.Fatal("event schema changed")
+	}
+	events.Close()
+	status.Close()
+	dir.Close()
+	for _, tc := range []struct {
+		name         string
+		bytes, queue int
+		reason       uint32
+	}{{"exact-byte-limit", 256<<10 - len(encoded) - 1, 8, 0}, {"over-byte-limit", 256<<10 - len(encoded), 8, 4}, {"queue-full", 518, 0, 5}} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := captureMemory(pins)
+			c.deadline = deadline
+			c.bytes = tc.bytes
+			c.queue = make(chan controlRecord, tc.queue)
+			c.emit(row)
+			if c.reason.Load() != tc.reason || c.disabled.Load() != (tc.reason != 0) {
+				t.Fatal("byte/queue cap changed")
+			}
+			if tc.reason == 0 && (c.bytes != 256<<10 || c.records != 1) {
+				t.Fatal("exact byte boundary not admitted")
 			}
 		})
 	}
