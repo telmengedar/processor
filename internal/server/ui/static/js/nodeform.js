@@ -51,10 +51,10 @@ function fieldArea({ symbol, field, body, invalid, disabled, handlers, note, onT
   const about = facts ? h("p", { class: "muted field-hint", id: `${id}-about` }, facts.description) : null;
   const heading = [title, h("code", { class: "muted field-key" }, ` ${field}`), note ? h("span", { class: "muted" }, ` ${note}`) : null];
   const refusal = refusalNote(field);
-  const remove = h("button", { type: "button", disabled, "aria-label": `Remove field ${field}`, onclick: () => handlers.onFieldRemove(symbol, field) }, "Remove");
+  const remove = h("button", { type: "button", disabled, "aria-label": `Remove field ${field}`, onclick: () => handlers.onFieldRemove(symbol, field) }, "Remove field");
   if (asForm) {
     const switchJson = h("button", { type: "button", id: `${id}-switch`, "data-focus": `${id}-switch`, "data-switch": field, disabled: disabled || held, "aria-label": `Edit ${field} as JSON`, onclick: () => handlers.onFieldJson(symbol, field, true) }, "Edit as JSON");
-    return marked(shapes, field, h("div", { class: "field-area shaped", role: "group", "aria-labelledby": `${id}-title`, "aria-describedby": `${id}-about` }, h("span", { class: "label", id: `${id}-title` }, ...heading), refusal, about, shapeBody({ shape: facts.shape, symbol, field, value, invalid, shapes, disabled, handlers }), h("div", { class: "actions" }, switchJson, remove), h("p", { class: "muted field-hint", "data-hold-hint": field }, holdReason(invalid, symbol, field))), refusal);
+    return marked(shapes, field, h("div", { class: "field-area shaped", role: "group", "aria-labelledby": `${id}-title`, "aria-describedby": `${id}-about` }, h("div", { class: "field-heading" }, h("span", { class: "label", id: `${id}-title` }, ...heading), h("div", { class: "actions" }, switchJson, remove)), refusal, about, shapeBody({ shape: facts.shape, symbol, field, value, invalid, shapes, disabled, handlers }), h("p", { class: "muted field-hint", "data-hold-hint": field }, holdReason(invalid, symbol, field))), refusal);
   }
   const error = fieldError(`${id}-error`, typed ? parseFieldText(pending).error : "");
   const hint = h("p", { class: "muted field-hint", id: `${id}-hint`, hidden: pending === undefined || typed }, EMPTY_HINT);
@@ -130,7 +130,6 @@ export function stepForm({ entry, catalogue, version, kinds, shapes, invalid, re
   return h(
     "div",
     { class: "node-form", role: "group", "aria-label": `Fields of step ${symbol}` },
-    h("p", { class: "muted" }, "Step key ", h("code", {}, symbol), ": fixed, it is the symbol above."),
     kindRow(shapes, select),
     kindNote({ catalogue, version, kind, kinds, entry }),
     section("Fields", plan.known ? "" : "This kind is not in the catalogue, so no field can be offered for it.", rows),
@@ -152,7 +151,7 @@ function kindNote({ catalogue, version, kind, kinds, entry }) {
   const needs = unmet.map((need) => `${articleFor(kind)} ${kind} step needs ${need.min === 1 ? "one" : need.min} ${need.word}, and this step has ${attached[need.role] ? attached[need.role] : "none"} attached`);
   const described = kinds.filter((name) => kindDescription(catalogue, version, name) !== "");
   const all = described.length > 0 ? h("details", { class: "kind-list" }, h("summary", {}, "What each kind does"), h("dl", {}, ...described.flatMap((name) => [h("dt", {}, name), h("dd", {}, kindDescription(catalogue, version, name))]))) : null;
-  return h("div", { class: "kind-note", role: "status", id: "kind-note" }, about ? h("p", { class: "muted" }, about) : null, all, needs.length > 0 ? h("p", { class: "kind-needs" }, `${needs.join("; ")}. This editor cannot attach members yet.`.replace(/^an? /, (article) => `${article[0].toUpperCase()}${article.slice(1)}`)) : null);
+  return h("div", { class: "kind-note", role: "status", id: "kind-note" }, about ? h("p", { class: "muted" }, about) : null, all, needs.length > 0 ? h("p", { class: "kind-needs" }, `${needs.join("; ")}. Use Attach required references beside the graph.`.replace(/^an? /, (article) => `${article[0].toUpperCase()}${article.slice(1)}`)) : null);
 }
 
 function builtinRow(shapes, select) {

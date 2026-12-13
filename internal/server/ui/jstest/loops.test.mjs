@@ -129,7 +129,7 @@ test("an empty loops list says how to create the first loop", async () => {
   const view = await loopsView({ client: pages({ loops: [] }), fail: () => {} });
   const empty = findAll(view, (n) => n.classes.has("empty"))[0];
   assert.equal(empty.hidden, false);
-  assert.match(text(empty), /No loops yet\. Open a process and choose Create loop from this revision\./);
+  assert.match(text(empty), /No loops yet\. Create new process or adopt an existing revision\./);
   assert.equal(findAll(view, (n) => n.tag === "table")[0].hidden, true);
 });
 

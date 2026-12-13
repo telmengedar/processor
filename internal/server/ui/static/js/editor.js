@@ -1,3 +1,5 @@
+import { echoBlueprint, newCreationId } from "./createmodel.js";
+import { stepControls } from "./stepcontrols.js";
 import { ApiError } from "./api.js";
 import { conflictPanel, proposalOf } from "./conflictpanel.js";
 import { INTERFACE_TEXT, changeSet, cloneBlueprint, declKey, declNodeKey, declarationEntries, editedSymbols, fieldId, fieldKey, interfaceChanged, parseBody, parseDeclName, parseFieldText, parseMaxVisits, parseName, parseWhen, patchRow, rowKeys, shiftDecl, shiftInvalid, stepSymbols, transitionRows, unshiftDecl, sameValue, withBody, withBodyField, withDeclarations, withField, withRestoredField, withMode, withTransitions } from "./draftmodel.js";
@@ -63,9 +65,10 @@ export async function editorView(context, route) {
   const now = context.now || (() => new Date());
   const modeStore = context.mode || createModeStore(null);
 
+  const creating = route.name === "create";
   let loop;
   try {
-    loop = await client.loop(route.id);
+    loop = creating ? { id: 0, name: "New process", current: { id: 0 }, history: [] } : await client.loop(route.id);
   } catch (error) {
     if (isKind(error, "loops_unavailable")) return loopsUnavailable();
     throw error;
@@ -75,14 +78,19 @@ export async function editorView(context, route) {
   const limits = { low: 1, byDefault: catalogue.defaults.maxVisits };
   let draft = store.load(loopId);
   if (draft && !hasWork(draft)) draft = null;
+  const recoveredNew = creating && Boolean(draft);
   if (!draft) {
-    const revision = await client.process(loop.current.id);
+    const revision = creating ? { process: { id: 0, name: "New process", hash: "" }, integrity: { status: "loadable" }, blueprint: echoBlueprint() } : await client.process(loop.current.id);
     const ability = editability(revision);
     if (!ability.allowed) return refusal(loop, ability.reason);
     draft = newDraft(loop, revision);
+    if (creating) { draft.creationId = newCreationId(); draft.newProcess = true; draft.processName = ""; draft.description = ""; store.save(draft); }
   }
 
-  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || "", busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: null, failure: null, landed: null, check: null, json: "", removed: null, removedDecls: { inputs: new Map(), outputs: new Map() }, declOpen: false, fieldJson: new Set(), rowsGone: new Map(), shapeMemory: new Map(), goneCount: 0 };
+  const creationId = creating ? draft.creationId : null;
+  const ownsCreation = (stored) => !creating || Boolean(stored && creationId && stored.creationId === creationId);
+
+  const state = { loop, generation: 0, validation: null, inFlight: 0, validateError: "", selected: route.select || (creating ? draft.working.entry : ""), busy: "", confirming: false, discarding: false, stale: draft.base.id !== loop.current.id, storageFailed: false, notice: recoveredNew ? { text: "Recovered new-process draft. Continue editing or explicitly discard it.", tone: "caution" } : null, failure: null, landed: null, check: null, json: "", removed: null, removedDecls: { inputs: new Map(), outputs: new Map() }, declOpen: false, fieldJson: new Set(), rowsGone: new Map(), shapeMemory: new Map(), goneCount: 0 };
   let cancelTimer = () => {};
   let drawn = null;
   let panel = null;
@@ -93,6 +101,10 @@ export async function editorView(context, route) {
   const noteInput = h("input", { type: "text", id: "draft-note", autocomplete: "off", oninput: () => { draft.note = noteInput.value; persist(); } });
   noteInput.value = draft.note;
   const root = h("section", { class: "editor" });
+  const nameInput = h("input", { id: "process-name", type: "text", required: true, autocomplete: "off", oninput: () => { draft.processName = nameInput.value; draft.working.name = nameInput.value.trim() || "New process"; bump(); queueValidate(); drawSummary(); } });
+  nameInput.value = draft.processName || "";
+  const descriptionInput = h("textarea", { id: "process-description", rows: "2", oninput: () => { draft.description = descriptionInput.value; persist(); } });
+  descriptionInput.value = draft.description || "";
 
   const working = () => draft.working;
   const modelNow = () => buildModel({ blueprint: draft.working, provenance: {} });
@@ -113,6 +125,11 @@ export async function editorView(context, route) {
   const byId = (id) => root.querySelectorAll(`[id="${id}"]`)[0];
 
   function persist() {
+    if (creating) {
+      const stored = store.load(loopId);
+      if (!ownsCreation(stored)) return;
+      draft.outcomeUnknown ||= stored.outcomeUnknown || null;
+    }
     const ok = store.save(draft);
     if (state.storageFailed === !ok) return;
     state.storageFailed = !ok;
@@ -130,12 +147,19 @@ export async function editorView(context, route) {
   }
 
   function publishBlock() {
+    if (creating) {
+      const stored = store.load(loopId);
+      if (!ownsCreation(stored)) return "This local draft was discarded or replaced. Open Create to continue its current draft.";
+      draft.outcomeUnknown ||= stored.outcomeUnknown || null;
+    }
     if (state.busy) return "A request is in flight.";
+    if (creating && !draft.processName?.trim()) return "Enter a process name.";
+    if (creating && draft.outcomeUnknown) return "Save outcome unknown — inspect the server before explicitly discarding this draft. It will not be replayed.";
     if (state.stale) return "The loop moved on. Reapply your changes onto its current revision first.";
     if (state.landed) return "Your earlier publish probably landed. Discard this draft or check the loop first.";
     if (pendingNow()) return onlyEmptyFields() ? EMPTY_REASON : INVALID_REASON;
     if (unresolved() > 0) return "Settle every clash first.";
-    if (changesNow().length === 0) return "There is nothing to publish yet.";
+    if (!creating && changesNow().length === 0) return "There is nothing to publish yet.";
     if (!state.validation || outdated()) return "Validate the current draft first.";
     if (!state.validation.result.valid) return "The draft is not valid.";
     return "";
@@ -224,6 +248,7 @@ export async function editorView(context, route) {
     if (draft.conflicts.length > 0) drawConflicts();
     drawSummary();
     drawFindings(true);
+    if (redraw.graph || redraw.panel) drawList();
   }
 
   function pendingChange() {
@@ -644,6 +669,7 @@ export async function editorView(context, route) {
       return;
     }
     drawn = renderGraph(model, layout(model), { onSelect: (symbol) => choose(symbol, true) });
+    drawn.element.addEventListener("keydown", (event) => { if (event.key === "Enter" && state.selected) { event.preventDefault(); const target = byId("node-kind") || byId("body-edit"); if (target) target.focus({ preventScroll: true }); } });
     mount(slots.graph, drawn.element);
     drawn.setSelected(state.selected, usersOf(model, state.selected));
     drawn.setFindings(countsMap());
@@ -689,9 +715,9 @@ export async function editorView(context, route) {
     const mapped = mappedNow();
     const item = (entry) => {
       const marks = countText(countsOf(mapped, entry.symbol));
-      return h("li", {}, h("button", { type: "button", "aria-pressed": entry.symbol === state.selected ? "true" : "false", "data-symbol": entry.symbol, onclick: () => choose(entry.symbol, true) }, `${entry.symbol}${entry.isStep ? ` (${entry.kind || "step"})` : ` (${entry.type.replace(/^process-/, "")})`}`, editedNow().has(entry.symbol) ? " ✎ edited" : "", marks ? ` — ${marks}` : ""));
+      return h("li", {}, h("button", { type: "button", "aria-pressed": entry.symbol === state.selected ? "true" : "false", "data-symbol": entry.symbol, onclick: () => choose(entry.symbol, true, "panel") }, `${entry.symbol}${entry.isStep ? ` (${entry.kind || "step"})` : ` (${entry.type.replace(/^process-/, "")})`}`, editedNow().has(entry.symbol) ? " ✎ edited" : "", marks ? ` — ${marks}` : ""));
     };
-    mount(slots.list, h("details", { class: "panel" }, h("summary", {}, `Step and member list (${model.steps.length} steps, ${model.members.length} members)`), h("h3", {}, "Steps"), h("ul", { class: "picker" }, ...model.steps.map(item)), h("h3", {}, "Members"), model.members.length === 0 ? h("p", { class: "muted" }, "None.") : h("ul", { class: "picker" }, ...model.members.map(item))));
+    mount(slots.list, stepControls({ blueprint: working(), catalogue, selected: state.selected, pending: pendingNow(), disabled: setHeld(), memory: draft.stepSpec ||= {}, persist, change: (next) => change(next, { graph: true, panel: true, fields: true }), select: (symbol) => choose(symbol, true, "panel") }), h("details", { class: "panel" }, h("summary", {}, `Step and member list (${model.steps.length} steps, ${model.members.length} members)`), h("h3", {}, "Steps"), h("ul", { class: "picker" }, ...model.steps.map(item)), h("h3", {}, "Members"), model.members.length === 0 ? h("p", { class: "muted" }, "None.") : h("ul", { class: "picker" }, ...model.members.map(item))));
   }
 
   function unreachableNow(mapped) {
@@ -729,8 +755,10 @@ export async function editorView(context, route) {
       drawFields();
     }
     drawPanel();
+    drawList();
     for (const button of slots.list.querySelectorAll("button")) if (button.dataset && button.dataset.symbol !== undefined) button.setAttribute("aria-pressed", button.dataset.symbol === state.selected ? "true" : "false");
-    if (user) history.replaceState(null, "", editHash(loopId, state.selected));
+    if (user) history.replaceState(null, "", creating ? `#/processes/new?select=${encodeURIComponent(state.selected)}` : editHash(loopId, state.selected));
+    if (focus === "panel") { const target = byId("node-kind") || byId("body-edit"); if (target) target.focus({ preventScroll: true }); }
     if (!drawn) return;
     drawn.setSelected(state.selected, usersOf(model, state.selected));
     const entry = model.bySymbol.get(state.selected);
@@ -741,7 +769,7 @@ export async function editorView(context, route) {
     else if ((focus === "panel" || focus === "refusal") && panel) {
       const heading = panel.element.querySelector("h2");
       heading.focus({ preventScroll: true });
-      heading.scrollIntoView({ block: "nearest" });
+      heading.scrollIntoView({ block: declarationsNeedAttention(draft.invalid) ? "center" : "nearest" });
     }
   }
 
@@ -808,14 +836,17 @@ export async function editorView(context, route) {
   }
 
   function drawHeader() {
+    const editingName = document.activeElement === nameInput;
     const count = changeCount(draft);
-    const title = `Editing ${state.loop.name || `Loop ${loopId}`}`;
+    const title = creating ? "New process" : `Editing ${state.loop.name || `Loop ${loopId}`}`;
     const dirty = hasWork(draft);
     mount(
       slots.header,
-      h("div", { class: "title-row" }, h("h1", {}, title), badge(dirty ? `Unsaved draft · ${count} ${count === 1 ? "change" : "changes"} · based on ${baseName()}` : `Draft based on ${baseName()} · no changes yet`, dirty ? "warn" : "")),
-      h("p", { class: "muted" }, "The draft is kept in this tab. The server is the only judge: validate before you publish. ", h("a", { href: loopHash(loopId) }, "Back to the loop")),
+      h("div", { class: "title-row" }, h("h1", {}, title), badge(creating ? "Draft — not saved" : dirty ? `Unsaved draft · ${count} ${count === 1 ? "change" : "changes"} · based on ${baseName()}` : `Draft based on ${baseName()} · no changes yet`, dirty ? "warn" : "")),
+      creating ? h("div", { class: "create-name" }, h("label", { for: "process-name" }, "Process name"), nameInput, h("details", {}, h("summary", {}, "Description (optional)"), h("label", { for: "process-description", class: "sr-only" }, "Description"), descriptionInput), h("p", { class: "muted" }, "Name your process, edit its steps, then save. Return input text returns the text you enter when you run it. No model or tools.")) : null,
+      h("p", { class: "muted" }, "The draft is kept in this tab. The server is the only judge: validate before you publish. ", h("a", { href: creating ? "#/loops" : loopHash(loopId) }, creating ? "Back to the lists" : "Back to the loop")),
     );
+    if (editingName) nameInput.focus({ preventScroll: true });
   }
 
   function drawConflicts() {
@@ -870,15 +901,19 @@ export async function editorView(context, route) {
     const block = publishBlock();
     const pending = Object.keys(draft.invalid).length;
     const confirm = state.confirming ? publishConfirm({ changes, note: draft.note, warnings: state.validation ? state.validation.result.warnings : [], baseName: baseName(), busy: setHeld(), onConfirm: () => doPublish(), onCancel: () => closeConfirm() }) : null;
-    const discard = state.discarding ? discardConfirm({ count: changeCount(draft), onConfirm: () => doDiscard(), onCancel: () => closeDiscard() }) : null;
+    const discard = state.discarding ? discardConfirm({ count: changeCount(draft), creating, onConfirm: () => doDiscard(), onCancel: () => closeDiscard() }) : null;
     drawHeader();
     noteInput.disabled = setHeld();
-    const publish = h("button", { type: "button", class: "primary", id: "publish", disabled: block !== "", "aria-describedby": "publish-reason", onclick: () => openConfirm() }, "Publish…");
+    nameInput.disabled = setHeld();
+    descriptionInput.disabled = setHeld();
+    if (creating && confirm) { const primary = confirm.element.querySelectorAll("button")[0]; primary.textContent = "Save process"; }
+    const publish = h("button", { type: "button", class: "primary", id: "publish", disabled: block !== "", "aria-describedby": "publish-reason", onclick: () => openConfirm() }, creating ? "Save process…" : "Save revision…");
     mount(slots.changes, h("details", { class: "change-details" }, h("summary", {}, `Your changes (${changes.length + pending})`), changes.length + pending === 0 ? h("p", { class: "muted" }, "No changes yet.") : h("ul", { class: "change-list" }, ...changes.map((c) => h("li", {}, `${c.label} ${c.change}`)), interfaceChanged(changes) ? h("li", {}, INTERFACE_TEXT) : null, pending > 0 ? h("li", {}, `${pending} ${pending === 1 ? "field holds" : "fields hold"} text that is not valid yet: `, ...pendingLinks()) : null)));
     mount(
       slots.summary,
       h("p", { class: "validation-status", role: "status", "aria-live": "polite", title: statusText() }, statusText(), " ", state.validation && !state.validation.result.valid && mappedNow().all.length > 0 ? h("button", { type: "button", class: "link", onclick: () => focusFindings() }, "Show the findings") : null, ...unreachableLinks()),
-      confirm ? confirm.element : discard ? discard.element : h("div", { class: "actions" }, h("button", { type: "button", id: "validate", disabled: setHeld() || pending > 0, onclick: () => runValidate() }, "Validate"), publish, h("button", { type: "button", id: "discard", disabled: setHeld(), onclick: () => { state.discarding = true; drawSummary("discard"); } }, "Discard draft"), h("button", { type: "button", onclick: () => saveDraft() }, "Download draft")),
+      confirm ? confirm.element : discard ? discard.element : h("div", { class: "actions" }, h("button", { type: "button", id: "validate", disabled: setHeld() || pending > 0, onclick: () => runValidate() }, "Validate"), publish, !creating && !hasWork(draft) ? h("a", { class: "button-link", href: processHash(draft.base.id) }, "Run saved revision") : h("button", { type: "button", disabled: true, title: "Save your process before running it" }, "Run"), h("button", { type: "button", id: "discard", disabled: setHeld(), onclick: () => { state.discarding = true; drawSummary("discard"); } }, "Discard draft"), h("button", { type: "button", onclick: () => saveDraft() }, "Download draft")),
+      h("p", { class: "muted" }, "Save your process before running it. Saving does not change callers."),
       h("p", { class: "muted", id: "publish-reason" }, block && !state.confirming ? `Publish is held: ${block}` : "", (block === INVALID_REASON || block === EMPTY_REASON) && !state.confirming ? [" ", ...pendingLinks()] : null),
       state.json ? h("div", {}, h("p", { class: "muted" }, "Your browser did not offer the file. Copy this JSON instead."), h("textarea", { class: "body-edit", readonly: true, rows: "10", "aria-label": "Draft JSON", "data-json": "1" })) : null,
     );
@@ -895,7 +930,7 @@ export async function editorView(context, route) {
   }
 
   function openConfirm() {
-    if (publishBlock() !== "") return;
+    if (publishBlock() !== "") { drawSummary(); return; }
     state.confirming = true;
     drawSummary("confirm");
   }
@@ -988,9 +1023,10 @@ export async function editorView(context, route) {
   }
 
   function doDiscard() {
+    if (creating && !ownsCreation(store.load(loopId))) return;
     store.clear(loopId);
     state.discarding = false;
-    if (alive()) window.location.hash = loopHash(loopId);
+    if (alive()) window.location.hash = creating ? "#/loops" : loopHash(loopId);
   }
 
   async function doPublish() {
@@ -998,26 +1034,43 @@ export async function editorView(context, route) {
     state.busy = "publish";
     state.confirming = false;
     state.failure = null;
-    const sent = { baseId: draft.base.id, working: cloneBlueprint(draft.working), note: draft.note };
+    persist();
+    const sent = { creationId, baseId: draft.base.id, working: cloneBlueprint(draft.working), note: draft.note, draft: cloneBlueprint(draft) };
+    const matchesAttempt = (stored) => stored && sameValue(stored, sent.draft);
     const attemptedAt = now().toISOString();
     draw();
     try {
-      const answer = await client.publish(loopId, { baseRevision: sent.baseId, blueprint: sent.working, note: sent.note });
+      const answer = creating ? await client.createLoop({ name: sent.draft.processName.trim(), description: sent.draft.description, blueprint: sent.working, note: sent.note }) : await client.publish(loopId, { baseRevision: sent.baseId, blueprint: sent.working, note: sent.note });
+      if (creating && (!Number.isSafeInteger(answer?.revision?.id) || answer.revision.id <= 0 || !Number.isSafeInteger(answer?.loop?.id) || answer.loop.id <= 0)) throw new ApiError("network", 0, "", "Save answer could not be verified.");
       const stored = store.load(loopId);
-      if (stored && stored.base.id === sent.baseId && sameValue(stored.working, sent.working) && stored.note === sent.note) store.clear(loopId);
+      if (creating && (!stored || stored.creationId !== sent.creationId)) { state.busy = ""; return; }
+      const unchanged = matchesAttempt(stored);
+      if (unchanged) store.clear(loopId);
       state.busy = "";
       if (alive()) {
+        if (creating && !unchanged) {
+          draft = stored;
+          state.notice = { text: `Saved the submitted snapshot as revision ${answer.revision.id}. Your newer edits remain unsaved.`, tone: "success" };
+          draw();
+          return;
+        }
         const made = answer && answer.revision ? answer.revision : null;
         if (context.flash) context.flash.set(loopId, `Published as ${made && made.name ? made.name : `${state.loop.name || `loop ${loopId}`} · revision ${made ? made.id : ""}`.trim()}.`);
-        window.location.hash = loopHash(loopId);
+        window.location.hash = creating ? processHash(made.id) : loopHash(loopId);
       }
     } catch (error) {
+      if (creating && !ownsCreation(store.load(loopId))) { state.busy = ""; return; }
+      if (creating && isKind(error, "network")) {
+        const stored = store.load(loopId);
+        if (stored && stored.creationId === sent.creationId) { stored.outcomeUnknown = { at: attemptedAt }; store.save(stored); }
+      }
       state.busy = "";
       await publishFailed(error, attemptedAt);
     }
   }
 
   async function publishFailed(error, attemptedAt) {
+    if (creating && !ownsCreation(store.load(loopId))) return;
     if (isKind(error, "unauthorized")) {
       fail(error);
       return;
@@ -1033,12 +1086,17 @@ export async function editorView(context, route) {
       state.validation = { generation: state.generation, result: { valid: false, lint: error.body.lint || [], warnings: error.body.warnings || [], error: error.body.error, location: error.body.location } };
       state.failure = { text: "The server refused the draft as not valid. The findings are shown below; your draft is kept.", allocated: [] };
     } else if (isKind(error, "network") || (error instanceof ApiError && error.status === 0)) {
+      if (creating) {
+        const stored = store.load(loopId);
+        if (!ownsCreation(stored)) return;
+        draft = stored;
+      }
       draft.outcomeUnknown = { at: attemptedAt };
       state.check = null;
       persist();
       state.failure = null;
       draw();
-      await reconcile();
+      if (!creating) await reconcile();
       return;
     } else {
       state.failure = error instanceof ApiError ? publishFailure(error) : { text: "Unexpected failure. Your draft is kept.", allocated: [] };
@@ -1047,6 +1105,7 @@ export async function editorView(context, route) {
   }
 
   async function reconcile() {
+    if (creating) { if (!ownsCreation(store.load(loopId))) return; state.check = null; state.notice = { text: "Inspect the Loops list and published definition. A matching name alone does not establish save success. Your draft is retained.", tone: "caution" }; draw(); return; }
     if (setHeld()) return;
     state.busy = "reconcile";
     draw();
@@ -1147,13 +1206,14 @@ export async function editorView(context, route) {
     slots.header,
     slots.banners,
     slots.conflicts,
-    h("div", { class: "draft-bar" }, slots.summary, h("div", { class: "note-row" }, h("label", { for: "draft-note", class: "note-label" }, "Note on the new revision (optional)"), noteInput, h("p", { class: "muted" }, "Ctrl+Enter jumps to Publish."), slots.changes)),
-    h("div", { class: "process-layout" }, slots.graph, h("div", {}, slots.fields, slots.panel, slots.list)),
+    h("div", { class: "draft-bar" }, slots.summary, h("details", { class: "note-row" }, h("summary", {}, "Revision note and changes"), h("label", { for: "draft-note", class: "note-label" }, "Note on the new revision (optional)"), noteInput, h("p", { class: "muted" }, "Ctrl+Enter jumps to Publish."), slots.changes)),
+    h("div", { class: "process-layout" }, h("div", { class: "graph-rail" }, slots.list, slots.graph), h("div", { class: "authoring-side" }, slots.panel, h("details", {}, h("summary", {}, "Process options and declarations"), slots.fields))),
     slots.findings,
   );
   draw();
   if (state.selected) choose(state.selected, false);
-  if (draft.outcomeUnknown) void reconcile();
+  if (creating) nameInput.focus();
+  if (draft.outcomeUnknown && !creating) void reconcile();
   void runValidate();
   return root;
 }

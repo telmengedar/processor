@@ -62,15 +62,17 @@ export function publishConfirm({ changes, note, warnings, baseName, busy, onConf
  * The confirmation before a draft is thrown away; it names what is lost.
  * @param options The inputs.
  * @param options.count How many changes the draft holds.
+ * @param options.creating Whether this is a local creation whose earlier Save may still publish.
  * @param options.onConfirm Called to discard.
  * @param options.onCancel Called to keep the draft.
  */
-export function discardConfirm({ count, onConfirm, onCancel }) {
+export function discardConfirm({ count, onConfirm, onCancel, creating = false }) {
   const keep = h("button", { type: "button", onclick: onCancel }, "Keep the draft");
   const element = h(
     "div",
     { class: "panel confirm-discard", role: "group", "aria-label": "Confirm discarding the draft" },
     h("p", {}, h("strong", {}, "Discard this draft? "), `You will lose ${count} ${count === 1 ? "change" : "changes"}. This cannot be undone.`),
+    creating ? h("p", {}, "Discarding local work does not cancel an earlier Save; it may still publish.") : null,
     h("div", { class: "actions" }, h("button", { type: "button", class: "primary", onclick: onConfirm }, "Discard draft"), keep),
   );
   return { element, keep };

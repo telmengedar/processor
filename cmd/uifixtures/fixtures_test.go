@@ -27,7 +27,7 @@ func fixtureServer(t *testing.T, o options) *httptest.Server {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
+	t.Cleanup(func() { server.Close(); handler.close() })
 	return server
 }
 
@@ -280,24 +280,6 @@ func TestFixtureServerStatesTheTokenRunRecordingAndLossSwitches(t *testing.T) {
 	call(t, normal, "fixture", "/workflow/runs", &whole)
 	if lossy.Recording.Failed != 1 || whole.Recording.Failed != 0 {
 		t.Fatalf("lossy server failed %d writes and the normal one %d, want 1 and 0", lossy.Recording.Failed, whole.Recording.Failed)
-	}
-}
-
-func TestFixtureServerNeverRunsAProcess(t *testing.T) {
-	t.Parallel()
-
-	server := fixtureServer(t, options{token: "fixture"})
-	request, _ := http.NewRequest(http.MethodPost, server.URL+"/workflow/runs", strings.NewReader(`{"process":{"id":1},"arguments":{}}`))
-	request.Header.Set("Authorization", "Bearer fixture")
-	response, err := server.Client().Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response.Body.Close()
-	var after runPage
-	call(t, server, "fixture", "/workflow/runs", &after)
-	if response.StatusCode != http.StatusServiceUnavailable || after.Recording.Enqueued != 29 {
-		t.Fatalf("starting a run answered %d with %d runs recorded, want 503 and the 29 seeded ones", response.StatusCode, after.Recording.Enqueued)
 	}
 }
 

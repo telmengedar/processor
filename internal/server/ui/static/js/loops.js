@@ -26,7 +26,7 @@ export async function loopsView({ client, fail, store }) {
   const body = h("tbody");
   const table = h("table", {}, h("caption", { class: "sr-only" }, "Loops"), h("thead", {}, h("tr", {}, ...["Name", "Current revision", "Revisions", "Last change"].map((t) => h("th", { scope: "col" }, t)))), body);
   const status = h("p", { class: "muted", "aria-live": "polite" });
-  const empty = h("p", { class: "empty", hidden: true }, "No loops yet. Open a process and choose Create loop from this revision. ", h("a", { href: "#/processes" }, "Open the processes"));
+  const empty = h("p", { class: "empty", hidden: true }, "No loops yet. ", h("a", { href: "#/processes/new" }, "Create new process"), " or adopt an existing revision. ", h("a", { href: "#/processes" }, "Open the processes"));
   const more = h("button", { type: "button", hidden: true }, "Load more");
   const pager = createLoopPager(({ cursor }) => client.loops({ count: PAGE, cursor }));
   let rows = 0;
@@ -69,7 +69,7 @@ export async function loopsView({ client, fail, store }) {
     if (isKind(error, "loops_unavailable")) return loopsUnavailable();
     throw error;
   }
-  return h("section", {}, h("h1", {}, "Loops"), h("p", { class: "muted" }, "Each loop is a stable name for a process; its current revision is the one it points at."), status, empty, table, more);
+  return h("section", {}, h("h1", {}, "Loops"), h("a", { href: "#/processes/new", class: "button-link" }, "Create new process"), h("p", { class: "muted" }, "Each loop is a stable name for a process; its current revision is the one it points at."), status, empty, table, more);
 }
 
 function integrityBadge(integrity) {

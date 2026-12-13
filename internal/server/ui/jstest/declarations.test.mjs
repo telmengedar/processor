@@ -229,14 +229,14 @@ test("the publish confirmation names the interface change exactly when an input 
   typeInto(env.view, "max-visits", "5");
   await env.queued.pop()();
   await later();
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   assert.ok(button(env.view, "Publish revision"), "scenario: the confirmation is open");
   assert.doesNotMatch(text(env.view), /process interface changed/, "a change elsewhere is no interface change");
   button(env.view, "Cancel").click();
   choose(env.view, "decl-outputs-0-type", "object");
   await env.queued.pop()();
   await later();
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   assert.ok(button(env.view, "Publish revision"));
   assert.match(text(findAll(env.view, (n) => n.classes.has("confirm-publish"))[0]), /The process interface changed: its inputs or outputs differ/);
   assert.match(text(env.view), /field outputs changed/);
@@ -437,7 +437,7 @@ async function clash() {
 async function publishNow(env) {
   await env.queued.pop()();
   await later();
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   button(env.view, "Publish revision").click();
   await later();
   await later();

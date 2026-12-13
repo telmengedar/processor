@@ -8,7 +8,7 @@ const PREFIX = "processor.draft.";
  */
 export function hasWork(draft) {
   if (!draft) return false;
-  return !sameValue(draft.base.blueprint, draft.working) || draft.note !== "" || Object.keys(draft.invalid).length > 0;
+  return draft.newProcess === true || Boolean(draft.stepSpec?.key) || Object.values(draft.stepSpec?.refs || {}).some((value) => typeof value === "string" && value !== "") || !sameValue(draft.base.blueprint, draft.working) || draft.note !== "" || Object.keys(draft.invalid).length > 0;
 }
 
 /**

@@ -100,7 +100,7 @@ async function settleValidation(env) {
 }
 
 async function publishNow(env) {
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   button(env.view, "Publish revision").click();
   await later();
 }
@@ -239,7 +239,7 @@ test("a publish answered after the user left clears the draft but does not navig
     await gate;
     return { revision: { id: 99 } };
   };
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   button(env.view, "Publish revision").click();
   await later();
   assert.equal(env.store.load(3) !== null, true, "the draft stays while the request is out");
@@ -261,7 +261,7 @@ test("while a publish is in flight the status says so and the controls are held"
     await gate;
     return {};
   };
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   button(env.view, "Publish revision").click();
   await later();
   assert.match(text(findAll(env.view, (n) => n.classes.has("validation-status"))[0]), /Publishing… waiting for the server/);
@@ -782,7 +782,7 @@ test("a step with code offers the default and a name, and a name is checked wher
 
 test("a transition added to a step with code and a default starts as a name that must be given", async () => {
   const env = await open({ revision: withCode("execute_tool") }, "execute_tool");
-  button(env.view, "Add transition").click();
+  button(env.view, "Add connection").click();
   assert.deepEqual(modesOf(env.view, "row-1-mode"), ["default", "name"]);
   assert.equal(byId(env.view, "row-1-mode").value, "name");
   assert.match(text(byId(env.view, "row-1-name-error")), /Enter a name/);
@@ -791,7 +791,7 @@ test("a transition added to a step with code and a default starts as a name that
 
 test("a transition added to a step that has a default starts as a condition that must be given before the draft validates", async () => {
   const env = await open({}, "check_draft");
-  button(env.view, "Add transition").click();
+  button(env.view, "Add connection").click();
   assert.match(text(byId(env.view, "row-2-when-error")), /Enter a condition/);
   assert.equal(byId(env.view, "validate").disabled, true);
   const before = env.state.validations.length;
@@ -825,7 +825,7 @@ test("activating a member chip keeps focus in the newly shown member, and Escape
   assertHeadingRevealedWithoutFocusScroll();
   typeBody(env.view, "Escape me.");
   await settleValidation(env);
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   assert.ok(button(env.view, "Publish revision"));
   env.view.press("Escape");
   assert.equal(button(env.view, "Publish revision"), undefined);
@@ -885,7 +885,7 @@ test("a publish answered after the user left leaves no message for a later visit
     await gate;
     return { revision: { id: 99, name: "r4" } };
   };
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   button(env.view, "Publish revision").click();
   await later();
   alive = false;
@@ -958,11 +958,11 @@ test("the publish confirmation shows the note that will be stored, or says there
   const env = await open();
   typeBody(env.view, "Noted.");
   await settleValidation(env);
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   assert.match(text(findAll(env.view, (n) => n.classes.has("confirm-publish"))[0]), /Note: No note/);
   env.view.press("Escape");
   input(env.view, "draft-note", "tone fix");
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   assert.match(text(findAll(env.view, (n) => n.classes.has("confirm-publish"))[0]), /Note: tone fix/);
 });
 
@@ -1128,7 +1128,7 @@ test("a publish answered after the user left and came back does not clear the ne
     await gate;
     return { revision: { id: 99, name: "r4" } };
   };
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   button(env.view, "Publish revision").click();
   await later();
   alive = false;
@@ -1197,7 +1197,7 @@ test("the note is held while a publish is in flight and free again when the publ
   typeBody(env.view, "Sent.");
   await settleValidation(env);
   assert.equal(byId(env.view, "draft-note").disabled, false);
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   button(env.view, "Publish revision").click();
   await later();
   assert.equal(byId(env.view, "draft-note").disabled, true, "held in flight");
@@ -1212,7 +1212,7 @@ test("text that reaches the note while a publish is in flight is not cleared by 
   const env = await open({ publish: held.publish });
   typeBody(env.view, "Sent.");
   await settleValidation(env);
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   button(env.view, "Publish revision").click();
   await later();
   const note = byId(env.view, "draft-note");
@@ -1230,7 +1230,7 @@ test("a publish answered after the user came back and changed only the note does
   const env = await open({ live: () => alive, publish: held.publish });
   typeBody(env.view, "Sent.");
   await settleValidation(env);
-  button(env.view, "Publish…").click();
+  button(env.view, "Save revision…").click();
   button(env.view, "Publish revision").click();
   await later();
   alive = false;
@@ -1277,7 +1277,7 @@ test("a transition is never offered back to its own step", async () => {
   const options = (id) => findAll(byId(env.view, id), (n) => n.tag === "option").map((n) => n.getAttribute("value"));
   assert.equal(options("row-0-to").length > 1, true);
   assert.equal(options("row-0-to").includes("check_draft"), false);
-  button(env.view, "Add transition").click();
+  button(env.view, "Add connection").click();
   assert.equal(options("row-2-to").includes("check_draft"), false);
   assert.notEqual(byId(env.view, "row-2-to").value, "check_draft");
 });
@@ -1524,7 +1524,7 @@ test("the publish-held reason leads to each pending field in one action, whichev
 
 test("the pending link of a transition row other than the first focuses that row's field", async () => {
   const env = await open({}, "check_draft");
-  button(env.view, "Add transition").click();
+  button(env.view, "Add connection").click();
   input(env.view, "row-2-when", '{"path":');
   assert.deepEqual(Object.keys(env.store.load(3).invalid), ["when:check_draft:2"]);
   const links = findAll(byId(env.view, "publish-reason"), (n) => n.tag === "button");
@@ -1572,7 +1572,7 @@ test("after any sequence of acts every pending text has a field that shows it", 
       const row = rows > 0 ? next(rows) : 0;
       if (roll === 0 && byId(env.view, `row-${row}-when`)) input(env.view, `row-${row}-when`, ['{"path":', '{"path":"reply","equals":"OK"}', ""][next(3)]);
       else if (roll === 1 && byId(env.view, `row-${row}-mode`)) input(env.view, `row-${row}-mode`, ["when", "default", "name"][next(3)]);
-      else if (roll === 2) press(env.view, "Add transition");
+      else if (roll === 2) press(env.view, "Add connection");
       else if (roll === 3) {
         const remove = findAll(env.view, (n) => n.tag === "button" && (n.getAttribute("aria-label") || "").startsWith("Remove transition") && !n.disabled)[0];
         if (remove) remove.click();

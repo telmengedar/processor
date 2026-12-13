@@ -167,7 +167,7 @@ test("a refusal the publish answers with is located like one the validation answ
   name.listeners.get("input")();
   await env.queued.pop()();
   await later();
-  link(env.view, "Publish…").click();
+  link(env.view, "Save revision…").click();
   link(env.view, "Publish revision").click();
   await later();
   assert.equal(refusalItems(env.view).length, 1);
