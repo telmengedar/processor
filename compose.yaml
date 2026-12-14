@@ -1,0 +1,181 @@
+x-processor: &processor-image
+  image: ${COMPOSE_PROJECT_NAME:-processor}-app:${PROCESSOR_BUILD:-local-compose}
+  build:
+    context: .
+    args:
+      PROCESSOR_BUILD: ${PROCESSOR_BUILD:-local-compose}
+  user: "65532:65532"
+  init: true
+
+x-state-environment: &state-environment
+  PROCESSOR_SETUP_DIR: /var/lib/processor-setup
+  PROCESSOR_DIVOID_URL: ${PROCESSOR_DIVOID_URL-http://divoid:80}
+  PROCESSOR_DIVOID_KEY:
+  PROCESSOR_DIVOID_KEY_FILE:
+  PROCESSOR_WORKFLOW_TOKEN:
+  PROCESSOR_WORKFLOW_TOKEN_FILE:
+  PROCESSOR_WORKFLOW_ROOT:
+  PROCESSOR_SETUP_WAIT: ${PROCESSOR_SETUP_WAIT-10m}
+
+x-model-environment: &model-environment
+  PROCESSOR_MODEL_URL:
+  PROCESSOR_MODEL_ID:
+  PROCESSOR_MODEL_PROTOCOL:
+  PROCESSOR_MODEL_KEY:
+  PROCESSOR_MODEL_KEY_FILE:
+  PROCESSOR_MODEL_OPENAI_PROFILE:
+  PROCESSOR_MODEL_TEMPERATURE:
+  PROCESSOR_MODEL_TOP_P:
+  PROCESSOR_OLLAMA_CONTEXT_TOKENS:
+
+services:
+  prepare:
+    <<: *processor-image
+    user: "0:0"
+    command: [setup, prepare]
+    environment:
+      <<: *state-environment
+      PROCESSOR_SETUP_DATABASE_DIR: /var/lib/processor-setup-db
+      PROCESSOR_SETUP_DIVOID_DIR: /var/lib/processor-setup-divoid
+      PROCESSOR_SETUP_BIN_DIR: /processor-runtime
+      PROCESSOR_SETUP_DB_PASSWORD:
+      PROCESSOR_SETUP_DB_PASSWORD_FILE:
+      PROCESSOR_SETUP_DIVOID_PEPPER:
+      PROCESSOR_SETUP_DIVOID_PEPPER_FILE:
+    volumes:
+      - processor-state:/var/lib/processor-setup
+      - database-secret:/var/lib/processor-setup-db
+      - divoid-state:/var/lib/processor-setup-divoid
+      - runtime-bin:/processor-runtime
+
+  database:
+    image: pgvector/pgvector:0.8.2-pg17@sha256:feb68f4f15446397d8cac7f4fe48fe4586de83160d1fc48b46283312d1a33966
+    user: "0:0"
+    environment:
+      POSTGRES_DB: ${Database__Instance-processor}
+      POSTGRES_USER: ${Database__User-processor}
+      POSTGRES_PASSWORD_FILE: /run/processor-database/db-password
+    volumes:
+      - database-data:/var/lib/postgresql/data
+      - database-secret:/run/processor-database:ro
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  divoid:
+    # Integration pending: this evidence pin predates the required owner bootstrap.
+    build:
+      context: ${PROCESSOR_DIVOID_SOURCE-https://github.com/telmengedar/DiVoid.git#3255638fa4a3a47fed22c157340294b87d9f019d}
+    user: "0:0"
+    entrypoint: [/processor-runtime/processor]
+    command: [setup, divoid]
+    environment:
+      PROCESSOR_SETUP_DATABASE_DIR: /var/lib/processor-setup-db
+      PROCESSOR_SETUP_DIVOID_DIR: /var/lib/processor-setup-divoid
+      Database__Type: ${Database__Type-PostgreSQL}
+      Database__Host: ${Database__Host-database}
+      Database__Port: ${Database__Port-5432}
+      Database__Instance: ${Database__Instance-processor}
+      Database__User: ${Database__User-processor}
+      Database__Password:
+      DIVOID_KEY_PEPPER:
+      Auth__Enabled: "true"
+      Keycloak__Audience:
+    volumes:
+      - database-secret:/var/lib/processor-setup-db:ro
+      - divoid-state:/var/lib/processor-setup-divoid
+      - runtime-bin:/processor-runtime:ro
+      - divoid-data:/data
+    depends_on:
+      database:
+        condition: service_healthy
+      prepare:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, /processor-runtime/processor, setup, divoid-health]
+      interval: 10s
+      timeout: 15s
+      start_period: 60s
+      retries: 60
+
+  ollama:
+    image: ollama/ollama:0.40.22@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+    volumes:
+      - model-cache:/root/.ollama
+
+  model-ready:
+    <<: *processor-image
+    command: [setup, model-ready]
+    environment:
+      <<: *model-environment
+      PROCESSOR_SETUP_WAIT: ${PROCESSOR_SETUP_WAIT-10m}
+    depends_on:
+      ollama:
+        condition: service_started
+
+  graph-ready:
+    <<: *processor-image
+    command: [setup, graph]
+    environment: *state-environment
+    volumes:
+      - processor-state:/var/lib/processor-setup
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+      divoid:
+        condition: service_healthy
+
+  processor:
+    <<: *processor-image
+    command: [setup, serve]
+    environment:
+      <<: [*state-environment, *model-environment]
+      PROCESSOR_HTTP_ADDR: 0.0.0.0:8080
+      PROCESSOR_SETUP_ORIGIN: ${PROCESSOR_SETUP_ORIGIN-http://localhost:${PROCESSOR_PORT:-8080}}
+      PROCESSOR_SHUTDOWN_GRACE: ${PROCESSOR_SHUTDOWN_GRACE-11m15s}
+      PROCESSOR_RUN_BOUND:
+      PROCESSOR_MODEL_TIMEOUT:
+      PROCESSOR_CONTEXT_BYTES:
+      PROCESSOR_MODEL_FLOOR_PROMPT_BYTES_PER_SECOND:
+      PROCESSOR_MODEL_FLOOR_TOKENS_PER_SECOND:
+      PROCESSOR_CONDENSE_MODEL_URL:
+      PROCESSOR_CONDENSE_MODEL_ID:
+      PROCESSOR_CONDENSE_MODEL_PROTOCOL:
+      PROCESSOR_CONDENSE_MODEL_KEY:
+      PROCESSOR_CONDENSE_MODEL_OPENAI_PROFILE:
+      PROCESSOR_CONDENSE_MODEL_TEMPERATURE:
+      PROCESSOR_CONDENSE_MODEL_TOP_P:
+    ports:
+      - "127.0.0.1:${PROCESSOR_PORT:-8080}:8080"
+    volumes:
+      - processor-state:/var/lib/processor-setup:ro
+      - workspace:/data/workspace
+    stop_grace_period: ${PROCESSOR_SHUTDOWN_GRACE-11m15s}
+    depends_on:
+      graph-ready:
+        condition: service_completed_successfully
+      model-ready:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, /processor, setup, health]
+      interval: 10s
+      timeout: 15s
+      start_period: 20s
+      retries: 6
+
+volumes:
+  processor-state:
+  database-secret:
+  divoid-state:
+  runtime-bin:
+  database-data:
+  divoid-data:
+  model-cache:
+  workspace:

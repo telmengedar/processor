@@ -1,0 +1,7 @@
+services:
+  database:
+    profiles: [bundled-database]
+  divoid:
+    depends_on: !override
+      prepare:
+        condition: service_completed_successfully
