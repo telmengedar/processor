@@ -48,16 +48,28 @@ function showToken(message) {
 async function render() {
   generation += 1;
   const mine = generation;
-  if (!tokenStore.get()) {
+  let cookie;
+  try {
+    cookie = await client.initialize();
+  } catch (error) {
+    if (mine !== generation) return;
+    forget.hidden = true;
+    mount(app, errorView(error, "session", render));
+    app.focus({ preventScroll: true });
+    return;
+  }
+  if (mine !== generation) return;
+  if (!cookie && !tokenStore.get()) {
     showToken("");
     return;
   }
-  forget.hidden = false;
+  forget.hidden = cookie;
   const route = parseRoute(window.location.hash);
   const current = () => mine === generation;
   const fail = (error) => {
     if (!current()) return;
-    if (error instanceof ApiError && error.kind === "unauthorized") showToken("The token was rejected.");
+    if (error instanceof ApiError && error.kind === "unauthorized" && !cookie) showToken("The token was rejected.");
+    else if (error instanceof ApiError && error.kind === "unauthorized") mount(app, errorView(new ApiError("other", 401, "Local session expired", "Reload this page to reconnect."), "session"));
     else mount(app, errorView(error, ({ process: "process", run: "run", loop: "loop", edit: "loop" })[route.name] || "item", render));
   };
   const context = { client, fail, live: current, title: titleSetter(current, document), store: drafts, flash, mode };
@@ -65,6 +77,7 @@ async function render() {
   const waiting = route.name === "loop" ? flash.peek(route.id) : "";
   mount(app, waiting ? successNotice(waiting) : null, document.createTextNode("Loading…"));
   try {
+    if (cookie) await client.catalogue();
     let view;
     switch (route.name) {
       case "loops":

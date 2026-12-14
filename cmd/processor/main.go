@@ -22,6 +22,7 @@ import (
 	"github.com/telmengedar/processor/internal/server"
 	"github.com/telmengedar/processor/internal/server/ui"
 	"github.com/telmengedar/processor/internal/server/workflowapi"
+	"github.com/telmengedar/processor/internal/setup"
 	"github.com/telmengedar/processor/internal/systemtext"
 	"github.com/telmengedar/processor/internal/workflow"
 	"github.com/telmengedar/processor/internal/workspace"
@@ -34,10 +35,17 @@ const unstampedBuild = "unstamped"
 const runDrainBound = 10 * time.Second
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "setup" {
+		os.Exit(setup.Run(context.Background(), os.Args[2:], build, os.Stdin, os.Stderr, func(options *setup.Serving) int { return run(os.Stderr, options) }))
+	}
 	os.Exit(run(os.Stderr))
 }
 
-func run(human io.Writer) int {
+func run(human io.Writer, configuration ...*setup.Serving) int {
+	var options *setup.Serving
+	if len(configuration) > 0 {
+		options = configuration[0]
+	}
 	logger := slog.New(slog.NewTextHandler(human, nil))
 	logger.Info("processor build", "build", buildLabel())
 
@@ -202,7 +210,16 @@ func run(human io.Writer) int {
 		loops = workflow.NewLoops(graph, reader, workflowRoot)
 	}
 	workflowRoutes := workflowapi.New(workflowToken, reader, runs, loops, engine)
+	if options != nil {
+		workflowRoutes = workflowapi.WithTrustedAuth(workflowRoutes, setup.Accepted)
+	}
 	main, lan := wireEndpoints(ln, lanAddr, lanEnabled, workflowRoutes, server.NewHandlerWithRuns(ctx, turn, runs, engine), logger)
+	if options != nil {
+		main.handler = options.Auth.Wrap(main.handler)
+		if lan != nil {
+			lan.handler = options.Auth.Wrap(lan.handler)
+		}
+	}
 	if serveErr := serveAndDrain(ctx, main, lan, runs, logger, limits.ShutdownGrace); serveErr != nil {
 		logger.Error("serve", "error", serveErr)
 		return 1
