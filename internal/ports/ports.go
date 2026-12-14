@@ -104,8 +104,15 @@ func (m *fillOllamaModel) Condense(ctx context.Context, prompt string, maxOutput
 func fillModel(cfg boot.ModelConfig, sampling loop.Sampling) (condense.ModelPort, error) {
 	switch cfg.Protocol {
 	case boot.ProtocolOpenAICompat:
-		return &fillOpenAICompatModel{client: openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, nil)}, nil
+		client, err := openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, nil).WithProfile(cfg.OpenAIProfile)
+		if err != nil {
+			return nil, err
+		}
+		return &fillOpenAICompatModel{client: client}, nil
 	case boot.ProtocolOllama:
+		if cfg.OpenAIProfile != nil {
+			return nil, fmt.Errorf("OpenAI profile requires openai-compat protocol")
+		}
 		client, err := ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, nil).WithContextTokens(cfg.ContextTokens)
 		if err != nil {
 			return nil, err
@@ -149,8 +156,11 @@ func Model(cfg boot.ModelConfig, sampling loop.Sampling, timeout time.Duration) 
 	}
 	switch cfg.Protocol {
 	case boot.ProtocolOpenAICompat:
-		return openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, client), nil
+		return openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, client).WithProfile(cfg.OpenAIProfile)
 	case boot.ProtocolOllama:
+		if cfg.OpenAIProfile != nil {
+			return nil, fmt.Errorf("OpenAI profile requires openai-compat protocol")
+		}
 		return ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, client).WithContextTokens(cfg.ContextTokens)
 	}
 	return nil, fmt.Errorf("model protocol %q has no adapter in this binary", cfg.Protocol)

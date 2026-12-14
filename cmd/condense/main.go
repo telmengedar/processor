@@ -87,7 +87,7 @@ func run(args []string, machine, human io.Writer) int {
 		return exitError
 	}
 
-	if err := ports.StateThinkingSuppression(logger, "condensation", modelCfg.Protocol); err != nil {
+	if err := ports.StateModelThinking(logger, "condensation", modelCfg); err != nil {
 		logger.Error("boot configuration", "error", err)
 		return exitError
 	}
@@ -109,8 +109,15 @@ func run(args []string, machine, human io.Writer) int {
 func newModel(cfg boot.ModelConfig, sampling loop.Sampling, httpClient *http.Client) (condense.ModelPort, error) {
 	switch cfg.Protocol {
 	case boot.ProtocolOpenAICompat:
-		return &openAICompatModel{client: openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, httpClient)}, nil
+		client, err := openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, httpClient).WithProfile(cfg.OpenAIProfile)
+		if err != nil {
+			return nil, err
+		}
+		return &openAICompatModel{client: client}, nil
 	case boot.ProtocolOllama:
+		if cfg.OpenAIProfile != nil {
+			return nil, fmt.Errorf("OpenAI profile requires openai-compat protocol")
+		}
 		return &ollamaModel{client: ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, httpClient)}, nil
 	}
 	return nil, fmt.Errorf("model protocol %q has no adapter in this binary", cfg.Protocol)

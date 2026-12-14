@@ -15,17 +15,19 @@ func TestEveryRunErrorCodeMapsToItsStatus(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]int{
-		"invalid_model":      http.StatusBadRequest,
-		"invalid_request":    http.StatusBadRequest,
-		"invalid_arguments":  http.StatusBadRequest,
-		"invalid_definition": http.StatusBadRequest,
-		"definition_changed": http.StatusBadRequest,
-		"process_not_unique": http.StatusBadRequest,
-		"graph_unavailable":  http.StatusBadGateway,
-		"model_unavailable":  http.StatusBadGateway,
-		"process_cancelled":  http.StatusGatewayTimeout,
-		"visit_limit":        http.StatusUnprocessableEntity,
-		"":                   http.StatusUnprocessableEntity,
+		"invalid_model":        http.StatusBadRequest,
+		"invalid_request":      http.StatusBadRequest,
+		"invalid_arguments":    http.StatusBadRequest,
+		"invalid_definition":   http.StatusBadRequest,
+		"definition_changed":   http.StatusBadRequest,
+		"process_not_unique":   http.StatusBadRequest,
+		"graph_unavailable":    http.StatusBadGateway,
+		"model_budget_refused": http.StatusTooManyRequests,
+		"model_rate_limited":   http.StatusTooManyRequests,
+		"model_unavailable":    http.StatusBadGateway,
+		"process_cancelled":    http.StatusGatewayTimeout,
+		"visit_limit":          http.StatusUnprocessableEntity,
+		"":                     http.StatusUnprocessableEntity,
 	}
 	for code, want := range cases {
 		if got := Status(process.Response{Error: &process.Error{Code: code}}); got != want {

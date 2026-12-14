@@ -88,7 +88,7 @@ func build(logger *slog.Logger) (*measure.Runner, error) {
 		return nil, err
 	}
 
-	if err := ports.StateThinkingSuppression(logger, "judgement", modelCfg.Protocol); err != nil {
+	if err := ports.StateModelThinking(logger, "judgement", modelCfg); err != nil {
 		return nil, err
 	}
 
@@ -96,7 +96,7 @@ func build(logger *slog.Logger) (*measure.Runner, error) {
 	if fillFromJudgement {
 		logger.Info(ports.FillOnJudgementNotice)
 	}
-	if err := ports.StateThinkingSuppression(logger, "fill", fillCfg.Protocol); err != nil {
+	if err := ports.StateModelThinking(logger, "fill", fillCfg); err != nil {
 		return nil, err
 	}
 

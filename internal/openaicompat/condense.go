@@ -56,7 +56,7 @@ func (c *Client) Condense(ctx context.Context, prompt string, maxOutputTokens in
 }
 
 func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens int) (CondenseResult, bool, error) {
-	body, err := json.Marshal(condenseRequest{
+	payload := condenseRequest{
 		Model:            c.modelID,
 		Messages:         []wireMessage{{Role: "user", Content: prompt}},
 		MaxTokens:        maxOutputTokens,
@@ -65,7 +65,8 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 		TopP:             c.sampling.TopP,
 		FrequencyPenalty: condenseFrequencyPenalty,
 		PresencePenalty:  condensePresencePenalty,
-	})
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return CondenseResult{}, false, fmt.Errorf("openaicompat: encode condense request: %w", err)
 	}
@@ -73,6 +74,23 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 	sampling, err := decodeSentSampling(body)
 	if err != nil {
 		return CondenseResult{}, false, err
+	}
+
+	if c.profile != nil {
+		raw, err := c.profileRequest(ctx, payload)
+		if err != nil {
+			return CondenseResult{Sampling: sampling}, true, err
+		}
+		var wire condenseResponse
+		if json.Unmarshal(raw, &wire) != nil {
+			return CondenseResult{Sampling: sampling}, true, errProfileUnavailable
+		}
+		choice := wire.Choices[0]
+		result := CondenseResult{FinishReason: choice.FinishReason, Model: wire.Model, Sampling: sampling}
+		if choice.Message.Content != nil {
+			result.Text = *choice.Message.Content
+		}
+		return result, true, nil
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+chatCompletionsRoute, bytes.NewReader(body))

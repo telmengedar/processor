@@ -40,3 +40,18 @@ func StateThinkingSuppression(logger *slog.Logger, path, protocol string) error 
 		"path", path, "protocol", protocol, "control", suppression.Control, "standing", suppression.Standing)
 	return nil
 }
+
+func StateModelThinking(logger *slog.Logger, path string, cfg boot.ModelConfig) error {
+	if cfg.OpenAIProfile == nil {
+		return StateThinkingSuppression(logger, path, cfg.Protocol)
+	}
+	if cfg.Protocol != boot.ProtocolOpenAICompat {
+		return fmt.Errorf("OpenAI profile requires openai-compat protocol")
+	}
+	effort := "omitted"
+	if cfg.OpenAIProfile.ReasoningEffort() != "" {
+		effort = "configured"
+	}
+	logger.Info("effective provider reasoning is unqualified", "path", path, "protocol", cfg.Protocol, "effort", effort)
+	return nil
+}
