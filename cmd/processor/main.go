@@ -101,7 +101,7 @@ func run(human io.Writer) int {
 	}
 	ports.StateAffordability(logger, floors, sites)
 
-	if err := ports.StateThinkingSuppression(logger, "judgement", modelCfg.Protocol); err != nil {
+	if err := ports.StateModelThinking(logger, "judgement", modelCfg); err != nil {
 		logger.Error("boot configuration", "error", err)
 		return 1
 	}
@@ -110,7 +110,7 @@ func run(human io.Writer) int {
 	if fillFromJudgement {
 		logger.Info(ports.FillOnJudgementNotice)
 	}
-	if err := ports.StateThinkingSuppression(logger, "fill", fillCfg.Protocol); err != nil {
+	if err := ports.StateModelThinking(logger, "fill", fillCfg); err != nil {
 		logger.Error("boot configuration", "error", err)
 		return 1
 	}

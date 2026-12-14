@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/telmengedar/processor/internal/openaiprofile"
 	"github.com/telmengedar/processor/internal/redacturl"
 )
 
@@ -21,6 +22,9 @@ const (
 
 	envDivoidURL = "PROCESSOR_DIVOID_URL"
 	envDivoidKey = "PROCESSOR_DIVOID_KEY"
+
+	envModelOpenAIProfile         = "PROCESSOR_MODEL_OPENAI_PROFILE"
+	envCondenseModelOpenAIProfile = "PROCESSOR_CONDENSE_MODEL_OPENAI_PROFILE"
 
 	envModelProtocol = "PROCESSOR_MODEL_PROTOCOL"
 
@@ -65,6 +69,7 @@ type GraphConfig struct {
 
 // ModelConfig is what a model client needs to reach a model endpoint.
 type ModelConfig struct {
+	OpenAIProfile *openaiprofile.Profile
 	Protocol      string
 	URL           string
 	ID            string
@@ -243,6 +248,11 @@ func rejectAPIBase(divoidURL string) error {
 }
 
 func loadModel(lookup lookupFunc) (ModelConfig, error) {
+	profile, err := loadOpenAIProfile(lookup, envModelOpenAIProfile, envModelProtocol, envModelURL, envModelKey)
+	if err != nil {
+		return ModelConfig{}, err
+	}
+
 	protocol, err := loadProtocol(lookup, envModelProtocol)
 	if err != nil {
 		return ModelConfig{}, err
@@ -281,10 +291,15 @@ func loadModel(lookup lookupFunc) (ModelConfig, error) {
 		return ModelConfig{}, err
 	}
 
-	return ModelConfig{Protocol: protocol, URL: url, ID: id, Key: key, Temperature: temperature, TopP: topP, ContextTokens: contextTokens}, nil
+	return ModelConfig{OpenAIProfile: profile, Protocol: protocol, URL: url, ID: id, Key: key, Temperature: temperature, TopP: topP, ContextTokens: contextTokens}, nil
 }
 
 func loadCondenseModel(lookup lookupFunc) (ModelConfig, bool, error) {
+	profile, err := loadOpenAIProfile(lookup, envCondenseModelOpenAIProfile, envCondenseModelProtocol, envCondenseModelURL, envCondenseModelKey)
+	if err != nil {
+		return ModelConfig{}, false, err
+	}
+
 	contextTokens, err := loadOllamaContextTokens(lookup)
 	if err != nil {
 		return ModelConfig{}, false, err
@@ -325,7 +340,7 @@ func loadCondenseModel(lookup lookupFunc) (ModelConfig, bool, error) {
 		return ModelConfig{}, false, err
 	}
 
-	return ModelConfig{Protocol: protocol, URL: url, ID: id, Key: key, Temperature: temperature, TopP: topP, ContextTokens: contextTokens}, true, nil
+	return ModelConfig{OpenAIProfile: profile, Protocol: protocol, URL: url, ID: id, Key: key, Temperature: temperature, TopP: topP, ContextTokens: contextTokens}, true, nil
 }
 
 func loadProtocol(lookup lookupFunc, key string) (string, error) {

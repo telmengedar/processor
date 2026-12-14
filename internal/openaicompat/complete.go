@@ -26,6 +26,9 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 	if err := in.Thinking.Validate(); err != nil {
 		return completion.Result{}, err
 	}
+	if c.profile != nil && !in.Thinking.IsZero() {
+		return completion.Result{}, fmt.Errorf("explicit thinking is unsupported for profiled OpenAI requests")
+	}
 	if !in.Thinking.IsZero() && in.Thinking != completion.BoolThinking(false) {
 		return completion.Result{}, fmt.Errorf("explicit enabled or named thinking is unsupported")
 	}
@@ -45,7 +48,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 	if in.Temperature != nil {
 		temperature = in.Temperature
 	}
-	body, err := json.Marshal(struct {
+	payload := struct {
 		Model           string            `json:"model"`
 		Messages        []completeMessage `json:"messages"`
 		Tools           []wireTool        `json:"tools,omitempty"`
@@ -55,39 +58,53 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		TopP            *float64          `json:"top_p,omitempty"`
 
 		FrequencyPenalty *float64 `json:"frequency_penalty,omitempty"`
-	}{c.modelID, messages, tools, in.MaxTokens, reasoningEffortNone, temperature, c.sampling.TopP, in.FrequencyPenalty})
-	if err != nil {
-		return completion.Result{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+chatCompletionsRoute, bytes.NewReader(body))
-	if err != nil {
-		return completion.Result{}, fmt.Errorf("build completion request: %w", redacturl.Error(err))
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if c.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	}
-	resp, err := c.client().Do(req)
-	if err != nil {
-		return completion.Result{}, fmt.Errorf("completion transport: %w", redacturl.Error(err))
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return completion.Result{}, fmt.Errorf("completion status %d", resp.StatusCode)
-	}
+	}{c.modelID, messages, tools, in.MaxTokens, reasoningEffortNone, temperature, c.sampling.TopP, in.FrequencyPenalty}
 	var wire chatResponse
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-	if err != nil || len(raw) > 1<<20 {
-		return completion.Result{}, fmt.Errorf("completion response exceeds bound or could not be read")
-	}
-	if err = json.Unmarshal(raw, &wire); err != nil {
-		return completion.Result{}, fmt.Errorf("decode completion: %w", err)
+	if c.profile != nil {
+		raw, err := c.profileRequest(ctx, payload)
+		if err != nil {
+			return completion.Result{}, err
+		}
+		if json.Unmarshal(raw, &wire) != nil {
+			return completion.Result{}, errProfileUnavailable
+		}
+	} else {
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return completion.Result{}, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+chatCompletionsRoute, bytes.NewReader(body))
+		if err != nil {
+			return completion.Result{}, fmt.Errorf("build completion request: %w", redacturl.Error(err))
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if c.apiKey != "" {
+			req.Header.Set("Authorization", "Bearer "+c.apiKey)
+		}
+		resp, err := c.client().Do(req)
+		if err != nil {
+			return completion.Result{}, fmt.Errorf("completion transport: %w", redacturl.Error(err))
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return completion.Result{}, fmt.Errorf("completion status %d", resp.StatusCode)
+		}
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+		if err != nil || len(raw) > 1<<20 {
+			return completion.Result{}, fmt.Errorf("completion response exceeds bound or could not be read")
+		}
+		if err = json.Unmarshal(raw, &wire); err != nil {
+			return completion.Result{}, fmt.Errorf("decode completion: %w", err)
+		}
 	}
 	if len(wire.Choices) == 0 {
 		return completion.Result{}, fmt.Errorf("completion has no choices")
 	}
 	choice := wire.Choices[0]
 	result := completion.Result{Thinking: completion.BoolThinking(false), Reasoning: choice.Message.Reasoning, Temperature: temperature, FrequencyPenalty: in.FrequencyPenalty, FinishReason: choice.FinishReason, Usage: translateUsage(wire.Usage), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatCompletionsRoute)}}
+	if c.profile != nil {
+		result.Thinking = completion.Thinking{}
+	}
 	if choice.Message.Content != nil {
 		result.Text = *choice.Message.Content
 	}

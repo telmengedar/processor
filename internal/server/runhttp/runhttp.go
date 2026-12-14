@@ -63,6 +63,8 @@ func Status(response process.Response) int {
 		return http.StatusBadRequest
 	case "graph_unavailable", "model_unavailable":
 		return http.StatusBadGateway
+	case "model_budget_refused", "model_rate_limited":
+		return http.StatusTooManyRequests
 	case "shutdown":
 		return http.StatusServiceUnavailable
 	case "process_cancelled":

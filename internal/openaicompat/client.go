@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/telmengedar/processor/internal/loop"
+	"github.com/telmengedar/processor/internal/openaiprofile"
 	"github.com/telmengedar/processor/internal/redacturl"
 )
 
@@ -44,6 +45,7 @@ var _ loop.ModelPort = (*Client)(nil)
 
 // Client is a client for the OpenAI-compatible chat-completions protocol.
 type Client struct {
+	profile    *openaiprofile.Profile
 	baseURL    string
 	modelID    string
 	apiKey     string
@@ -86,6 +88,9 @@ func (c *Client) Judge(ctx context.Context, in loop.JudgeInput) (loop.JudgeResul
 
 	result, requestBytes, err := c.judge(ctx, in, endpoint)
 	if err != nil {
+		if c.profile != nil {
+			return loop.JudgeResult{}, err
+		}
 		return loop.JudgeResult{}, fmt.Errorf("openaicompat: model=%s endpoint=%s request=%d B elapsed=%s (client bound %s): %w",
 			c.modelID, redacturl.URL(endpoint), requestBytes,
 			time.Since(started).Round(time.Millisecond), c.client().Timeout, err)
@@ -109,6 +114,22 @@ func (c *Client) judge(ctx context.Context, in loop.JudgeInput, endpoint string)
 		reqBody.ResponseFormat = &wireResponseFormat{Type: "json_schema", JSONSchema: wireJSONSchema{Name: "structured_read", Strict: true, Schema: loop.StructuredReadSchema(in.StructuredAllowedActions)}}
 	} else {
 		reqBody.Tools = declaredTools(in.Offered)
+	}
+
+	if c.profile != nil {
+		raw, err := c.profileRequest(ctx, reqBody)
+		if err != nil {
+			return loop.JudgeResult{}, 0, err
+		}
+		var wire chatResponse
+		if json.Unmarshal(raw, &wire) != nil {
+			return loop.JudgeResult{}, 0, errProfileUnavailable
+		}
+		result, err := c.judgeResult(wire, in, sampling, endpoint)
+		if err != nil {
+			return loop.JudgeResult{}, 0, errProfileUnavailable
+		}
+		return result, 0, nil
 	}
 
 	body, err := json.Marshal(reqBody)
@@ -152,10 +173,15 @@ func (c *Client) judge(ctx context.Context, in loop.JudgeInput, endpoint string)
 		return loop.JudgeResult{}, len(body), fmt.Errorf("decode response: %w", err)
 	}
 
+	result, err := c.judgeResult(wire, in, sampling, endpoint)
+	return result, len(body), err
+}
+
+func (c *Client) judgeResult(wire chatResponse, in loop.JudgeInput, sampling loop.Sampling, endpoint string) (loop.JudgeResult, error) {
 	var result loop.JudgeResult
 	if in.NoteDecisionOutput || in.StructuredAllowedActions != nil {
 		if len(wire.Choices) == 0 {
-			return loop.JudgeResult{}, len(body), fmt.Errorf("response has no choices")
+			return loop.JudgeResult{}, fmt.Errorf("response has no choices")
 		}
 		choice := wire.Choices[0]
 		var content string
@@ -164,14 +190,15 @@ func (c *Client) judge(ctx context.Context, in loop.JudgeInput, endpoint string)
 		}
 		result = loop.JudgeResult{Answer: content, RawReason: choice.FinishReason, Reason: loop.Answered, ReasoningBytes: len(choice.Message.Reasoning), Usage: translateUsage(wire.Usage), UnofferedToolCalls: len(choice.Message.ToolCalls)}
 	} else {
-		result, err = translate(wire, in.Offered)
+		translated, err := translate(wire, in.Offered)
 		if err != nil {
-			return loop.JudgeResult{}, len(body), err
+			return loop.JudgeResult{}, err
 		}
+		result = translated
 	}
 	result.Sampling = sampling
 	result.Provider = loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(endpoint)}
-	return result, len(body), nil
+	return result, nil
 }
 
 func (c *Client) callSampling(in loop.JudgeInput) loop.Sampling {

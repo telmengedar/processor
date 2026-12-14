@@ -279,7 +279,15 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					trace.Temperature, trace.FrequencyPenalty, trace.Thinking = nil, nil, completion.Thinking{}
 					trace.Provider = nil
 					if callErr != nil {
-						err = failure("model_unavailable", "step completion failed")
+						code, message := "model_unavailable", "step completion failed"
+						switch {
+						case errors.Is(callErr, completion.ErrModelBudgetRefused):
+							code, message = "model_budget_refused", "model budget refused"
+						case errors.Is(callErr, completion.ErrModelRateLimited):
+							code, message = "model_rate_limited", "model rate limited"
+						}
+						entry.Outcome = code
+						err = failure(code, message)
 					} else {
 						if result.Usage != nil {
 							if e.scope != nil {

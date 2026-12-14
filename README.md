@@ -299,7 +299,7 @@ refuses, so a startup error names the variable that caused it:
 | `PROCESSOR_DIVOID_URL` | *(none — required)* | The DiVoid API **origin only** — the graph client (`internal/divoid`) appends `/api/nodes` itself. Absent or present-but-empty is a startup error: there is no defensible default for a base URL. Leading or trailing whitespace is also a startup error naming the variable. A value whose path already ends in `/api` (or already contains `/api/nodes`) is also a startup error naming the supplied value and suggesting the corrected origin — that shape is what `~/.claude/secrets/.divoid-online`'s `Url=` line holds for direct REST calls, and pasting it here would double the path to `.../api/api/nodes`. Caught at boot because the value is wrong regardless of what the graph does with the doubled path, not because that downstream behaviour has been measured. This variable is not validated to exclude userinfo — use `PROCESSOR_DIVOID_KEY` for the credential, never a `user:pass@` prefix here. If one is present anyway, it is redacted before reaching a returned error; it is never rejected at boot. |
 | `PROCESSOR_DIVOID_KEY` | *(none — required)* | The DiVoid API bearer key, used verbatim. Absent or present-but-empty is a startup error. Never logged, never echoed in an error, never written to the graph. |
 | `PROCESSOR_MODEL_PROTOCOL` | `openai-compat` | Which model adapter to build. `openai-compat` is the OpenAI-compatible chat-completions client; `ollama` is the client for ollama's own `/api/chat`. **Absent means `openai-compat`** — the adapter the service had before there was a second one, so an existing deployment is unaffected by the variable existing. Present-but-empty is a startup error, and so is any other value: the error quotes what was supplied and names both accepted values, because a protocol this binary has no adapter for has no safe default to fall back to. |
-| `PROCESSOR_MODEL_URL` | *(none — required)* | The model endpoint's **base URL**, used verbatim; the adapter appends its own route (`/chat/completions` under `openai-compat`, `/api/chat` under `ollama`), so set the origin the route hangs off, not the route. Absent or present-but-empty is a startup error: a local runtime and a hosted gateway serve different addresses, so there is no defensible default. Leading or trailing whitespace is also a startup error naming the variable. This variable is not validated to exclude userinfo — use `PROCESSOR_MODEL_KEY` for the credential, never a `user:pass@` prefix here. If one is present anyway, it is redacted out of the run record, its substance, and the log; it is never rejected at boot. |
+| `PROCESSOR_MODEL_URL` | *(none — required)* | The model endpoint's **base URL**, used verbatim; the adapter appends its own route (`/chat/completions` under `openai-compat`, `/api/chat` under `ollama`), so set the origin the route hangs off, not the route. Absent or present-but-empty is a startup error: a local runtime and a hosted gateway serve different addresses, so there is no defensible default. Leading or trailing whitespace is also a startup error naming the variable. Without an OpenAI profile, this variable is not validated to exclude userinfo — use `PROCESSOR_MODEL_KEY` for the credential, never a `user:pass@` prefix here. If one is present anyway, it is redacted out of the run record, its substance, and the log; it is never rejected at boot. |
 | `PROCESSOR_MODEL_ID` | *(none — required)* | The model id sent with every request, and the value recorded in the run record's `model` field. Absent or present-but-empty is a startup error. |
 | `PROCESSOR_MODEL_KEY` | *(none — optional)* | The model endpoint's bearer key, sent the same way under both protocols. **Absent means no `Authorization` header is sent at all** — the point of the ruling, not an edge of it: a local runtime commonly needs none. **Present-but-empty is still a startup error**, exactly like every required member — an empty value is a mistake, never a way to spell "no auth", and treating it as absent would be a silent auth downgrade. Never logged, never echoed in an error, never written to the graph. |
 | `PROCESSOR_MODEL_TEMPERATURE` | `0.2` | The sampling temperature sent with every model call, unless a run config sets the temperature of that run's judgement calls (the `temperature` key of a config, below), which replaces it for those calls and no others: query derivation always sends this value, and the fill sends it unless a `PROCESSOR_CONDENSE_MODEL_*` block is configured, in which case the fill sends that block's temperature. Absent means `0.2` — a little sampling range, not greedy decoding — so the sampler is a small, deliberate source of run-to-run variation. **Present-but-empty is a startup error**, and so is a non-numeric value; both name the variable. **The default is a trade, not a free win, and it costs exact run-to-run reproducibility**: the same request can now return a different completion on a retry, where at `temperature: 0` it would return the same one (approximately — GPU batching and reduction order admit some variance even at `0`; DiVoid #14154). What the trade buys is structural rather than measured: at `0`, a completion that comes back malformed for a given prompt comes back malformed *every* time that prompt is asked, because the request is otherwise a pure function of its inputs — a human re-asking gets the identical failure, and the retry fallback the service leans on elsewhere cannot cover it. At `0.2` a bad draw is no longer permanent for that prompt. **Nothing measured separates `0` from `0.2`: the bands actually sampled were `1.0`, `0.6` and `0.0`, and `0.0` and `0.6` both came back clean — `0.2` sits between them but was never itself a sampled point, so this is a decision about the *shape* a failure takes, not a demonstrated drop in how often one happens; it remains possible that `0.2` produces the same errors and they simply have not been seen yet (DiVoid #14154).** Set the variable to opt into more of the endpoint's own sampling, or back down to `0` for exact-as-possible reproducibility. |
@@ -336,6 +336,60 @@ substance mechanically, and a written substance stays until the node's content c
 stands in for its node for every later run on the substance form. In one audit, `gemma4:latest` without thinking kept the
 facts of short nodes but often lost their reasons and caveats, and on a 271 KB node it looped and silently
 dropped about 40% of it.
+
+### Optional OpenAI transport profiles
+
+`PROCESSOR_MODEL_OPENAI_PROFILE` and `PROCESSOR_CONDENSE_MODEL_OPENAI_PROFILE`
+are optional JSON strings, read once at startup for `openai-compat` only. Without a
+profile, existing request, error and thinking behavior stays unchanged. For example:
+
+```json
+{"version":1,"auth":"none","metadata":{"prompt":"experiment","revision":"v1"},"correlationKey":"correlation","reasoningEffort":"none","refusals":[{"status":429,"code":"spend_exhausted","class":"budget_refused"},{"status":429,"code":"busy","class":"rate_limited"}]}
+```
+
+The configured base URL still supplies the whole route prefix; the client appends
+`/chat/completions`. Profiled URLs must be HTTP(S), without userinfo, query or fragment.
+`auth` may be `none` (key must be absent) or `bearer` (key required). Omission keeps
+the existing absent-key/no-header or nonempty-key/Bearer behavior. Keys stay in the
+existing `_KEY` input, never in the JSON profile. Present-but-empty keys remain errors.
+Profiles refuse every redirect, preserving the client's transport and timeout.
+
+`metadata` maps nonempty keys to literal strings, including template-looking text;
+it is not an expression language. `correlationKey` optionally adds a fresh opaque ID
+on every HTTP call and must not collide with a static metadata key. This ID is not
+an archive ID or idempotency key. No dynamic process, step or template identity is
+forwarded. Configure only nonsecret operator labels, never credentials or user data.
+
+`reasoningEffort` is an exact nonblank, unpadded control-free string. Omitted or null
+means the wire field is omitted. Even `none` does not attest thinking off: effective
+provider reasoning is unqualified, the native result stays unknown, and every explicit
+native thinking selector (including false) is refused before HTTP. Legacy true is
+also unsupported; legacy false selects the default request path without an off guarantee.
+
+`refusals` matches exact HTTP status (400–599) plus OpenAI `error.code` to
+`budget_refused` or `rate_limited`. Codes belong to deployment configuration.
+Malformed, ambiguous, oversized or unmatched errors and transport failures return
+fixed safe errors, without upstream text. Native runs return `model_budget_refused`
+or `model_rate_limited` with HTTP 429; each attempted completion counts once and
+neither refusal triggers no-answer recovery. The legacy API keeps its existing mapping.
+
+All OpenAI call paths use the profile: native completion, legacy judgement, query
+derivation and condensation. Fill fallback inherits the entire judgement configuration;
+explicit condense configuration inherits none of its profile. A condense profile without
+`PROCESSOR_CONDENSE_MODEL_URL` is an error. Empty, null, duplicate/unknown fields,
+wrong types, conflicting credentials and versions other than integer 1 fail startup.
+
+Profiled requests explicitly send `stream:false`. Success envelopes are bounded to
+1 MiB and error envelopes to 4096 bytes; filtered or unknown finishes fail safely,
+while `length` remains truncation. Missing/partial usage stays unknown. Plain JSON
+text stays text and existing tool carriers are unchanged. Explicit native model
+selection remains unsupported; the configured opaque model ID is used.
+
+There is no automatic retry, endpoint/model fallback, schema forcing or signature
+extension. Standard-codec tests do not qualify a provider's opaque tool-signature
+replay. Real model/effort support, endpoint reachability, priced models and a correctly
+configured provider cost fuse still require separate rollout evidence. Processor call
+bounds do not constitute a monetary reservation or a hard spending ceiling.
 
 ### `POST /runs`
 
@@ -817,7 +871,8 @@ top-level diagnostics describe the last call with a response (or are absent if t
 last call failed before returning one). One call keeps the ordinary trace shape.
 Reasoning text is never retained. Ollama reports the existing `think:false` wire
 value when thinking is omitted; explicit controls keep their metadata validation.
-OpenAI-compatible calls report false for their fixed `reasoning_effort:"none"`.
+Unprofiled OpenAI-compatible calls report false for their fixed `reasoning_effort:"none"`.
+Profiled calls leave thinking unknown; the configured effort is not proof of suppression.
 Validation warns about unchanged greedy retry sampling at temperature zero; an
 omitted initial temperature makes that warning conditional on the deployment default.
 The catalogue exposes the policy through the editor's existing JSON field control.

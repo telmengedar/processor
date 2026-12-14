@@ -16,6 +16,7 @@ import (
 	"github.com/telmengedar/processor/internal/boot"
 	"github.com/telmengedar/processor/internal/condense"
 	"github.com/telmengedar/processor/internal/loop"
+	"github.com/telmengedar/processor/internal/openaiprofile"
 )
 
 const oneRowCorpus = `[
@@ -552,5 +553,33 @@ func TestBootStatesTheCondenseModelsControlWhenItsProtocolDiffersFromTheJudgemen
 				t.Fatalf("the condensation path states %q, want the condense model's %q and not %q; line=%s", line, tc.want, tc.notWant, line)
 			}
 		})
+	}
+}
+
+func TestCondenseBinaryUsesOpenAIProfileOnItsSuppliedTransport(t *testing.T) {
+	profile, err := openaiprofile.Parse(`{"version":1,"auth":"none","metadata":{"label":"standalone-fill"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			t.Error("bad request")
+			return
+		}
+		if body["metadata"].(map[string]any)["label"] != "standalone-fill" || body["stream"] != false || body["reasoning_effort"] != nil {
+			t.Error("standalone condense dropped profile")
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"condensed"},"finish_reason":"stop"}]}`))
+	}))
+	defer endpoint.Close()
+	transport := &countingTransport{}
+	m, err := newModel(boot.ModelConfig{Protocol: boot.ProtocolOpenAICompat, URL: endpoint.URL, ID: "opaque", OpenAIProfile: profile}, loop.Sampling{}, &http.Client{Transport: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := m.Condense(context.Background(), "prompt", 9)
+	if err != nil || result.Text != "condensed" || transport.count() != 1 {
+		t.Fatalf("condense wiring: %+v %v", result, err)
 	}
 }
