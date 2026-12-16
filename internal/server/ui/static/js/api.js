@@ -105,7 +105,7 @@ async function failure(response) {
 }
 
 /**
- * Creates the API client. The token only ever travels in the Authorization header of same-origin /workflow/ requests.
+ * Creates the same-origin API client with Bearer authentication or an explicitly enabled local session cookie.
  * The catalogue is read once per page for the token in use: the token check, the editor and the read-only views share that answer, and a failed read is not kept.
  * @param options The client dependencies.
  * @param options.fetch The fetch function to send requests with.
@@ -113,6 +113,8 @@ async function failure(response) {
  */
 export function createClient({ fetch, tokenStore }) {
   let held = null;
+  let cookie = false;
+  let session = null;
 
   async function request(path, query, token, write) {
     const params = new URLSearchParams();
@@ -122,8 +124,9 @@ export function createClient({ fetch, tokenStore }) {
     const suffix = params.size > 0 ? `?${params}` : "";
     let response;
     try {
-      const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
-      const init = { method: write ? write.method : "GET", headers, credentials: "omit", referrerPolicy: "no-referrer" };
+      const headers = { Accept: "application/json" };
+      if (!cookie) headers.Authorization = `Bearer ${token}`;
+      const init = { method: write ? write.method : "GET", headers, credentials: cookie ? "same-origin" : "omit", referrerPolicy: "no-referrer" };
       if (write) {
         headers["Content-Type"] = "application/json";
         init.body = JSON.stringify(write.body);
@@ -133,7 +136,7 @@ export function createClient({ fetch, tokenStore }) {
       throw new ApiError("network", 0, "", "network failure");
     }
     if (write && write.execution && response.status === 401) {
-      tokenStore.forget();
+      if (!cookie) tokenStore.forget();
       throw await failure(response);
     }
     if (write && write.execution) {
@@ -142,12 +145,12 @@ export function createClient({ fetch, tokenStore }) {
       if (body && typeof body.runId === "string" && body.runId && body.response && ["completed", "failed"].includes(body.response.status)) return body;
       if (response.ok || !body?.error || typeof body.error.code !== "string") throw new ApiError("network", 0, "", "Run outcome unknown — the execution answer was incomplete.");
       const error = await failure({ status: response.status, statusText: response.statusText, json: async () => body });
-      if (error.kind === "unauthorized") tokenStore.forget();
+      if (error.kind === "unauthorized" && !cookie) tokenStore.forget();
       throw error;
     }
     if (!response.ok) {
       const error = await failure(response);
-      if (error.kind === "unauthorized") tokenStore.forget();
+      if (error.kind === "unauthorized" && !cookie) tokenStore.forget();
       throw error;
     }
     try { return await response.json(); }
@@ -158,6 +161,25 @@ export function createClient({ fetch, tokenStore }) {
   }
 
   return {
+    initialize() {
+      if (session) return session;
+      session = (async () => {
+        let response;
+        try {
+          response = await fetch("/ui/session", { headers: { Accept: "application/json" }, credentials: "same-origin", referrerPolicy: "no-referrer" });
+        } catch {
+          throw new ApiError("network", 0, "", "network failure");
+        }
+        if (response.status === 404) return false;
+        if (!response.ok) throw await failure(response);
+        const body = await response.json();
+        if (body?.mode !== "cookie") throw new ApiError("other", response.status, "Session unavailable", "The service returned an unknown authentication mode.");
+        cookie = true;
+        return true;
+      })();
+      session.catch(() => { session = null; });
+      return session;
+    },
     async verify(token) {
       const catalogue = await request("catalogue", {}, token);
       if (!tokenStore.set(token)) throw new ApiError("storage", 0, "", "session storage is unavailable");
@@ -165,7 +187,7 @@ export function createClient({ fetch, tokenStore }) {
       return catalogue;
     },
     catalogue() {
-      const token = tokenStore.get();
+      const token = cookie ? "" : tokenStore.get();
       if (held && held.token === token) return held.answer;
       const mine = { token, answer: request("catalogue", {}, token) };
       held = mine;
@@ -175,38 +197,38 @@ export function createClient({ fetch, tokenStore }) {
       return mine.answer;
     },
     processes({ count = 50, cursor, prefix } = {}) {
-      return request("processes", { count, continue: cursor, prefix }, tokenStore.get());
+      return request("processes", { count, continue: cursor, prefix }, cookie ? "" : tokenStore.get());
     },
     process(id) {
-      return request(`processes/${encodeURIComponent(id)}`, {}, tokenStore.get());
+      return request(`processes/${encodeURIComponent(id)}`, {}, cookie ? "" : tokenStore.get());
     },
     runs({ count = 20, cursor, process, status, from, to } = {}) {
-      return request("runs", { count, continue: cursor, process, status, from, to }, tokenStore.get());
+      return request("runs", { count, continue: cursor, process, status, from, to }, cookie ? "" : tokenStore.get());
     },
     run(runId) {
-      return request(`runs/${encodeURIComponent(runId)}`, {}, tokenStore.get());
+      return request(`runs/${encodeURIComponent(runId)}`, {}, cookie ? "" : tokenStore.get());
     },
     loops({ count = 50, cursor } = {}) {
-      return request("loops", { count, continue: cursor }, tokenStore.get());
+      return request("loops", { count, continue: cursor }, cookie ? "" : tokenStore.get());
     },
     loop(id) {
-      return request(`loops/${encodeURIComponent(id)}`, {}, tokenStore.get());
+      return request(`loops/${encodeURIComponent(id)}`, {}, cookie ? "" : tokenStore.get());
     },
     createLoop({ name, description, adopt, blueprint, note }) {
-      return request("loops", {}, tokenStore.get(), { method: "POST", body: { name, description, ...(blueprint ? { blueprint } : { adopt }), note } });
+      return request("loops", {}, cookie ? "" : tokenStore.get(), { method: "POST", body: { name, description, ...(blueprint ? { blueprint } : { adopt }), note } });
     },
     startRun(processId, argumentsValue) {
-      return request("runs", {}, tokenStore.get(), { method: "POST", body: { processId: Number(processId), arguments: argumentsValue }, execution: true });
+      return request("runs", {}, cookie ? "" : tokenStore.get(), { method: "POST", body: { processId: Number(processId), arguments: argumentsValue }, execution: true });
     },
     setCurrent(id, { revisionId, baseRevision }) {
-      return request(`loops/${encodeURIComponent(id)}/current`, {}, tokenStore.get(), { method: "PUT", body: { revisionId, baseRevision } });
+      return request(`loops/${encodeURIComponent(id)}/current`, {}, cookie ? "" : tokenStore.get(), { method: "PUT", body: { revisionId, baseRevision } });
     },
     validate(blueprint) {
-      return request("validate", {}, tokenStore.get(), { method: "POST", body: blueprint });
+      return request("validate", {}, cookie ? "" : tokenStore.get(), { method: "POST", body: blueprint });
     },
     publish(id, { baseRevision, blueprint, note }) {
       const body = note ? { baseRevision, blueprint, note } : { baseRevision, blueprint };
-      return request(`loops/${encodeURIComponent(id)}/revisions`, {}, tokenStore.get(), { method: "POST", body });
+      return request(`loops/${encodeURIComponent(id)}/revisions`, {}, cookie ? "" : tokenStore.get(), { method: "POST", body });
     },
   };
 }

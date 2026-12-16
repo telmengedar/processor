@@ -1,0 +1,5 @@
+services:
+  ollama:
+    profiles: [managed-model]
+  model-ready:
+    depends_on: !reset {}

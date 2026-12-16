@@ -2,7 +2,13 @@
 .gitattributes
 .gitignore
 .claude
+.codex
+.env
+.env.*
+**/*.pem
+**/*.key
 docs
-scripts
+scripts/*
+!scripts/package_workflow_runtime.py
 *.md
 cmd/uifixtures

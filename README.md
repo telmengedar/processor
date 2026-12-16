@@ -3,6 +3,125 @@
 Processor runs memory-backed turns and explicitly authored graph workflows against a DiVoid graph.
 The original memory-harness direction is in `VISION.md`; current workflow contracts live in DiVoid.
 
+## Portable setup
+
+Processor integrates DiVoid's
+replay-safe `ensure-key` CLI from public source pin
+`465c9d4d8cc85351f965f300060ea42b3b7f4699` (DiVoid task **#42847**, Processor **#42843**).
+The wrapper supplies the persisted application key through a private file and verifies the returned
+principal receipt before starting DiVoid. Authentication stays enabled; the application principal
+has read/write permissions. Never use `create-admin` as an automatic retry workaround.
+Isolated Linux AMD64 qualification covers ordinary directory and public-source builds, real
+PostgreSQL and DiVoid with local embeddings, and a supplied fake OpenAI endpoint. Browser authoring,
+publication, explicit execution and durable record readback passed. Restart, full recreation and
+stop/remove/start cycles preserved private identity, definitions and records; read-only projected
+state also passed. These checks cover the application and packaging at `affceba942b49ebec12c5f81269ca7d9708bb9d0`.
+Default Ollama/Qwen download, real generation and inference quality, ARM runtime and production
+operation remain unverified.
+
+Start the stack with:
+
+```sh
+docker compose up --build --wait
+```
+
+Then open `http://localhost:8080/ui/`. Setup mode establishes an HttpOnly, SameSite=Strict browser
+session on the configured loopback origin, so the UI needs no token copy. Ordinary deployments keep
+their existing Bearer authentication. Setup rejects foreign Host/Origin and cross-site writes; keep
+the default loopback binding and use the exact configured origin.
+
+Use Docker Engine with BuildKit, the Compose plugin **2.24.4 or newer**, and Buildx **0.17 or newer**;
+Docker Desktop includes these client tools. The current qualification route is Compose5.8.1,
+Buildx0.39.1 and Engine29.8 on Linux AMD64. Image indexes also list other architectures; their actual
+server operation is not yet qualified. A remote engine builds/runs on its host: loopback ports and
+named volumes belong to that host. Use an SSH tunnel to reach its loopback UI; do not broaden the
+published address to reach a remote test instance.
+
+The stack builds one Processor image for every Processor setup phase and the normal service, plus
+DiVoid from immutable public source; PostgreSQL/pgvector and CPU Ollama use pinned public image
+digests. No cloud account, paid model key, Docker socket or GPU is required. First boot needs network
+access, build tools within the build images, and sufficient CPU, memory and disk for the images and
+models. The managed `qwen3:0.6b` model downloads about523MB; DiVoid's local embedding assets add
+about346MB. Both caches persist in named volumes. DiVoid's embedding download and readiness were
+verified; the Qwen download remains unverified. Full-stack sizing and inference quality remain
+unverified. Setup, health checks and opening the
+UI never call chat/generate. Workflows run only when explicitly invoked; startup creates the workflow
+root but publishes no sample workflow.
+
+The default image stamp is the honest opaque label `local-compose`. For an immutable release, build
+from a clean checkout of that exact commit with `PROCESSOR_BUILD=<full40-characterSHA>` in the
+environment. Every phase then uses that same stamped Processor image. `PROCESSOR_BUILD` remains
+required for a direct Dockerfile build.
+
+| Environment input | Compose/setup behavior |
+|---|---|
+| `PROCESSOR_PORT` | Published loopback port, default8080; also selects the default browser origin's port. |
+| `PROCESSOR_SETUP_ORIGIN` | Exact loopback browser origin, default `http://localhost:<PROCESSOR_PORT>`. |
+| `PROCESSOR_MODEL_URL`, `PROCESSOR_MODEL_ID`, `PROCESSOR_MODEL_PROTOCOL` | All absent selects `http://ollama:11434`, `qwen3:0.6b`, native `ollama`. Supply URL and ID together for an external model; absent protocol then keeps ordinary `openai-compat` behavior. Explicit empty values are invalid. |
+| `PROCESSOR_MODEL_KEY` / `PROCESSOR_MODEL_KEY_FILE` | Optional external provider credential. Keep both unset for the local default; never set an empty value. A file must be private, regular and mounted into its consumer. Value plus file is an error. |
+| `PROCESSOR_SHUTDOWN_GRACE` | Sets both service drain grace and Compose stop grace. The configuration check compares its default against `server.MinShutdownGrace`; the server refuses a shorter configured value. |
+| `PROCESSOR_SETUP_WAIT` | Bounded dependency-readiness wait, default10m, positive and at most1h. Only safe reads are retried; uncertain writes are not replayed. |
+| `Database__Type`, `Database__Host`, `Database__Port`, `Database__Instance`, `Database__User` | Default `PostgreSQL`, `database`, `5432`, `processor`, `processor`; explicit values reach the DiVoid child. |
+| `PROCESSOR_DIVOID_URL`, `PROCESSOR_DIVOID_KEY[_FILE]`, `PROCESSOR_WORKFLOW_TOKEN[_FILE]`, `PROCESSOR_WORKFLOW_ROOT` | Explicit effective runtime overrides. Graph identity/principal/root must validate; generated files are not rotated. A valid same-principal replacement key is allowed. |
+
+The remaining model sampling/profile, condense-model and runtime budget inputs in the ordinary
+configuration table are forwarded when set. Optional environment entries have no empty-string
+defaults: an unset key remains unset in the container. Generated credentials never enter Compose
+interpolation, container environment configuration or command arguments. Prefer the supported
+`*_FILE` inputs with a private read-only mount for supplied secrets; do not print resolved Compose
+configuration or container environments when supplied credentials are present. A custom mount or
+an advanced operator deployment can use a small Compose override; setup does not interpret host
+paths on a remote daemon as client files.
+
+For an external PostgreSQL instance, set the native `Database__*` values and supply its password
+through `PROCESSOR_SETUP_DB_PASSWORD_FILE` mounted privately into `prepare` (or the explicit
+`Database__Password` environment input), then use:
+
+```sh
+docker compose -f compose.yaml -f compose.external-db.yaml up --build --wait
+```
+
+That override excludes the bundled database and removes its startup dependency. The selected
+database still needs the ordinary DiVoid schema/pgvector prerequisites and matching private state;
+this setup does not adopt arbitrary existing data. The override uses Compose `!override`, requiring
+the declared minimum version. For an external model, set URL/ID and use
+`-f compose.yaml -f compose.external-model.yaml`; this excludes local Ollama and its dependency.
+The model-ready phase then skips local model download. Both overrides can be combined.
+
+Setup uses three separate private volumes: `processor-state` holds the generated application
+key/token/instance/root manifest, `database-secret` only the database password, and `divoid-state`
+the pepper, copied application identity and upstream bootstrap receipt. Prepare runs as root to
+initialise only those volumes and the read-only shared executable; graph preparation runs as65532
+with only application state writable. Processor runs as65532 with application state read-only and
+has no database password or pepper mount. PostgreSQL uses its original entrypoint to read its
+read-only password file before dropping to PostgreSQL UID999; this first-start behavior passed
+isolated qualification. DiVoid's root wrapper receives its own state, database secret and executable, and
+cannot access the workflow token.
+
+`docker compose down` stops the stack and keeps data, credentials and model caches. Recreate/up
+must reuse the same identity/root. **`docker compose down -v` deletes the instance and its data**;
+back up/restore all private state and database volumes together. Missing or mismatched state fails
+closed with a nonsecret error; setup never silently resets the database or issues a new principal.
+
+GKE and other orchestrators reuse the same image and noninteractive modes: `setup prepare`,
+`setup divoid-init`, `setup graph` and optional managed `setup model-ready` are one-shot init/Job
+phases; `setup divoid` and `setup serve` are server wrappers. External PostgreSQL needs no bundled
+service. `PROCESSOR_SETUP_DIR`, `PROCESSOR_SETUP_DATABASE_DIR`, `PROCESSOR_SETUP_DIVOID_DIR` and
+`PROCESSOR_SETUP_BIN_DIR` select mounted paths. Generate state on writable private PVCs first;
+runtime may later consume equivalent authorised Secret projections read-only by explicitly setting
+`PROCESSOR_SETUP_STATE_MODE=projected` in the consuming phase. Projected files must resolve within
+the mounted store and have mode0600; use a readable UID and matching persisted state. Ordinary
+mode continues to require regular private files. No phase writes
+Kubernetes Secrets or requires a TTY, manual admin, copied token or root-ID lookup. Infrastructure
+owns its Jobs, mounts, secret materialisation and deployment. The same replay-safe upstream bootstrap is used by these init modes. Real init/fresh-stack
+acceptance still requires runtime qualification in the chosen orchestrator.
+
+Run the packaging checks without starting services:
+
+```sh
+python3 scripts/check_compose.py
+```
+
 ## Status
 
 **Available in source.** `POST /runs` runs the established memory-backed conversation loop.
@@ -1011,8 +1130,9 @@ rather than on the named volume. `MSYS_NO_PATHCONV=1` disables that rewrite for 
 the same fix used for the same reason under "The Linux gate" below — or run the PowerShell variant
 instead, which is not subject to MSYS path conversion at all.
 
-**Neither secret goes in the image, in a layer, or in a default — both arrive at `docker run` time,
-exactly as above, and only that way.** `PROCESSOR_MODEL_KEY` is omitted deliberately, same as in the
+**Neither secret goes in the image, in a layer, or in a default. In this bare-container example,
+both arrive at `docker run` time.** Portable setup instead reads its generated private volumes.
+`PROCESSOR_MODEL_KEY` is omitted deliberately, same as in the
 bare-metal example: no credential, no spend. If your `PROCESSOR_DIVOID_URL` comes from
 `~/.claude/secrets/.divoid-online`'s `Url=` line, strip its trailing `/api` first — that line is
 shaped for direct REST calls and the boot check above rejects it verbatim for the reason given
@@ -1063,26 +1183,18 @@ for the first time. The one-line fix above works either way (freshly created or 
 does not depend on that seeding behaviour at all, so it is the one command worth remembering; the
 seeding is a bonus for a clean start, not the mechanism to rely on.
 
-**The stop timeout must not contradict the drain grace above, and this file already restates that
-number more than once with nothing checking the copies agree (tracked as DiVoid #13432 — the
-Go-side mirror test that pins `shutdownGrace` covers `scripts/*.py`, not README's own prose).
-Rather than add a fourth copy here, this section reuses the one already given as a runnable example
-under "Run" two sections above, where the same 675-second figure appears in `docker stop -t 675
-<container>` —**
+**The stop timeout must cover the service's configured drain grace.** For a bare container using
+the default grace, use:
 
 ```sh
 docker stop -t 675 <container>
 ```
 
-**substituting your container's name.** There is no Dockerfile instruction that sets a default stop
-timeout — Docker has none — so every appearance of the number in this file is prose, not
-configuration — tracked together under #13432 rather than deduplicated here — including no
-`docker-compose.yml`: a compose file's own `stop_grace_period` would be a fifth, independently-editable
-copy of the same literal in a different syntax, which is the drift #13427 already named as costly.
-This repo ships no compose file for exactly that reason. A `docker stop` (or `docker compose stop`)
-issued without an explicit timeout defaults to 10 seconds and kills a run mid-write-back — the drain
-grace exists to prevent exactly that outcome, and a supervisor that does not honour it makes the
-guarantee moot regardless of what the process offers.
+Substitute your container's name and raise the timeout when raising the server grace. The Compose
+setup uses the same `PROCESSOR_SHUTDOWN_GRACE` input for `stop_grace_period` and the server; its
+packaging check guards the default against the Go minimum. There is no Dockerfile instruction for
+a default stop timeout. A bare `docker stop` without an explicit timeout can kill an in-flight run
+before it drains.
 
 ## Test
 
