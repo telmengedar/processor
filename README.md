@@ -3,16 +3,18 @@
 Processor runs memory-backed turns and explicitly authored graph workflows against a DiVoid graph.
 The original memory-harness direction is in `VISION.md`; current workflow contracts live in DiVoid.
 
-## Portable setup (integration pending)
+## Portable setup (runtime qualification pending)
 
-**This branch is not yet a working fresh-stack release.** The Compose wiring and Processor setup
-phases are being qualified. DiVoid's supported, replay-safe principal bootstrap and its final public
-source pin are still pending (DiVoid task **#42847**, Processor **#42843**). The current DiVoid source
-pin is an evidence candidate; `setup divoid` deliberately exits nonzero with a fixed pending-contract
-message. Changing that pin alone does not install the missing Processor integration. Authentication
-stays enabled. Do not use the historical `create-admin` command as an automatic retry workaround.
+**This branch is not yet a qualified fresh-stack release.** Processor integrates DiVoid's
+replay-safe `ensure-key` CLI from public source pin
+`465c9d4d8cc85351f965f300060ea42b3b7f4699` (DiVoid task **#42847**, Processor **#42843**).
+The wrapper supplies the persisted application key through a private file and verifies the returned
+principal receipt before starting DiVoid. Authentication stays enabled; the application principal
+has read/write permissions. Never use `create-admin` as an automatic retry workaround.
+Source/configuration checks and full-stack runtime qualification are separate stages; first boot,
+embedding readiness and restart persistence still require runtime evidence.
 
-The intended first-use command, after that integration is qualified, is:
+The first-use command under qualification is:
 
 ```sh
 docker compose up --build --wait
@@ -100,10 +102,13 @@ GKE and other orchestrators reuse the same image and noninteractive modes: `setu
 phases; `setup divoid` and `setup serve` are server wrappers. External PostgreSQL needs no bundled
 service. `PROCESSOR_SETUP_DIR`, `PROCESSOR_SETUP_DATABASE_DIR`, `PROCESSOR_SETUP_DIVOID_DIR` and
 `PROCESSOR_SETUP_BIN_DIR` select mounted paths. Generate state on writable private PVCs first;
-runtime may later consume equivalent authorised Secret projections read-only. No phase writes
+runtime may later consume equivalent authorised Secret projections read-only by explicitly setting
+`PROCESSOR_SETUP_STATE_MODE=projected` in the consuming phase. Projected files must resolve within
+the mounted store and have mode0600; use a readable UID and matching persisted state. Ordinary
+mode continues to require regular private files. No phase writes
 Kubernetes Secrets or requires a TTY, manual admin, copied token or root-ID lookup. Infrastructure
-owns its Jobs, mounts, secret materialisation and deployment. The upstream bootstrap dependency
-still blocks real init/fresh-stack acceptance in every orchestrator.
+owns its Jobs, mounts, secret materialisation and deployment. The same replay-safe upstream bootstrap is used by these init modes. Real init/fresh-stack
+acceptance still requires runtime qualification in the chosen orchestrator.
 
 Run the packaging checks without starting services:
 

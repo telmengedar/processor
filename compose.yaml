@@ -68,9 +68,8 @@ services:
       retries: 60
 
   divoid:
-    # Integration pending: this evidence pin predates the required owner bootstrap.
     build:
-      context: ${PROCESSOR_DIVOID_SOURCE-https://github.com/telmengedar/DiVoid.git#3255638fa4a3a47fed22c157340294b87d9f019d}
+      context: ${PROCESSOR_DIVOID_SOURCE-https://github.com/telmengedar/DiVoid.git#465c9d4d8cc85351f965f300060ea42b3b7f4699}
     user: "0:0"
     entrypoint: [/processor-runtime/processor]
     command: [setup, divoid]

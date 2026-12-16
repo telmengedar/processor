@@ -69,6 +69,14 @@ def minimum_grace():
 def main():
     services = config()
     app = services["processor"]
+    owner_source = "https://github.com/telmengedar/DiVoid.git#465c9d4d8cc85351f965f300060ea42b3b7f4699"
+    assert services["divoid"]["build"]["context"] == owner_source, "Unqualified default DiVoid source"
+    assert services["divoid"]["entrypoint"] == ["/processor-runtime/processor"]
+    assert services["divoid"]["command"] == ["setup", "divoid"]
+    assert services["divoid"]["environment"]["Auth__Enabled"] == "true"
+    ignore = (ROOT / ".dockerignore").read_text().splitlines()
+    assert ".codex" in ignore and "scripts/*" in ignore
+    assert "!scripts/package_workflow_runtime.py" in ignore
     phases = ("prepare", "graph-ready", "model-ready", "processor")
     assert len({services[name]["image"] for name in phases}) == 1, "Processor phases use different images"
     assert all(services[name]["build"]["args"]["PROCESSOR_BUILD"] == "local-compose" for name in phases)
@@ -129,7 +137,7 @@ def main():
     empty = config(overrides={"PROCESSOR_MODEL_KEY": "", "Database__Host": ""})
     assert empty["processor"]["environment"]["PROCESSOR_MODEL_KEY"] == ""
     assert empty["divoid"]["environment"]["Database__Host"] == ""
-    print("Compose packaging contracts: PASS (default, external services, explicit-empty preservation, Go minimum grace)")
+    print("Compose packaging contracts: PASS (default, external services, explicit-empty preservation, Go minimum grace, qualified DiVoid pin, directory context)")
 
 
 if __name__ == "__main__":
