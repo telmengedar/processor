@@ -3,18 +3,23 @@
 Processor runs memory-backed turns and explicitly authored graph workflows against a DiVoid graph.
 The original memory-harness direction is in `VISION.md`; current workflow contracts live in DiVoid.
 
-## Portable setup (runtime qualification pending)
+## Portable setup
 
-**This branch is not yet a qualified fresh-stack release.** Processor integrates DiVoid's
+Processor integrates DiVoid's
 replay-safe `ensure-key` CLI from public source pin
 `465c9d4d8cc85351f965f300060ea42b3b7f4699` (DiVoid task **#42847**, Processor **#42843**).
 The wrapper supplies the persisted application key through a private file and verifies the returned
 principal receipt before starting DiVoid. Authentication stays enabled; the application principal
 has read/write permissions. Never use `create-admin` as an automatic retry workaround.
-Source/configuration checks and full-stack runtime qualification are separate stages; first boot,
-embedding readiness and restart persistence still require runtime evidence.
+Isolated Linux AMD64 qualification covers ordinary directory and public-source builds, real
+PostgreSQL and DiVoid with local embeddings, and a supplied fake OpenAI endpoint. Browser authoring,
+publication, explicit execution and durable record readback passed. Restart, full recreation and
+stop/remove/start cycles preserved private identity, definitions and records; read-only projected
+state also passed. These checks cover the application and packaging at `affceba942b49ebec12c5f81269ca7d9708bb9d0`.
+Default Ollama/Qwen download, real generation and inference quality, ARM runtime and production
+operation remain unverified.
 
-The first-use command under qualification is:
+Start the stack with:
 
 ```sh
 docker compose up --build --wait
@@ -37,8 +42,9 @@ DiVoid from immutable public source; PostgreSQL/pgvector and CPU Ollama use pinn
 digests. No cloud account, paid model key, Docker socket or GPU is required. First boot needs network
 access, build tools within the build images, and sufficient CPU, memory and disk for the images and
 models. The managed `qwen3:0.6b` model downloads about523MB; DiVoid's local embedding assets add
-about346MB. Both caches persist in named volumes. Download metadata is qualified; full-stack sizing,
-successful downloads and inference quality remain unverified. Setup, health checks and opening the
+about346MB. Both caches persist in named volumes. DiVoid's embedding download and readiness were
+verified; the Qwen download remains unverified. Full-stack sizing and inference quality remain
+unverified. Setup, health checks and opening the
 UI never call chat/generate. Workflows run only when explicitly invoked; startup creates the workflow
 root but publishes no sample workflow.
 
@@ -88,8 +94,8 @@ the pepper, copied application identity and upstream bootstrap receipt. Prepare 
 initialise only those volumes and the read-only shared executable; graph preparation runs as65532
 with only application state writable. Processor runs as65532 with application state read-only and
 has no database password or pepper mount. PostgreSQL uses its original entrypoint to read its
-password file before dropping privilege; that first-start behavior still requires runtime
-qualification. DiVoid's root wrapper receives its own state, database secret and executable, and
+read-only password file before dropping to PostgreSQL UID999; this first-start behavior passed
+isolated qualification. DiVoid's root wrapper receives its own state, database secret and executable, and
 cannot access the workflow token.
 
 `docker compose down` stops the stack and keeps data, credentials and model caches. Recreate/up
