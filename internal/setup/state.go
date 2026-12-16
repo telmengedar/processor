@@ -32,7 +32,6 @@ func fingerprint(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeTo
 
 var ErrState = errors.New("setup state unavailable or conflicting; restore the matching private state and database")
 var ErrBusy = errors.New("setup busy; another initializer holds the private store")
-var ErrUpstream = errors.New("qualified DiVoid bootstrap contract is not installed")
 
 // State contains only nonsecret committed identities. Credentials live in separate private files.
 type State struct {
@@ -57,6 +56,9 @@ func (s Store) read(name string) ([]byte, error) {
 	}
 	defer root.Close()
 	info, err := root.Lstat(name)
+	if setting("PROCESSOR_SETUP_STATE_MODE", "") == "projected" {
+		info, err = root.Stat(name)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +81,6 @@ func (s Store) read(name string) ([]byte, error) {
 	return b, nil
 }
 
-// write atomically commits one private file and synchronizes its parent directory.
 func (s Store) write(name string, b []byte) error {
 	if err := os.MkdirAll(s.Dir, 0700); err != nil {
 		return ErrState
@@ -237,7 +238,6 @@ func (s Store) prepareLocked(build, binDir string) error {
 	if !errors.Is(readErr, os.ErrNotExist) {
 		return ErrState
 	}
-	// The durable seed precedes all external writes. It also distinguishes a new volume from incomplete recovery.
 	var seed string
 	b, err := s.read("instance")
 	if err == nil {
@@ -279,6 +279,9 @@ func (s Store) prepareLocked(build, binDir string) error {
 		}
 		if !present {
 			value = newSecret()
+			if name == "divoid-key" {
+				value = newDiVoidKey()
+			}
 		}
 		if s.write(name, []byte(value)) != nil {
 			return ErrState

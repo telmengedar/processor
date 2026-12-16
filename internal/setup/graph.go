@@ -28,10 +28,8 @@ type BootstrapReceipt struct {
 }
 type EnsurePrincipal func(context.Context, BootstrapInput) (BootstrapReceipt, error)
 
-// OwnerBootstrap is filled only after the DiVoid owner qualifies its idempotent supplied-key contract.
-var OwnerBootstrap EnsurePrincipal = func(context.Context, BootstrapInput) (BootstrapReceipt, error) {
-	return BootstrapReceipt{}, ErrUpstream
-}
+// OwnerBootstrap reconciles the supplied private key with the qualified owner CLI.
+var OwnerBootstrap EnsurePrincipal = ensureOwnerPrincipal
 
 type Node struct {
 	ID    int64  `json:"id"`
@@ -82,14 +80,11 @@ func (s Store) Reconcile(ctx context.Context, g Graph, origin string) (State, er
 	state.Principal = principal
 	name := rootName(state)
 	if state.Root > 0 {
-		if value, present := os.LookupEnv("PROCESSOR_WORKFLOW_ROOT"); present && value != strconv.FormatInt(state.Root, 10) {
-			return State{}, ErrState
-		}
 		node, e := g.Read(ctx, state.Root)
 		if e != nil || !matchesRoot(node, state, principal) {
 			return State{}, ErrState
 		}
-		return state, nil
+		return selectedRoot(ctx, g, state)
 	}
 	if value, present := os.LookupEnv("PROCESSOR_WORKFLOW_ROOT"); present {
 		id, e := strconv.ParseInt(value, 10, 64)

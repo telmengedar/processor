@@ -75,8 +75,7 @@ func (a *api) authorised(r *http.Request) bool {
 	return strings.HasPrefix(header, "Bearer ") && subtle.ConstantTimeCompare(given[:], a.digest[:]) == 1
 }
 
-// WithTrustedAuth installs a startup-only trusted request proof before the handler is served.
-// Route response writing remains exclusively in serve.
+// WithTrustedAuth installs a startup-only trusted request proof.
 func WithTrustedAuth(next http.Handler, proof func(*http.Request) bool) http.Handler {
 	if r, ok := next.(*routes); ok {
 		r.owner.trusted = proof

@@ -10,7 +10,6 @@ import (
 
 var ErrNotReady = errors.New("setup dependency is not ready")
 
-// waitRead repeats only non-mutating readiness observations; identity, auth and parsing failures are terminal.
 func waitRead(parent context.Context, read func(context.Context) error) error {
 	bound, e := time.ParseDuration(setting("PROCESSOR_SETUP_WAIT", "10m"))
 	if e != nil || bound <= 0 || bound > time.Hour {
@@ -133,7 +132,6 @@ func loadReceipt(s Store) (BootstrapReceipt, error) {
 }
 func isAbsent(e error) bool { return errors.Is(e, os.ErrNotExist) }
 
-// diVoidEnvironment is inherited only by the owner CLI/host. It is never printed or placed in argv.
 func (v Stores) diVoidEnvironment() ([]string, error) {
 	password, e := v.Database.secret("db-password")
 	if e != nil {

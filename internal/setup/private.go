@@ -144,7 +144,6 @@ func (v Stores) Prepare(ctx context.Context, build, binDir string) error {
 			return ErrState
 		}
 	}
-	// New mounts are private to root for database/DiVoid. Application paths alone are delegated to65532.
 	if os.Geteuid() == 0 {
 		for _, s := range []Store{v.Database, v.DiVoid} {
 			if os.Chown(s.Dir, 0, 0) != nil {
@@ -167,7 +166,6 @@ func (v Stores) Prepare(ctx context.Context, build, binDir string) error {
 	return v.Processor.prepareOwnership()
 }
 
-// privateState reads only the two root-only volumes; it never requires the application store.
 func (v Stores) privateState() (privateSeed, error) {
 	var state privateSeed
 	b, e := v.DiVoid.read("private.json")

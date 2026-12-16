@@ -58,7 +58,6 @@ func (a *LocalAuth) Wrap(next http.Handler) http.Handler {
 			http.Error(w, "setup origin refused", http.StatusForbidden)
 			return
 		}
-		// An explicitly supplied credential never falls back to the browser session.
 		bearer := false
 		if _, present := r.Header["Authorization"]; present {
 			sum := sha256.Sum256([]byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))

@@ -63,7 +63,6 @@ func ensureModel(ctx context.Context, client *http.Client, target, model, digest
 		}
 		return nil
 	}
-	// Only the explicit download is mutating. Never retry a pull after an uncertain result.
 	client.Timeout = 20 * time.Minute
 	body, _ := json.Marshal(map[string]any{"model": model, "stream": false})
 	req, e := http.NewRequestWithContext(ctx, "POST", target+"/api/pull", strings.NewReader(string(body)))

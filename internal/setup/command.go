@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -49,6 +50,13 @@ func resolveSecret(key string) (string, bool, error) {
 	if file == "" {
 		return "", false, ErrState
 	}
+	if setting("PROCESSOR_SETUP_STATE_MODE", "") == "projected" {
+		b, e := (Store{Dir: filepath.Dir(file)}).read(filepath.Base(file))
+		if e != nil || len(b) == 0 {
+			return "", false, ErrState
+		}
+		return string(b), true, nil
+	}
 	info, e := os.Lstat(file)
 	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 		return "", false, ErrState
@@ -69,8 +77,6 @@ func resolveSecret(key string) (string, bool, error) {
 	return string(b), true, nil
 }
 
-// selected uses an explicit credential without rotating the durable generated default.
-// Graph identity is verified separately before any selected Graph credential is used.
 func (s Store) selected(key, name string) (string, error) {
 	value, present, e := resolveSecret(key)
 	if e != nil {
@@ -107,10 +113,11 @@ func (s Store) runtime(ctx context.Context) (State, map[string]string, error) {
 	if e != nil || !matchesRoot(n, state, principal) {
 		return State{}, nil, ErrState
 	}
-	root := strconv.FormatInt(state.Root, 10)
-	if supplied, present := os.LookupEnv("PROCESSOR_WORKFLOW_ROOT"); present && supplied != root {
-		return State{}, nil, ErrState
+	state, e = selectedRoot(ctx, g, state)
+	if e != nil {
+		return State{}, nil, e
 	}
+	root := strconv.FormatInt(state.Root, 10)
 	env := map[string]string{"PROCESSOR_DIVOID_URL": origin, "PROCESSOR_DIVOID_KEY": key, "PROCESSOR_WORKFLOW_TOKEN": token, "PROCESSOR_WORKFLOW_ROOT": root}
 	modelKey, present, e := resolveSecret("PROCESSOR_MODEL_KEY")
 	if e != nil {
@@ -197,11 +204,7 @@ func Run(ctx context.Context, args []string, build string, in io.Reader, out io.
 		return 2
 	}
 	if err != nil {
-		if err == ErrUpstream {
-			fmt.Fprintln(out, "setup blocked: qualified DiVoid bootstrap contract pending")
-		} else {
-			fmt.Fprintln(out, "setup refused: restore matching private state and database or inspect dependency readiness")
-		}
+		fmt.Fprintln(out, "setup refused: restore matching private state and database or inspect dependency readiness")
 		return 1
 	}
 	fmt.Fprintln(out, "setup complete")

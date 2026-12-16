@@ -265,8 +265,8 @@ func TestSetupFailuresNeverPrintCredentials(t *testing.T) {
 	storeEnv(t, v)
 	var output bytes.Buffer
 	code := Run(context.Background(), []string{"divoid"}, "test", nil, &output, nil)
-	if code != 1 || !strings.Contains(output.String(), "contract pending") {
-		t.Fatal("upstream hook not explicit")
+	if code != 1 || !strings.Contains(output.String(), "setup refused") {
+		t.Fatal("bootstrap failure not contained")
 	}
 	for _, name := range secretNames {
 		key, _ := s.secret(name)
