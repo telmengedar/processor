@@ -168,7 +168,6 @@ func (m *countedModel) Complete(ctx context.Context, r completion.Request) (comp
 	return v, e
 }
 
-// Selecting the already configured identity must not perform eager metadata I/O.
 func (m *countedModel) SelectModel(_ context.Context, id string) (completion.Model, error) {
 	if id != approvedModel {
 		return nil, completion.ErrInvalidModel
@@ -223,7 +222,6 @@ func execute(ctx context.Context, o options, request process.Request, graph nati
 	r.EdgesRemoved = g.edgesRemoved
 	r.Affected = g.affected
 	r.ReceiptStatuses = g.statuses
-	// Numeric IDs only; bound output independently of authored plans.
 	for id := range g.resolved {
 		if len(r.ResolvedIDs) < 256 {
 			r.ResolvedIDs = append(r.ResolvedIDs, id)

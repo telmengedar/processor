@@ -1,6 +1,5 @@
 package main
 
-// receipt is deliberately independent of native Response and domain Output.
 type receipt struct {
 	Reads                       int            `json:"reads"`
 	ReadBytes                   int            `json:"readBytes"`

@@ -1,4 +1,3 @@
-// process-run-private executes one pinned native request without history orchestration.
 package main
 
 import (
@@ -117,8 +116,6 @@ func readRequest(in io.Reader, id int64) (process.Request, bool) {
 	return r, ok && r.ProcessID == id && r.Process == "" && r.Model == nil
 }
 
-// A blocked pipe cannot extend the approved outer deadline. The one-shot
-// process exits after this returns; no background reader survives invocation.
 func readRequestContext(ctx context.Context, in io.Reader, id int64) (process.Request, bool) {
 	type result struct {
 		request process.Request

@@ -16,8 +16,6 @@ import (
 	"github.com/telmengedar/processor/internal/process"
 )
 
-// Every unexpected method is an error: a recorder/history allocation cannot hide
-// behind the ordinary native reads in this end-to-end command fixture.
 func TestCommandNativeClientNoHistory(t *testing.T) {
 	g, o := fixture(t)
 	reads := 0
@@ -50,7 +48,6 @@ func TestCommandNativeClientNoHistory(t *testing.T) {
 	t.Setenv("PROCESSOR_MODEL_PROTOCOL", "ollama")
 	t.Setenv("PROCESSOR_MODEL_URL", srv.URL)
 	t.Setenv("PROCESSOR_MODEL_ID", approvedModel)
-	// Inherited capture selector is deliberately invalid; helper must never open it.
 	t.Setenv("PROCESSOR_CONTROL_CAPTURE_MANIFEST", "/does-not-exist/private-capture")
 	var out bytes.Buffer
 	args := []string{"--process-id", "1", "--process-sha256", o.processHash, "--memory-root-id", "3", "--memory-root-sha256", o.rootHash, "--deadline", "1s", "--max-model-calls", "1"}
@@ -65,7 +62,6 @@ func TestCommandNativeClientNoHistory(t *testing.T) {
 	if json.Unmarshal(out.Bytes(), &r) != nil || r.Outcome != "completed" || r.Attempts != 0 {
 		t.Fatal("receipt")
 	}
-	// Same exact native client can be supplied below the command boundary.
 	result := execute(context.Background(), o, process.Request{ProcessID: 1, Arguments: map[string]any{"snapshot": "PRIVATE"}}, divoid.NewClient(srv.URL, "fake", srv.Client(), nil), &fakeModel{}, boot.LimitsConfig{})
 	if result.Outcome != "completed" {
 		t.Fatal("native client path")
