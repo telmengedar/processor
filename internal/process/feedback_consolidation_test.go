@@ -353,7 +353,7 @@ func consolidationMeasure(t *testing.T, g *consolidationGraph) map[string]any {
 		}
 		data[key] = map[string]any{"ok": true, "value": GraphListResult{Nodes: rows, Count: len(rows)}}
 	}
-	script := feedbackConsolidationSource() + ` 
+	script := feedbackConsolidationSource() + `
 import sys, copy
 original=json.load(sys.stdin)
 state=p5_prepare(copy.deepcopy(original))['value']
