@@ -276,7 +276,7 @@ func TestDomainSchemaEmbeddedByteDigest(t *testing.T) {
 	body = append(body, 0)
 	body = append(body, b...)
 	expected := fmt.Sprintf("%x", sha256.Sum256(body))
-	if expected != "6c8bbbb10243f23303883532f97e03352563468d9af00d745506468d1fa298c9" {
+	if expected != "6f1a92648702336ccf8354b10a92a3ae5ba3c194c621eda7a543cf270f575920" {
 		t.Fatal("mapping bytes changed; review and freeze schema oracle")
 	}
 	if domainSchemaHash() != expected {

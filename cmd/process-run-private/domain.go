@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"github.com/telmengedar/processor/internal/process"
 	"math"
 	"math/big"
 	"strconv"
@@ -787,4 +788,54 @@ func boundDomainReceipt(r receipt) receipt {
 		r.DomainMeasurementsAvailable = false
 	}
 	return r
+}
+
+type setupScalars struct {
+	status                                                    string
+	created, updated, unchanged, added, edgesUpdated, removed int
+}
+
+func setupProjection(s *process.Snapshot, g *pinnedGraph, response process.Response, attempts int) (map[string]any, bool) {
+	if s.ID != g.o.processID || s.Hash != g.o.processHash || g.o.domainProfile != "setup-v1" || !validDomainBinding(g.o, compiledDomainBindings) || g.applies != 1 || g.applyInvocations != 1 || g.drift || g.unknown || attempts != 0 || response.Error != nil || response.Status != "completed" || len(response.Output) != 1 || response.Output["receipt"] == nil || len(response.Trace) != 3 || g.setup == nil {
+		return nil, false
+	}
+	ids := []int64{155581, 155583, 155584}
+	keys := []string{"setup", "setup_apply", "setup_done"}
+	kinds := []string{"code", "action", "return"}
+	for i, t := range response.Trace {
+		step, ok := s.Steps[t.StepID]
+		if !ok || t.StepID != ids[i] || t.Key != keys[i] || t.Kind != kinds[i] || step.Key != keys[i] || step.Kind != kinds[i] || t.Hash != s.Hashes[t.StepID] || t.Outcome != "completed" || t.Error != nil {
+			return nil, false
+		}
+		if i == 0 && t.StepID != s.Definition.Entry {
+			return nil, false
+		}
+		if i == 1 && (step.Tool != 155580 || s.Tools[step.Tool].Builtin != "graphApply" || len(t.Offered) != 1 || t.Offered[0] != step.Tool) {
+			return nil, false
+		}
+	}
+	last := s.Steps[155584]
+	apply := s.Steps[155583]
+	if !setupLiteralBinding(last.Output, "receipt", "transport", "receipt") || !setupLiteralBinding(apply.Exports, "receipt", "result", "value") || len(s.Definition.Outputs) != 1 || s.Definition.Outputs["receipt"].Type != "object" {
+		return nil, false
+	}
+	c := g.setup
+	if c.status != "COMPLETED" {
+		return nil, false
+	}
+	for _, n := range []int{c.created, c.updated, c.unchanged, c.added, c.edgesUpdated, c.removed} {
+		if _, valid := domainInteger(n); !valid {
+			return nil, false
+		}
+	}
+	return map[string]any{"receipt": map[string]any{"status": c.status, "nodesCreated": c.created, "nodesUpdated": c.updated, "nodesUnchanged": c.unchanged, "edgesAdded": c.added, "edgesUpdated": c.edgesUpdated, "edgesRemoved": c.removed}}, true
+}
+
+func setupLiteralBinding(value any, key, source, path string) bool {
+	object, ok := value.(map[string]any)
+	if !ok || len(object) != 1 {
+		return false
+	}
+	binding, ok := object[key].(map[string]any)
+	return ok && len(binding) == 2 && binding["source"] == source && binding["path"] == path
 }
