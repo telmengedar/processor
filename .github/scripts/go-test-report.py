@@ -26,13 +26,13 @@ def report(path):
                 if action in ("start", "run", "pause", "cont"):
                     active[key] = {k: event[k] for k in ("Package", "Test", "Action", "Time") if k in event}
                 elif action in ("pass", "fail", "skip"):
-                    active.pop(key, None)
                     elapsed = event.get("Elapsed", 0)
-                    if not isinstance(elapsed, (int, float)) or not math.isfinite(elapsed):
+                    if type(elapsed) not in (int, float) or elapsed < 0 or not math.isfinite(elapsed):
                         raise ValueError()
+                    active.pop(key, None)
                     if test and elapsed >= 1:
                         slow.append((elapsed, package, test, action))
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, OverflowError):
                 invalid += 1
     print("### Go tests taking 1 s or more (runner)\n")
     for elapsed, package, test, action in sorted(slow, reverse=True):
