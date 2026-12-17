@@ -53,7 +53,12 @@ func FeedbackObservedPython(t *testing.T) (Python, func() []FeedbackHookObservat
 }
 
 func FeedbackBudgetProbe(t *testing.T, input map[string]any) map[string]int {
+	return FeedbackBudgetProber(t)(input)
+}
+
+func FeedbackBudgetProber(t *testing.T) func(map[string]any) map[string]int {
 	t.Helper()
+	python := sandboxPython(t)
 	b := FeedbackStructuralFixture()
 	var source string
 	for _, node := range b.Nodes {
@@ -65,19 +70,23 @@ func FeedbackBudgetProbe(t *testing.T, input map[string]any) map[string]int {
 		t.Fatal("missing judgement code")
 	}
 	source += "\ndef execute(c):\n s=c.state\n pending=[item for item in s['items'] if item['outcome']=='pending']\n for item in pending:item['inputBytes']=len(compact(extractor_input(c.snapshot,item,s)).encode())\n p=extractor_input(c.snapshot,s['items'][s['cursor']],s)\n m=native_bytes(extractor_messages(p))\n value={'H':hook_bytes(p),'M':m,'N':native_bytes(extractor_messages(p,True))-m,'F':fixed_judgement_bytes(s),'T':fixed_judgement_bytes(s)+max(0,len(pending)-1)*ANSWER_BYTES,'C':catalogue_charge(s.get('catalogue',[]))}\n c.clear()\n return {'mode':'result','value':value}"
-	reply, err := sandboxPython(t).script(context.Background(), source, "execute", input)
-	if err != nil {
-		t.Fatal(err)
+	return func(input map[string]any) map[string]int {
+		t.Helper()
+		reply, err := python.script(context.Background(), source, "execute", input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(reply.Result["value"])
+		var result map[string]int
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
 	}
-	raw, _ := json.Marshal(reply.Result["value"])
-	var result map[string]int
-	if err := json.Unmarshal(raw, &result); err != nil {
-		t.Fatal(err)
-	}
-	return result
 }
 
 func TestFeedbackOrdinaryJournalRemainsChargedAtNativeJudgement(t *testing.T) {
+	t.Parallel()
 	step := Step{Prompt: "trusted instructions"}
 	data := map[string]any{"state": map[string]any{"result": strings.Repeat("x", 6144)}}
 	input := map[string]any{"text": "synthetic"}
@@ -96,6 +105,7 @@ func TestFeedbackOrdinaryJournalRemainsChargedAtNativeJudgement(t *testing.T) {
 }
 
 func TestFeedbackSharedCodeDispatchIsCompleteAndRejectsNonliteralOperations(t *testing.T) {
+	t.Parallel()
 	b := FeedbackStructuralFixture()
 	var source string
 	steps := map[string]map[string]any{}
@@ -142,13 +152,14 @@ func TestFeedbackSharedCodeDispatchIsCompleteAndRejectsNonliteralOperations(t *t
 }
 
 func TestFeedbackAcceptedTimestampOrderingKeepsAllFractionDigits(t *testing.T) {
+	t.Parallel()
 	var source string
 	for _, node := range FeedbackStructuralFixture().Nodes {
 		if node.Symbol == "feedback_code" {
 			source = node.Body.(string)
 		}
 	}
-	source += "\ndef execute(c):\n c.clear()\n a='2026-12-17T10:00:00.123456789012345678901234567890123456789Z'\n b='2026-12-17T10:00:00.123456789012345678901234567890123456788Z'\n return {'mode':'result','value':[utc_time(a)>utc_time(b),utc_time('2026-12-17T10:00:00.100Z')==utc_time('2026-12-17T10:00:00.1Z'),latest_evidence(['first@2026-12-17T10:00:00Z','second@2026-12-17T10:00:00.0000001Z'])]}"
+	source += "\ndef execute(c):\n c.clear()\n a='2026-12-17T10:00:00.123456789012345678901234567890123456789Z'\n b='2026-12-17T10:00:00.123456789012345678901234567890123456788Z'\n return {'mode':'result','value':[utc_time(a)>utc_time(b),utc_time('2026-12-17T10:00:00.100Z')==utc_time('2026-12-17T10:00:00.1Z'),max(['2026-12-17T10:00:00Z','2026-12-17T10:00:00.0000001Z'],key=utc_time)]}"
 	reply, err := sandboxPython(t).script(context.Background(), source, "execute", map[string]any{})
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +178,7 @@ func FeedbackValidateDerivedNode(t *testing.T, node map[string]any) error {
 			source = member.Body.(string)
 		}
 	}
-	source += "\ndef execute(c):\n node=c.pop('node')\n validate_model_nodes({'plan':{'nodes':[node]}})\n c.clear()\n return {'mode':'result','value':None}"
+	source += "\ndef execute(c):\n node=c.pop('node')\n graph_node(node['type'],node['key'],node['content'],not node['skipEmbedding'])\n c.clear()\n return {'mode':'result','value':None}"
 	_, err := sandboxPython(t).script(context.Background(), source, "execute", map[string]any{"node": node})
 	return err
 }

@@ -274,6 +274,7 @@ func feedbackFields(t *testing.T, n map[string]any) map[string]any {
 	return fields
 }
 func TestFeedbackStructuralNativeFixtures(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	blueprint := process.FeedbackStructuralFixture()
 	if err := process.Validate(ctx, blueprint); err != nil {
@@ -343,13 +344,16 @@ func TestFeedbackStructuralNativeFixtures(t *testing.T) {
 				if query.Get("type") == "feedback" && (!strings.Contains(query.Get("path"), `name:"Feedback rating `) || !strings.Contains(query.Get("path"), `"Feedback override `)) {
 					t.Fatalf("I3 path %v", query)
 				}
-				if query.Get("type") == "fact" && (!strings.Contains(query.Get("path"), `[type:job|campaign|customer,name:`) || !strings.HasSuffix(query.Get("path"), `/[type:fact]`)) {
-					t.Fatalf("I4 path %v", query)
+				if query.Get("type") == "fact" && (!strings.Contains(query.Get("path"), `[type:fact,name:`) || strings.Contains(query.Get("path"), `/`)) {
+					t.Fatalf("K path %v", query)
 				}
 			}
-			wantReads := []string{"location-reference", "application", "feedback", "fact"}
+			wantReads := []string{"location-reference", "application"}
+			if call.Call != "C-prime" {
+				wantReads = append(wantReads, "feedback", "topic")
+			}
 			if call.ModelCalls > 0 {
-				wantReads = append(wantReads, "topic")
+				wantReads = append(wantReads, "fact")
 			}
 			if !reflect.DeepEqual(readTypes, wantReads) {
 				t.Fatalf("read types %v want %v", readTypes, wantReads)
@@ -401,8 +405,8 @@ func TestFeedbackStructuralNativeFixtures(t *testing.T) {
 				assertFeedbackFinalFixture(t, f, data, keys)
 			}
 			if call.Call == "D" {
-				fields := feedbackFields(t, keys["Fact Customer 90001 | demand | certificates: staplerschein"])
-				if fields["support"] != float64(2) || len(fields["evidence"].([]any)) != 2 {
+				fields := feedbackFields(t, keys["Fact Customer 90001 | demand | topic 92a638e4a28cb369"])
+				if fields["support"] != nil || len(feedbackCommittedEvidence(t, f, keys["Fact Customer 90001 | demand | topic 92a638e4a28cb369"]["name"].(string))) != 2 {
 					t.Fatal(fields)
 				}
 			}
@@ -430,7 +434,7 @@ func TestFeedbackStructuralNativeFixtures(t *testing.T) {
 
 func assertFeedbackFixtureA(t *testing.T, f *feedbackHTTP, data map[int64]map[string]any, keys map[string]map[string]any) {
 	t.Helper()
-	names := []string{"Customer 90001 — Beispiel Personal GmbH", "Campaign 90011 — Lager Süd", "Job 900101 — Lagermitarbeiter Staplerfahrer (m/w/d)", "Job category 17 — SupplyChain / Logistics", "Seniority 1 — Junior", "Location de / bayern / gersthofen — Gersthofen (Bayern)", "Region de / bayern — Bayern", "Applicant 9000001", "Application 9000101", "Suitability band 3 — High", "Outcome 2 — Rejected", "Feedback rating 9000101", "Criterion category certificates", "Criterion category location", "Topic certificates: staplerschein", "Topic location: pendeldistanz", "Fact Customer 90001 | demand | certificates: staplerschein", "Fact Job 900101 | demand | location: pendeldistanz"}
+	names := []string{"Customer 90001 — Beispiel Personal GmbH", "Campaign 90011 — Lager Süd", "Job 900101 — Lagermitarbeiter Staplerfahrer (m/w/d)", "Job category 17 — SupplyChain / Logistics", "Seniority 1 — Junior", "Location de / bayern / gersthofen — Gersthofen (Bayern)", "Region de / bayern — Bayern", "Applicant 9000001", "Application 9000101", "Suitability band 3 — High", "Outcome 2 — Rejected", "Feedback rating 9000101", "Criterion category certificates", "Criterion category location", "Topic certificates: staplerschein", "Topic location: pendeldistanz", "Fact Customer 90001 | demand | topic 92a638e4a28cb369", "Fact Job 900101 | demand | topic 5b33cc8223c4d37c"}
 	byName := map[string]int64{}
 	for id, n := range data {
 		byName[n["name"].(string)] = id
@@ -461,18 +465,19 @@ func assertFeedbackFixtureA(t *testing.T, f *feedbackHTTP, data map[int64]map[st
 		t.Fatalf("edge set actual=%v expected=%v", actual, expected)
 	}
 	statements := map[string]string{
-		"Fact Customer 90001 | demand | certificates: staplerschein": "Beispiel Personal GmbH verlangt für alle Lagerjobs zwingend einen gültigen Staplerschein.",
-		"Fact Job 900101 | demand | location: pendeldistanz":         "Für den Job „Lagermitarbeiter Staplerfahrer (m/w/d)\" bei Beispiel Personal GmbH darf die Anfahrt höchstens 30 km betragen, weil im Schichtbetrieb gearbeitet wird.",
+		"Fact Customer 90001 | demand | topic 92a638e4a28cb369": "Beispiel Personal GmbH verlangt für alle Lagerjobs zwingend einen gültigen Staplerschein.",
+		"Fact Job 900101 | demand | topic 5b33cc8223c4d37c":     "Für den Job „Lagermitarbeiter Staplerfahrer (m/w/d)\" bei Beispiel Personal GmbH darf die Anfahrt höchstens 30 km betragen, weil im Schichtbetrieb gearbeitet wird.",
 	}
 	for key, statement := range statements {
 		fields := feedbackFields(t, keys[key])
-		if fields["statement"] != statement || fields["support"] != float64(1) || !reflect.DeepEqual(fields["evidence"], []any{"Feedback rating 9000101@2026-12-10T08:15:00Z"}) {
+		if strings.TrimSpace(strings.Split(keys[key]["content"].(string), "\nFields\n")[0]) != statement || fields["support"] != nil || !reflect.DeepEqual(feedbackCommittedEvidence(t, f, key), []any{"Feedback rating 9000101@2026-12-10T08:15:00Z"}) {
 			t.Fatal(fields)
 		}
 	}
 }
 
 func TestFeedbackPublicationSharesOnlyPinnedMemoryRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := &feedbackHTTP{nodes: map[int64]map[string]any{}, edges: map[[2]int64]process.Edge{}}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
@@ -568,6 +573,7 @@ func TestFeedbackPublicationSharesOnlyPinnedMemoryRoot(t *testing.T) {
 }
 
 func TestFeedbackFixtureExportPreservesPinnedSharedRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	g, p := authored(t, process.FeedbackStructuralFixture())
 	snapshot, err := process.Load(ctx, g, process.Request{ProcessID: p.ProcessID})
@@ -633,7 +639,7 @@ func assertFeedbackFinalFixture(t *testing.T, f *feedbackHTTP, data map[int64]ma
 	actual := []string{}
 	embedded := map[string]bool{"customer": true, "job": true, "feedback": true, "fact": true, "topic": true}
 	required := map[string][]string{
-		"customer": {"customerId", "name"}, "campaign": {"campaignId", "name", "customerId"}, "job": {"jobId", "title", "language", "mgoCategory", "seniority", "expertise", "latitude", "longitude", "city", "state", "country", "postalCode", "targetProfileFingerprint", "targetProfileCounts"}, "job-category": {"value", "label"}, "seniority": {"value", "label"}, "location": {"country", "state", "city"}, "region": {"country", "state"}, "applicant": {"applicantId"}, "application": {"applicationId", "created", "snapshotAt"}, "suitability-band": {"value", "label"}, "outcome": {"value", "label"}, "feedback": {"kind", "rating", "text", "derivedFingerprint", "extractionVersion", "factOutcome", "evidenceAt"}, "criterion-category": {"name", "description"}, "topic": {"category", "subject"}, "fact": {"statement", "polarity", "scope", "category", "topic", "support", "evidence", "evidenceListed", "latestEvidenceAt", "extractionVersion"},
+		"customer": {"customerId", "name"}, "campaign": {"campaignId", "name", "customerId"}, "job": {"jobId", "title", "language", "mgoCategory", "seniority", "expertise", "latitude", "longitude", "city", "state", "country", "postalCode", "targetProfileFingerprint", "targetProfileCounts"}, "job-category": {"value", "label"}, "seniority": {"value", "label"}, "location": {"country", "state", "city"}, "region": {"country", "state"}, "applicant": {"applicantId"}, "application": {"applicationId", "created", "snapshotAt"}, "suitability-band": {"value", "label"}, "outcome": {"value", "label"}, "feedback": {"kind", "rating", "text", "derivedFingerprint", "extractionVersion", "factOutcome", "evidenceAt", "jobId", "campaignId", "customerId", "derivations", "pending"}, "criterion-category": {"name", "description"}, "topic": {"category", "subject"}, "fact": {"polarity", "scope", "category", "topic", "extractionVersion"},
 	}
 	for _, n := range data {
 		names = append(names, n["name"].(string))
@@ -680,11 +686,11 @@ func assertFeedbackFinalFixture(t *testing.T, f *feedbackHTTP, data map[int64]ma
 	for key, n := range keys {
 		if n["type"] == "fact" {
 			fields := feedbackFields(t, n)
-			evidence := fields["evidence"].([]any)
-			if fields["statement"] != expected.Statements[key] {
+			evidence := feedbackCommittedEvidence(t, f, key)
+			if strings.TrimSpace(strings.Split(n["content"].(string), "\nFields\n")[0]) != expected.Statements[key] {
 				t.Fatalf("stored statement %s: got=%q want=%q", key, fields["statement"], expected.Statements[key])
 			}
-			if fields["support"] != float64(len(evidence)) || len(evidence) != evidenceJobs[key] {
+			if fields["support"] != nil || len(evidence) != evidenceJobs[key] {
 				t.Fatalf("support disagreement %s", key)
 			}
 		}
@@ -696,6 +702,7 @@ func assertFeedbackFinalFixture(t *testing.T, f *feedbackHTTP, data map[int64]ma
 }
 
 func TestFeedbackPublicationRefusesRootDriftWithoutRootWrites(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := &feedbackHTTP{nodes: map[int64]map[string]any{7: {"id": int64(7), "type": "memory-root", "name": "Feedback memory (mamgo)", "content": "Feedback memory (mamgo)"}}, edges: map[[2]int64]process.Edge{}, next: 7}
 	reads := 0
@@ -741,6 +748,7 @@ func TestFeedbackPublicationRefusesRootDriftWithoutRootWrites(t *testing.T) {
 }
 
 func TestFeedbackPublicationAmbiguousCreateKeepsReconciliationSignal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	f := &feedbackHTTP{nodes: map[int64]map[string]any{7: {"id": int64(7), "type": "memory-root", "name": "Feedback memory (mamgo)", "content": "Feedback memory (mamgo)"}}, edges: map[[2]int64]process.Edge{}, next: 7}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -768,6 +776,7 @@ func TestFeedbackPublicationAmbiguousCreateKeepsReconciliationSignal(t *testing.
 }
 
 func TestFeedbackIngestFreshRootPortableAssets(t *testing.T) {
+	t.Parallel()
 	for _, blueprint := range []process.Blueprint{process.FeedbackStructuralFixture(), process.FeedbackSetup(), process.FeedbackIngest()} {
 		if err := process.Validate(context.Background(), blueprint); err != nil {
 			t.Fatal(err)

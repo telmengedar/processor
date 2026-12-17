@@ -57,12 +57,13 @@ func feedbackGateSlack(metrics map[string]int) int {
 
 func feedbackAtGate(t *testing.T, control map[string]any, pattern string, comment bool) (map[string]any, map[string]int, string) {
 	t.Helper()
+	probe := process.FeedbackBudgetProber(t)
 	input := cloneFeedback(t, control)
 	low, high := 0, 40000
 	for low < high {
 		mid := (low + high + 1) / 2
 		feedbackSetPadding(input, strings.Repeat(pattern, mid), comment)
-		if feedbackGateSlack(process.FeedbackBudgetProbe(t, input)) >= 0 {
+		if feedbackGateSlack(probe(input)) >= 0 {
 			low = mid
 		} else {
 			high = mid - 1
@@ -70,10 +71,10 @@ func feedbackAtGate(t *testing.T, control map[string]any, pattern string, commen
 	}
 	padding := strings.Repeat(pattern, low)
 	feedbackSetPadding(input, padding, comment)
-	metrics := process.FeedbackBudgetProbe(t, input)
+	metrics := probe(input)
 	padding += strings.Repeat("x", feedbackGateSlack(metrics))
 	feedbackSetPadding(input, padding, comment)
-	metrics = process.FeedbackBudgetProbe(t, input)
+	metrics = probe(input)
 	if feedbackGateSlack(metrics) != 0 {
 		t.Fatalf("not exact gate: %v", metrics)
 	}
@@ -81,10 +82,12 @@ func feedbackAtGate(t *testing.T, control map[string]any, pattern string, commen
 }
 
 func TestFeedbackMeasuredByteGatesMatchNativeFramesAndRejectOneByteOver(t *testing.T) {
+	t.Parallel()
 	control := feedbackBudgetControl(t)
 	for _, test := range []struct{ name, pattern string }{{"ascii", "x"}, {"quote", `"`}, {"unicode", "Ä"}, {"mixed", "Ä\"\\\n"}} {
 		for _, comment := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/comment-%v", test.name, comment), func(t *testing.T) {
+				t.Parallel()
 				input, metrics, padding := feedbackAtGate(t, control, test.pattern, comment)
 				f := newExtractionFixture(t)
 				python, observations, writeObservations := process.FeedbackObservedPython(t)
@@ -188,6 +191,7 @@ func feedbackAnswerAtBytes(t *testing.T, size int) string {
 }
 
 func TestFeedbackAnswerCapAndNoteOnlyRepairThroughNativeEngine(t *testing.T) {
+	t.Parallel()
 	for _, initialBytes := range []int{6144, 6145} {
 		for _, secondFault := range []bool{false, true} {
 			if initialBytes == 6144 && secondFault {
@@ -237,6 +241,7 @@ func TestFeedbackAnswerCapAndNoteOnlyRepairThroughNativeEngine(t *testing.T) {
 }
 
 func TestFeedbackSiblingReservationIsIndependentOfEarlierAnswer(t *testing.T) {
+	t.Parallel()
 	control := newExtractionFixture(t)
 	snapshot := cloneFeedback(t, feedbackCalls(t)[0].Snapshot)
 	snapshot["feedback"].(map[string]any)["comment"] = "x"
@@ -271,6 +276,7 @@ func TestFeedbackSiblingReservationIsIndependentOfEarlierAnswer(t *testing.T) {
 }
 
 func TestFeedbackCatalogueUsesRenderedAndRetainedInclusiveHalfBound(t *testing.T) {
+	t.Parallel()
 	charge := func(pairs []map[string]any) int {
 		raw, _ := json.Marshal(pairs)
 		wire, _ := json.Marshal(string(raw))
@@ -284,6 +290,7 @@ func TestFeedbackCatalogueUsesRenderedAndRetainedInclusiveHalfBound(t *testing.T
 	}
 	for _, over := range []bool{false, true} {
 		t.Run(fmt.Sprint(over), func(t *testing.T) {
+			t.Parallel()
 			f := newExtractionFixture(t)
 			rows := []map[string]any{{"category": "skills", "subject": pairs[0]["subject"]}}
 			if over {
@@ -315,6 +322,7 @@ func TestFeedbackCatalogueUsesRenderedAndRetainedInclusiveHalfBound(t *testing.T
 }
 
 func TestFeedbackOversizedNativeAnswerAbortsBeforeAuthoredRepairAndWrite(t *testing.T) {
+	t.Parallel()
 	f := newExtractionFixture(t)
 	before := len(f.store.writes)
 	response, calls := f.run(t, feedbackCalls(t)[0].Snapshot, strings.Repeat("x", 33000))
@@ -324,6 +332,7 @@ func TestFeedbackOversizedNativeAnswerAbortsBeforeAuthoredRepairAndWrite(t *test
 }
 
 func TestFeedbackByteEstimatorMatchesNativeHTMLSeparatorsAndNumbers(t *testing.T) {
+	t.Parallel()
 	f := newExtractionFixture(t)
 	snapshot := cloneFeedback(t, feedbackCalls(t)[0].Snapshot)
 	snapshot["job"].(map[string]any)["targetProfile"].(map[string]any)["required"].(map[string]any)["skills"] = []any{"<&>\u2028\u2029\b\t\rÄ😀", 1.0, 0.0000001, 0.000001, 1e20, 1e21, 1234.5}

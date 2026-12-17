@@ -103,8 +103,8 @@
           "root": {
             "nodeRef": "data_root"
           },
-          "maxNodes": 500,
-          "resultBytes": 262144
+          "maxNodes": 5,
+          "resultBytes": 98304
         }
       }
     },
@@ -513,6 +513,14 @@
           "read": {
             "source": "result",
             "path": ""
+          },
+          "summary": {
+            "source": "transport",
+            "path": "summary"
+          },
+          "report": {
+            "source": "transport",
+            "path": "report"
           }
         }
       }
@@ -543,6 +551,18 @@
           "state": {
             "source": "local",
             "path": "state"
+          },
+          "query": {
+            "source": "local",
+            "path": "query"
+          },
+          "summary": {
+            "source": "transport",
+            "path": "summary"
+          },
+          "report": {
+            "source": "transport",
+            "path": "report"
           }
         }
       }
@@ -1038,6 +1058,10 @@
           "report": {
             "source": "transport",
             "path": "report"
+          },
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
           }
         },
         "exports": {
@@ -1094,60 +1118,12 @@
       "body": "feedback:{'mode': 'result', 'value': None}"
     },
     {
-      "symbol": "refill_reader",
-      "type": "process-tool",
-      "name": "refill_reader",
-      "body": {
-        "version": 2,
-        "name": "refill_reader",
-        "description": "Read the complete bounded supports of one exact fact.",
-        "builtin": "graphList",
-        "schema": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "graphRead": {
-          "root": {
-            "nodeRef": "data_root"
-          },
-          "maxNodes": 400,
-          "resultBytes": 1048576
-        }
-      }
-    },
-    {
-      "symbol": "refill",
+      "symbol": "unit",
       "type": "process-step",
-      "name": "refill",
+      "name": "unit",
       "body": {
         "version": 2,
-        "key": "refill",
-        "kind": "action",
-        "input": {
-          "query": {
-            "source": "transport",
-            "path": "query"
-          }
-        },
-        "exports": {
-          "state": {
-            "source": "transport",
-            "path": "state"
-          },
-          "read": {
-            "source": "result",
-            "path": ""
-          }
-        }
-      }
-    },
-    {
-      "symbol": "refill_check",
-      "type": "process-step",
-      "name": "refill_check",
-      "body": {
-        "version": 2,
-        "key": "refill_check",
+        "key": "unit",
         "kind": "code",
         "input": {
           "snapshot": {
@@ -1157,10 +1133,6 @@
           "state": {
             "source": "transport",
             "path": "state"
-          },
-          "read": {
-            "source": "transport",
-            "path": "read"
           }
         },
         "exports": {
@@ -1171,42 +1143,23 @@
           "query": {
             "source": "local",
             "path": "query"
-          }
-        }
-      }
-    },
-    {
-      "symbol": "refill_check_code",
-      "type": "process-step-code",
-      "name": "refill_check_code",
-      "body": "feedback:read_refill(c)"
-    },
-    {
-      "symbol": "refill_next",
-      "type": "process-step",
-      "name": "refill_next",
-      "body": {
-        "version": 2,
-        "key": "refill_next",
-        "kind": "code",
-        "input": {},
-        "exports": {
-          "state": {
-            "source": "transport",
-            "path": "state"
           },
-          "query": {
+          "summary": {
             "source": "transport",
-            "path": "query"
+            "path": "summary"
+          },
+          "report": {
+            "source": "transport",
+            "path": "report"
           }
         }
       }
     },
     {
-      "symbol": "refill_next_code",
+      "symbol": "unit_code",
       "type": "process-step-code",
-      "name": "refill_next_code",
-      "body": "feedback:{'mode': 'result', 'value': None}"
+      "name": "unit_code",
+      "body": "feedback:select_unit(c)"
     }
   ],
   "edges": [
@@ -1317,7 +1270,7 @@
     },
     {
       "from": "feedback_check",
-      "to": "facts",
+      "to": "items",
       "name": "next"
     },
     {
@@ -1342,7 +1295,7 @@
     },
     {
       "from": "facts_check",
-      "to": "items",
+      "to": "apply_next",
       "name": "next"
     },
     {
@@ -1536,54 +1489,24 @@
       "default": true
     },
     {
-      "from": "items",
-      "to": "refill",
-      "name": "refill"
-    },
-    {
-      "from": "refill_reader",
-      "to": "refill",
-      "role": "tool"
-    },
-    {
-      "from": "refill_check_code",
-      "to": "refill_check",
+      "from": "unit_code",
+      "to": "unit",
       "role": "code"
     },
     {
-      "from": "refill",
-      "to": "refill_check",
-      "default": true
+      "from": "apply_check",
+      "to": "unit",
+      "name": "unit"
     },
     {
-      "from": "refill_check",
-      "to": "refill_next",
-      "name": "refill"
+      "from": "unit",
+      "to": "facts",
+      "name": "facts"
     },
     {
-      "from": "refill_next_code",
-      "to": "refill_next",
-      "role": "code"
-    },
-    {
-      "from": "refill_next",
-      "to": "refill",
-      "default": true
-    },
-    {
-      "from": "refill_check",
-      "to": "topics",
-      "name": "topics"
-    },
-    {
-      "from": "refill_check",
-      "to": "plan",
-      "name": "plan"
-    },
-    {
-      "from": "refill_check",
-      "to": "read_failed",
-      "name": "stop"
+      "from": "unit",
+      "to": "apply",
+      "name": "apply"
     }
   ]
 }

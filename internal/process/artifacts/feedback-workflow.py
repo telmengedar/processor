@@ -1,7 +1,7 @@
 EXTRACT_BOUND = 32768 - 1024
 HOOK_BOUND = 65536 - 1024
 ANSWER_BYTES = 6 * 1024
-EXTRACTION_CHECKS = ['answer_bytes', 'catalogue_subject_spelling', 'closed_facts_object', 'duplicate_fact_identity', 'derived_node_bound', 'duplicate_json_key', 'empty_facts_require_reason', 'fact_enum', 'fact_fields_nonblank', 'facts_count', 'invalid_json', 'reason_nonblank', 'statement_length', 'topic_identity', 'unicode_text']
+EXTRACTION_CHECKS = ['answer_bytes', 'catalogue_subject_spelling', 'closed_facts_object', 'duplicate_fact_identity', 'derived_node_bound', 'duplicate_json_key', 'empty_facts_require_reason', 'fact_enum', 'fact_fields_nonblank', 'facts_count', 'invalid_json', 'reason_nonblank', 'statement_length', 'topic_identity', 'topic_digest_collision', 'unicode_text']
 REPAIR_CODES = [max(EXTRACTION_CHECKS, key=lambda value: (len(value), value))]
 
 
@@ -173,35 +173,56 @@ def read_result(c, stage):
         elif stage == 'application':
             rows = require_rows(reply, 'application', {'Application ' + application})
             state['existing'].extend(rows)
+            if rows:
+                stamp = parse_fields(rows[0]['content']).get('snapshotAt')
+                if stamp and utc_time(stamp) > utc_time(snapshot['snapshotAt']):
+                    state['receipt'] = {'status': 'stale', 'customerId': snapshot['customer']['customerId'], 'llmCalls': 0, 'appliedToEnd': False}
+                    c.route = 'failed'
+                    return {'mode': 'result', 'value': None}
             keys = ['Feedback ' + kind + ' ' + application for kind in ['rating', 'ats-comment', 'override']]
-            c.query = {'type': 'feedback', 'includeEdges': True, 'path': '[type:feedback,name:' + '|'.join(compact(key) for key in keys) + ']'}
+            c.query = {'type': 'feedback', 'path': '[type:feedback,name:' + '|'.join(compact(key) for key in keys) + ']'}
         elif stage == 'feedback':
             keys = {'Feedback ' + kind + ' ' + application for kind in ['rating', 'ats-comment', 'override']}
-            state['existing'].extend(require_rows(reply, 'feedback', keys))
-            scope_keys = ['Job ' + str(snapshot['job']['jobId']), 'Campaign ' + str(snapshot['campaign']['campaignId']), 'Customer ' + str(snapshot['customer']['customerId'])]
-            c.query = {'type': 'fact', 'path': '[type:job|campaign|customer,name:' + pair_values(scope_keys) + ']/[type:fact]'}
-        elif stage == 'facts':
-            rows = require_rows(reply, 'fact')
-            scopes = {'Job ' + str(snapshot['job']['jobId']), 'Campaign ' + str(snapshot['campaign']['campaignId']), 'Customer ' + str(snapshot['customer']['customerId'])}
+            rows = require_rows(reply, 'feedback', keys)
+            ids = {level + 'Id': snapshot[level][level + 'Id'] for level in ['job', 'campaign', 'customer']}
             for row in rows:
-                if key_of(row).split(' | ', 1)[0] not in {'Fact ' + scope for scope in scopes}:
-                    raise ValueError('unexpected fact scope')
-                fields = parse_fields(row['content'])
-                evidence = fields.get('evidence')
-                if not isinstance(evidence, list) or any(not isinstance(entry, str) or '@' not in entry for entry in evidence) or type(fields.get('support')) is not int or fields['support'] < len(evidence) or len(evidence) > EVIDENCE_INLINE or fields.get('evidenceListed', len(evidence)) != len(evidence) or len({entry.rsplit('@', 1)[0] for entry in evidence}) != len(evidence):
-                    raise ValueError('invalid fact evidence/support')
-                if not isinstance(fields.get('statement'), str) or not fields['statement'].strip() or fields.get('scope') not in ['job', 'campaign', 'customer'] or fields.get('polarity') not in ['demand', 'preference', 'acceptance'] or fields.get('category') not in CATEGORY_DESCRIPTIONS or not isinstance(fields.get('topic'), str):
-                    raise ValueError('invalid fact fields')
+                committed_feedback_record(row)
+                fields = parse_fields(row['content']) if row['content'] else {}
+                if fields and fields.get('kind') != key_of(row).split(' ')[1]:
+                    raise ValueError('format_mismatch: feedback kind')
+                if fields.get('textPages', 0):
+                    page_set_reference(fields['textFingerprint'], fields['textPages'])
+                if fields and any(fields[name] != value for name, value in ids.items()):
+                    raise ValueError('format_mismatch: immutable feedback ids')
             state['existing'].extend(rows)
+        elif stage == 'facts':
+            journal = state['items'][state['unitCursor']]
+            keys = {resolve_fact_reference(ref, {level + 'Id': snapshot[level][level + 'Id'] for level in ['job', 'campaign', 'customer']}) for ref in unit_references(snapshot, state, journal)}
+            rows = require_rows(reply, 'fact', keys)
+            state['keptFacts'] = []
+            for row in rows:
+                if row['content']:
+                    fact_record(row)
+                    state['keptFacts'].append(key_of(row))
+            state['writeCursor'] = 0
         elif stage == 'topics':
             rows = require_rows(reply, 'topic')
             state['catalogue'] = []
+            state['topicShells'] = []
+            registry = {}
             for row in rows:
-                fields = parse_fields(row['content'])
-                if fields.get('category') not in CATEGORY_DESCRIPTIONS or not isinstance(fields.get('subject'), str) or not normalise(fields['subject']) or key_of(row) != 'Topic ' + fields['category'] + ': ' + normalise(fields['subject']):
-                    raise ValueError('invalid catalogue row')
-                pair = {'category': fields['category'], 'subject': fields['subject']}
-                state['catalogue'].append(pair)
+                key = key_of(row)
+                digest = topic_digest(key)
+                if digest in registry and registry[digest] != key:
+                    raise ValueError('format_mismatch: topic digest collision')
+                registry[digest] = key
+                if row['content']:
+                    fields = parse_fields(row['content'])
+                    if fields.get('category') not in CATEGORY_DESCRIPTIONS or not isinstance(fields.get('subject'), str) or key != topic_identity(fields['category'], fields['subject']):
+                        raise ValueError('format_mismatch: catalogue row')
+                    state['catalogue'].append({'category': fields['category'], 'subject': fields['subject']})
+                else:
+                    state['topicShells'].append(key)
                 if catalogue_charge(state['catalogue']) > EXTRACT_BOUND // 2:
                     raise ValueError('catalogue_bound: rendered and retained catalogue exceeds half native budget')
             preflight_extractions(state, snapshot)
@@ -210,7 +231,7 @@ def read_result(c, stage):
     except (ValueError, KeyError, TypeError) as error:
         if stage == 'topics':
             state.pop('catalogue', None)
-        state['receipt'] = {'status': 'failed', 'phase': stage, 'error': str(error), 'customerId': snapshot['customer']['customerId'], 'llmCalls': 0, 'appliedToEnd': False}
+        state['receipt'] = {'status': 'failed', 'phase': stage, 'error': str(error), 'customerId': snapshot['customer']['customerId'], 'llmCalls': state.get('llmCalls', 0), 'appliedToEnd': False}
         c.route = 'failed'
     return {'mode': 'result', 'value': None}
 
@@ -256,114 +277,22 @@ def prepare_items(c):
         key = 'Feedback ' + item['kind'] + ' ' + str(snapshot['application']['applicationId'])
         present.add(key)
         fp = item_fingerprint(snapshot, item)
-        outcome = 'unchanged' if previous.get(key, {}).get('derivedFingerprint') == fp else ('pending' if item['text'] else 'no-text')
+        outcome = ('repair' if previous.get(key, {}).get('pending') else 'unchanged') if previous.get(key, {}).get('derivedFingerprint') == fp else ('pending' if item['text'] else 'no-text')
         journal = {'kind': item['kind'], 'key': key, 'fingerprint': fp, 'outcome': outcome}
+        if outcome == 'pending' and item['text']:
+            journal['measurementClass'] = 'existingFeedback' if key in previous else 'newFeedback'
         if outcome == 'no-text':
             journal['result'] = {'facts': []}
         state['items'].append(journal)
     for key, fields in previous.items():
         if key not in present:
-            state['items'].append({'key': key, 'kind': fields['kind'], 'outcome': 'removed'})
+            state['items'].append({'key': key, 'kind': key.split(' ')[1], 'outcome': 'removed'})
+    state['items'].sort(key=lambda item: ['rating', 'ats-comment', 'override'].index(item['kind']))
     try:
-        derivation_custody(state)
-        mark_refills(state)
-        if state['refills']:
-            c.query = refill_query(state)
-            c.route = 'refill'
-        else:
-            ready_items(c, snapshot)
+        preflight_writes(state, snapshot)
+        c.route = 'topics'
     except (ValueError, KeyError, TypeError) as error:
         state['receipt'] = {'status': 'failed', 'phase': 'preflight', 'error': str(error), 'llmCalls': 0, 'appliedToEnd': False}
-        c.route = 'stop'
-    return {'mode': 'result', 'value': None}
-
-
-def ready_items(c, snapshot):
-    c.state.pop('refills', None)
-    c.state.pop('refillCursor', None)
-    preflight_writes(c.state, snapshot)
-    c.route = 'topics' if any(item['outcome'] == 'pending' for item in c.state['items']) else 'plan'
-
-
-def derivation_custody(state):
-    fact_ids = {row['id']: key_of(row) for row in state['existing'] if row['type'] == 'fact'}
-    applications = {row['id'] for row in state['existing'] if row['type'] == 'application'}
-    state['priorDerivations'] = {}
-    for row in state['existing']:
-        if row['type'] != 'feedback':
-            continue
-        edges = row.pop('edges')
-        if not isinstance(edges, list) or len(edges) > 22:
-            raise ValueError('scope: feedback edge bound')
-        sources = []
-        for edge in edges:
-            if edge['linkType'] != 'Unidirectional':
-                raise ValueError('scope: feedback edge direction')
-            if edge['context'] == 'derived-from' and edge['targetId'] == row['id'] and edge['sourceId'] in fact_ids:
-                sources.append(fact_ids[edge['sourceId']])
-            elif edge['context'] == 'about' and edge['sourceId'] == row['id'] and edge['targetId'] in applications:
-                pass
-            elif edge['context'] == 'text-of' and edge['targetId'] == row['id'] and edge['sourceId'] != row['id']:
-                pass
-            else:
-                raise ValueError('scope: unrequested feedback endpoint')
-        if len(sources) > 5 or len(sources) != len(set(sources)):
-            raise ValueError('scope: feedback derivations')
-        state['priorDerivations'][key_of(row)] = sources
-
-
-def mark_refills(state):
-    changed = {item['key'] for item in state['items'] if item['outcome'] != 'unchanged'}
-    affected = {key for feedback_key in changed for key in state['priorDerivations'].get(feedback_key, [])}
-    state['refills'] = []
-    state['refillCursor'] = 0
-    for row in state['existing']:
-        if row['type'] != 'fact' or key_of(row) not in affected:
-            continue
-        fields = parse_fields(row['content'])
-        cache = {entry.rsplit('@', 1)[0] for entry in fields['evidence']}
-        for feedback_key in changed & cache:
-            if key_of(row) not in state['priorDerivations'].get(feedback_key, []):
-                raise ValueError('evidence_mismatch: cached derivation missing ' + key_of(row))
-        if fields['support'] > len(cache) and cache <= changed:
-            if fields['support'] > REFILL_MAX:
-                raise ValueError('evidence_bound: ' + key_of(row))
-            state['refills'].append(key_of(row))
-
-
-def refill_query(state):
-    key = state['refills'][state['refillCursor']]
-    return {'type': 'feedback', 'path': '[type:fact,name:' + compact(key) + ']/[type:feedback]'}
-
-
-def read_refill(c):
-    snapshot, reply = c.pop('snapshot'), c.pop('read')
-    state = c.state
-    c.query = {}
-    try:
-        key = state['refills'][state['refillCursor']]
-        row = next(row for row in state['existing'] if row['type'] == 'fact' and key_of(row) == key)
-        fields = parse_fields(row['content'])
-        rows = require_rows(reply, 'feedback')
-        if len(rows) != fields['support']:
-            raise ValueError('evidence_mismatch: ' + key)
-        entries = []
-        for feedback in rows:
-            item = parse_fields(feedback['content'])
-            utc_time(item['evidenceAt'])
-            entries.append(key_of(feedback) + '@' + item['evidenceAt'])
-        changed = {item['key'] for item in state['items'] if item['outcome'] != 'unchanged'}
-        remaining = newest_evidence([entry for entry in entries if entry.rsplit('@', 1)[0] not in changed])
-        fields.update(evidence=remaining, evidenceListed=len(remaining), latestEvidenceAt=latest_evidence(remaining))
-        row['content'] = content(row['content'].split('\nFields\n', 1)[0], fields)
-        state['refillCursor'] += 1
-        if state['refillCursor'] < len(state['refills']):
-            c.query = refill_query(state)
-            c.route = 'refill'
-        else:
-            ready_items(c, snapshot)
-    except (ValueError, TypeError, KeyError) as error:
-        state['receipt'] = {'status': 'failed', 'phase': 'evidence', 'error': str(error), 'llmCalls': 0, 'appliedToEnd': False}
         c.route = 'stop'
     return {'mode': 'result', 'value': None}
 
@@ -468,10 +397,13 @@ def check_extraction(c, repair):
             identity = (fact['category'], normalise(fact['topic']))
             if identity in catalogue and fact['topic'] != catalogue[identity]:
                 raise ValueError('catalogue_subject_spelling')
-        trial = json.loads(compact(c.state))
-        trial['items'][trial['cursor']]['result'] = validated
         try:
-            validate_model_nodes(prepared_plan(snapshot, trial))
+            registry = {}
+            for key in c.state.get('topicShells', []) + [topic_identity(row['category'], row['subject']) for row in c.state.get('catalogue', [])]:
+                registry[topic_digest(key)] = key
+            for previous in c.state['items'][:c.state['cursor']]:
+                registry = validate_model_nodes(snapshot, previous.get('result', {}).get('facts', []), registry)
+            validate_model_nodes(snapshot, validated['facts'], registry)
         except ValueError as error:
             if str(error).startswith('node_bound:'):
                 raise ValueError('derived_node_bound') from None
@@ -505,59 +437,105 @@ def prepare_judgement(c):
     return {'mode': 'continue'}
 
 
-def prepared_plan(snapshot, state):
-    actual = {item['kind']: item for item in feedback_items(snapshot)}
-    items = []
-    for journal in state['items']:
-        item = dict(actual.get(journal['kind'], {}))
-        item.update(journal)
-        items.append(item)
-    prepared = structural_plan(snapshot, items, state['existing'], state['reference'], state.get('priorDerivations', {}))
-    prepared['llmCalls'] = state['llmCalls']
-    prepared['unmappedStates'] = state.get('unmappedStates', 0)
-    return prepared
-
-
 def preflight_writes(state, snapshot):
-    preview = json.loads(compact(state))
-    for item in preview['items']:
-        if item['outcome'] == 'pending':
-            item['outcome'] = 'not-generalisable'
-            item['result'] = {'facts': []}
-    prepared = prepared_plan(snapshot, preview)
-    not_stored = {row['key'] for row in prepared['feedback'] if row.get('textStored') == 'no'}
+    bounded_ingest_plans(structure_plan(snapshot, state['existing'], state['reference']))
+    for journal in state['items']:
+        if journal['outcome'] in ['unchanged', 'repair', 'removed']:
+            continue
+        fields, pages = unit_material(snapshot, journal)
+        graph_node('feedback', journal['key'], content(journal['key'], fields))
+        if fields.get('textStored') == 'no':
+            journal['outcome'] = 'input-too-large'
+            journal['result'] = {'facts': []}
+    if INGEST_MAX_VISITS < 1024 or INGEST_MAX_DISPATCHES < 256:
+        raise ValueError('write_visit_bound: protocol worst-case exceeds authored limits')
+
+
+def extraction_measurements(items):
+    classes = {name: {outcome: 0 for outcome in ['eligible', 'facts', 'notGeneralisable', 'contractFailure', 'inputTooLarge']} for name in ['newFeedback', 'existingFeedback']}
+    outcomes = {'not-generalisable': 'notGeneralisable', 'contract-failure': 'contractFailure', 'input-too-large': 'inputTooLarge'}
+    outcomes.update({'facts:' + str(count): 'facts' for count in range(6)})
+    slots = {'rating': 'rating', 'ats-comment': 'atsComment', 'override': 'override'}
+    measurements = {'version': 1, 'complete': True, 'classes': classes, 'units': {}}
+    for item in items:
+        category = item.get('measurementClass')
+        if category is None:
+            continue
+        classes[category]['eligible'] += 1
+        outcome = outcomes.get(item['outcome'])
+        if outcome is None:
+            measurements['complete'] = False
+            continue
+        classes[category][outcome] += 1
+        measurements['units'][slots[item['kind']]] = {'class': category, 'outcome': outcome}
+    return measurements
+
+
+def ingest_summary(snapshot, state):
+    feedback = []
     for item in state['items']:
-        if item['outcome'] != 'unchanged' and item['key'] in not_stored:
-            item['outcome'] = 'input-too-large'
-            item['result'] = {'facts': []}
-    plan = prepared['plan']
-    pending = sum(item['outcome'] == 'pending' for item in state['items'])
-    rows = sum(len(plan[field]) for field in ['nodes', 'ensureEdges', 'replaceEdges', 'removeEdges', 'deleteNodes', 'markers']) + 40 * pending
-    if 40 + 12 * pending + 4 * rows > INGEST_MAX_VISITS or 6 + rows > INGEST_MAX_DISPATCHES:
-        raise ValueError('write_visit_bound: worst-case plans exceed authored limits')
-    bounded_ingest_plans(plan)
+        row = {key: value for key, value in item.items() if key in ['key', 'kind', 'outcome', 'fingerprint']}
+        if item['outcome'] not in ['unchanged', 'repair', 'removed']:
+            fields, _ = unit_material(snapshot, item)
+            row.update({name: fields[name] for name in ['textStored', 'textBytes', 'textPages'] if name in fields})
+        feedback.append(row)
+    return {'status': 'partial' if any(item['outcome'] in ['contract-failure', 'input-too-large'] for item in state['items']) else 'completed', 'customerId': snapshot['customer']['customerId'], 'llmCalls': state['llmCalls'], 'feedback': feedback, 'unmappedStates': state.get('unmappedStates', 0), 'measurements': extraction_measurements(state['items'])}
 
 
 def prepare_apply(c):
-    prepared = prepared_plan(c.pop('snapshot'), c.state)
-    c.state['writeCursor'] = 0
-    c.state['writeCount'] = len(bounded_ingest_plans(prepared['plan']))
-    c.state['writeReport'] = {'status': 'COMPLETED', **{name: 0 for name in ['nodesCreated', 'nodesUpdated', 'nodesUnchanged', 'edgesAdded', 'edgesRemoved']}}
-    return {'mode': 'result', 'value': {key: value for key, value in prepared.items() if key != 'plan'}}
+    snapshot, state = c.pop('snapshot'), c.state
+    state['writeStage'] = 'structure'
+    state['writeCursor'] = 0
+    state['unitCursor'] = 0
+    state['writeReport'] = {'status': 'COMPLETED', **{name: 0 for name in ['nodesCreated', 'nodesUpdated', 'nodesUnchanged', 'edgesAdded', 'edgesRemoved']}}
+    return {'mode': 'result', 'value': ingest_summary(snapshot, state)}
+
+
+def select_unit(c):
+    snapshot, state = c.pop('snapshot'), c.state
+    while state['unitCursor'] < len(state['items']) and state['items'][state['unitCursor']]['outcome'] == 'unchanged':
+        state['unitCursor'] += 1
+    state['writeCursor'] = 0
+    state['keptFacts'] = []
+    c.query = {}
+    c.route = 'apply'
+    if state['unitCursor'] >= len(state['items']):
+        state['writeStage'] = 'snapshot'
+    else:
+        state['writeStage'] = 'unit'
+        refs = unit_references(snapshot, state, state['items'][state['unitCursor']])
+        if refs:
+            ids = {level + 'Id': snapshot[level][level + 'Id'] for level in ['job', 'campaign', 'customer']}
+            c.query = {'type': 'fact', 'path': '[type:fact,name:' + '|'.join(compact(resolve_fact_reference(ref, ids)) for ref in refs) + ']'}
+            c.route = 'facts'
+    return {'mode': 'result', 'value': None}
+
+
+def current_plans(snapshot, state):
+    if state['writeStage'] == 'structure':
+        return bounded_ingest_plans(structure_plan(snapshot, state['existing'], state['reference']))
+    if state['writeStage'] == 'unit':
+        return unit_plans(snapshot, state, state['items'][state['unitCursor']])
+    key = 'Application ' + str(snapshot['application']['applicationId'])
+    structural = structure_plan(snapshot, state['existing'], state['reference'])
+    original = next(row for row in structural['nodes'] if row['key'] == key)
+    fields = parse_fields(original['content'])
+    fields['snapshotAt'] = snapshot['snapshotAt']
+    return [{'nodes': [original], 'markers': [{'ref': original['ref'], 'content': content(original['name'], fields)}]}]
 
 
 def apply_plan(c):
     snapshot, state = c.pop('snapshot'), c.pop('state')
-    prepared = prepared_plan(snapshot, state)
-    plans = bounded_ingest_plans(prepared['plan'])
-    plan = plans[state['writeCursor']]
+    plan = current_plans(snapshot, state)[state['writeCursor']]
+    if plan_stdout_bytes(plan) > PLAN_BYTES:
+        raise ValueError('plan_bound: current protocol plan')
     c.clear()
     c['plan'] = plan
     return {'mode': 'continue'}
 
 
 def check_apply(c):
-    report = c.pop('report')
+    report, snapshot = c.pop('report'), c.pop('snapshot')
     state = c.state
     total = state['writeReport']
     for name in ['nodesCreated', 'nodesUpdated', 'nodesUnchanged', 'edgesAdded', 'edgesRemoved']:
@@ -565,8 +543,12 @@ def check_apply(c):
     c.route = 'finish'
     if report['status'] == 'COMPLETED':
         state['writeCursor'] += 1
-        if state['writeCursor'] < state['writeCount']:
+        if state['writeCursor'] < len(current_plans(snapshot, state)):
             c.route = 'apply'
+        elif state['writeStage'] != 'snapshot':
+            if state['writeStage'] == 'unit':
+                state['unitCursor'] += 1
+            c.route = 'unit'
     else:
         total.update(status=report['status'], error=report.get('error', ''), affected=report.get('affected', []))
     c.report = total
@@ -574,13 +556,8 @@ def check_apply(c):
 
 
 def finish(c):
-    report, prepared = c.pop('report'), c.pop('summary')
-    receipt = {key: value for key, value in prepared.items() if key != 'plan'}
-    receipt.update(appliedToEnd=report['status'] == 'COMPLETED', graphStatus=report['status'], nodesCreated=report['nodesCreated'], nodesUpdated=report['nodesUpdated'], nodesUnchanged=report['nodesUnchanged'], edgesAdded=report['edgesAdded'], edgesRemoved=report['edgesRemoved'])
+    report, receipt = c.pop('report'), c.pop('summary')
+    receipt.update(appliedToEnd=report['status'] == 'COMPLETED', graphStatus=report['status'], **{name: report[name] for name in ['nodesCreated', 'nodesUpdated', 'nodesUnchanged', 'edgesAdded', 'edgesRemoved']})
     if report['status'] != 'COMPLETED':
-        receipt['status'] = 'failed'
-        receipt['error'] = report.get('error', '')
-        receipt['affected'] = report.get('affected', [])
-        for key in ['factsCreated', 'factsSupported', 'factsDeleted']:
-            receipt.pop(key, None)
+        receipt.update(status='failed', error=report.get('error', ''), affected=report.get('affected', []))
     return {'mode': 'result', 'value': receipt}

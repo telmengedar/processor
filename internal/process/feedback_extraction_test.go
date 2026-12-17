@@ -161,6 +161,7 @@ func requireFeedbackReceipt(t *testing.T, response process.Response, status stri
 }
 
 func TestFeedbackRawExtractionOneDomainRepair(t *testing.T) {
+	t.Parallel()
 	valid := feedbackCalls(t)[0]
 	fact := valid.Extracted["rating"].(map[string]any)["facts"].([]any)[0].(map[string]any)
 	mutations := map[string]string{"malformed": "{", "object-shape": `{"facts":[{}]}`, "scalar": "42", "array": "[]", "null": "null", "wrong-type": `{"facts":"bad"}`, "empty-reason": `{"facts":[]}`, "blank-reason": `{"facts":[],"notGeneralisableReason":" "}`, "duplicate-key": `{"facts":[],"facts":[],"notGeneralisableReason":"no"}`, "extra": `{"facts":[],"notGeneralisableReason":"no","confidence":1}`}
@@ -180,6 +181,7 @@ func TestFeedbackRawExtractionOneDomainRepair(t *testing.T) {
 	mutations["surrogate"] = `{"facts":[{"statement":"\ud800","polarity":"demand","scope":"customer","category":"certificates","topic":"x"}]}`
 	for name, invalid := range mutations {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			fixture := newExtractionFixture(t)
 			response, calls := fixture.run(t, valid.Snapshot, invalid, extractionText(t, valid.Extracted["rating"]))
 			receipt := requireFeedbackReceipt(t, response, "completed")
@@ -195,7 +197,7 @@ func TestFeedbackRawExtractionOneDomainRepair(t *testing.T) {
 			if !reflect.DeepEqual(phases, []string{"judge", "repair"}) {
 				t.Fatal(phases)
 			}
-			if fixture.node("Fact Customer 90001 | demand | certificates: staplerschein") == nil {
+			if fixture.node("Fact Customer 90001 | demand | topic 92a638e4a28cb369") == nil {
 				t.Fatal("valid repair did not apply")
 			}
 		})
@@ -203,23 +205,25 @@ func TestFeedbackRawExtractionOneDomainRepair(t *testing.T) {
 }
 
 func TestFeedbackStatement500UnicodeCharacters(t *testing.T) {
+	t.Parallel()
 	call := feedbackCalls(t)[0]
 	fact := call.Extracted["rating"].(map[string]any)["facts"].([]any)[0].(map[string]any)
 	fact["statement"] = strings.Repeat("Ä", 500)
 	fixture := newExtractionFixture(t)
 	response, calls := fixture.run(t, call.Snapshot, extractionText(t, map[string]any{"facts": []any{fact}}))
 	requireFeedbackReceipt(t, response, "completed")
-	fields := feedbackFields(t, fixture.node("Fact Customer 90001 | demand | certificates: staplerschein"))
-	statement := fields["statement"].(string)
+	statement := strings.TrimSpace(strings.Split(fixture.node("Fact Customer 90001 | demand | topic 92a638e4a28cb369")["content"].(string), "\nFields\n")[0])
 	if calls != 1 || utf8.RuneCountInString(statement) != 500 || len(statement) != 1000 {
 		t.Fatalf("statement chars=%d bytes=%d calls=%d", utf8.RuneCountInString(statement), len(statement), calls)
 	}
 }
 
 func TestFeedbackNativeProtocolFailuresRemainDistinct(t *testing.T) {
+	t.Parallel()
 	call := feedbackCalls(t)[0]
 	for _, mode := range []string{"no-answer", "unavailable", "truncated", "unsolicited-tool"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			fixture := newExtractionFixture(t)
 			calls := 0
 			fixture.engine.Model = feedbackModel{modelFunc(func(context.Context, completion.Request) (completion.Result, error) {
@@ -267,7 +271,7 @@ func (f *extractionFixture) arrangeThroughF2(t *testing.T) {
 }
 func (f *extractionFixture) arrangeInsightEdges(t *testing.T) map[string]string {
 	t.Helper()
-	keys := []string{"Customer 90001", "Fact Customer 90001 | demand | certificates: staplerschein", "Fact Job 900101 | demand | location: pendeldistanz", "Fact Job 900102 | demand | tasks: schichtbereitschaft", "Fact Job 900103 | demand | languages: deutschkenntnisse"}
+	keys := []string{"Customer 90001", "Fact Customer 90001 | demand | topic 92a638e4a28cb369", "Fact Job 900101 | demand | topic 5b33cc8223c4d37c", "Fact Job 900102 | demand | topic c68709ce15d6fd33", "Fact Job 900103 | demand | topic eb9175207e7fe948"}
 	plan := process.GraphPlan{Nodes: []process.GraphNode{{Ref: "customerInsight", Type: "insight", Key: "Insight Customer 90001", Name: "Insight Customer 90001 — Beispiel Personal GmbH", Content: "Synthetic post-E arrangement; not consolidation execution."}, {Ref: "categoryInsight", Type: "insight", Key: "Insight Customer 90001 | Job category 17", Name: "Insight Customer 90001 | Job category 17 — Beispiel Personal GmbH · SupplyChain / Logistics", Content: "Synthetic post-E arrangement; not consolidation execution."}}}
 	for i, key := range keys {
 		kind := "fact"
@@ -297,6 +301,7 @@ func (f *extractionFixture) arrangeInsightEdges(t *testing.T) map[string]string 
 	return map[string]string{"Insight Customer 90001": plan.Nodes[0].Content, "Insight Customer 90001 | Job category 17": plan.Nodes[1].Content}
 }
 func TestFeedbackEditedTerminalFailureReplayAndVersionBump(t *testing.T) {
+	t.Parallel()
 	fixture := newExtractionFixture(t)
 	fixture.arrangeThroughF2(t)
 	insights := fixture.arrangeInsightEdges(t)
@@ -314,11 +319,11 @@ func TestFeedbackEditedTerminalFailureReplayAndVersionBump(t *testing.T) {
 	if feedback["text"] != "Kein Staplerschein vorhanden." || feedback["factOutcome"] != "contract-failure" || feedback["derivedFingerprint"] == oldFingerprint || feedback["extractionVersion"] != "feedback-extract/4" {
 		t.Fatal(feedback)
 	}
-	fact := feedbackFields(t, fixture.node("Fact Customer 90001 | demand | certificates: staplerschein"))
-	if fact["support"] != float64(1) || !reflect.DeepEqual(fact["evidence"], []any{"Feedback rating 9000102@2026-12-12T09:00:00Z"}) {
+	fact := feedbackFields(t, fixture.node("Fact Customer 90001 | demand | topic 92a638e4a28cb369"))
+	if fact["support"] != nil || !reflect.DeepEqual(feedbackCommittedEvidence(t, fixture.store, "Fact Customer 90001 | demand | topic 92a638e4a28cb369"), []any{"Feedback rating 9000102@2026-12-12T09:00:00Z"}) {
 		t.Fatal(fact)
 	}
-	if fixture.node("Fact Job 900101 | demand | location: pendeldistanz") != nil || fixture.node("Topic location: pendeldistanz") == nil {
+	if fixture.node("Fact Job 900101 | demand | topic 5b33cc8223c4d37c") != nil || fixture.node("Topic location: pendeldistanz") == nil {
 		t.Fatal("unsupported fact or retained topic wrong")
 	}
 	for key, body := range insights {
@@ -358,14 +363,15 @@ func TestFeedbackEditedTerminalFailureReplayAndVersionBump(t *testing.T) {
 	if bumpCalls != 1 || nodes != 44 || edges != 63 {
 		t.Fatalf("H-doubleprime calls=%d nodes=%d edges=%d", bumpCalls, nodes, edges)
 	}
-	fact = feedbackFields(t, fixture.node("Fact Customer 90001 | demand | certificates: staplerschein"))
-	if fact["support"] != float64(2) || len(fact["evidence"].([]any)) != 2 || fixture.node("Fact Job 900101 | demand | location: pendeldistanz") != nil {
+	fact = feedbackFields(t, fixture.node("Fact Customer 90001 | demand | topic 92a638e4a28cb369"))
+	if fact["support"] != nil || len(feedbackCommittedEvidence(t, fixture.store, "Fact Customer 90001 | demand | topic 92a638e4a28cb369")) != 2 || fixture.node("Fact Job 900101 | demand | topic 5b33cc8223c4d37c") != nil {
 		t.Fatal(fact)
 	}
 	t.Logf("H44/62 calls2; H-prime writes0/calls0; H-doubleprime44/63 calls1; seeded insight arrangement only, no P5 execution")
 }
 
 func TestFeedbackKindsAndRemovalReconcileEvidence(t *testing.T) {
+	t.Parallel()
 	fixture := newExtractionFixture(t)
 	call := feedbackCalls(t)[0]
 	first, calls := fixture.run(t, call.Snapshot, extractionText(t, call.Extracted["rating"]))
@@ -388,11 +394,11 @@ func TestFeedbackKindsAndRemovalReconcileEvidence(t *testing.T) {
 	if rating["factOutcome"] != "no-text" || rating["text"] != "" || ats["evidenceAt"] != "2026-12-10T08:15:00Z" || override["evidenceAt"] != "2026-12-18T09:00:00Z" || override["text"] != "Synthetic override customer rule." || override["factOutcome"] != "not-generalisable" {
 		t.Fatal(rating, ats, override)
 	}
-	fact := feedbackFields(t, fixture.node("Fact Customer 90001 | demand | certificates: staplerschein"))
-	if !reflect.DeepEqual(fact["evidence"], []any{"Feedback ats-comment 9000101@2026-12-10T08:15:00Z"}) {
+	fact := feedbackFields(t, fixture.node("Fact Customer 90001 | demand | topic 92a638e4a28cb369"))
+	if !reflect.DeepEqual(feedbackCommittedEvidence(t, fixture.store, "Fact Customer 90001 | demand | topic 92a638e4a28cb369"), []any{"Feedback ats-comment 9000101@2026-12-10T08:15:00Z"}) {
 		t.Fatal(fact)
 	}
-	if fixture.node("Fact Job 900101 | demand | location: pendeldistanz") != nil {
+	if fixture.node("Fact Job 900101 | demand | topic 5b33cc8223c4d37c") != nil {
 		t.Fatal("old manual-text fact retained")
 	}
 	before := len(fixture.store.writes)
@@ -405,7 +411,7 @@ func TestFeedbackKindsAndRemovalReconcileEvidence(t *testing.T) {
 	snapshot["feedback"] = map[string]any{}
 	cleared, clearCalls := fixture.run(t, snapshot)
 	clearedReceipt := requireFeedbackReceipt(t, cleared, "completed")
-	if clearCalls != 0 || clearedReceipt["factsDeleted"] != float64(1) {
+	if clearCalls != 0 || clearedReceipt["appliedToEnd"] != true {
 		t.Fatal(clearedReceipt, clearCalls)
 	}
 	for _, kind := range []string{"rating", "ats-comment", "override"} {
@@ -413,12 +419,13 @@ func TestFeedbackKindsAndRemovalReconcileEvidence(t *testing.T) {
 			t.Fatal("removed feedback retained", kind)
 		}
 	}
-	if fixture.node("Fact Customer 90001 | demand | certificates: staplerschein") != nil || fixture.node("Topic certificates: staplerschein") == nil || fixture.node("Topic location: pendeldistanz") == nil {
+	if fixture.node("Fact Customer 90001 | demand | topic 92a638e4a28cb369") != nil || fixture.node("Topic certificates: staplerschein") == nil || fixture.node("Topic location: pendeldistanz") == nil {
 		t.Fatal("unsupported fact or catalogue removal wrong")
 	}
 }
 
 func TestFeedbackTwoKindsSupportOneFactInOneCall(t *testing.T) {
+	t.Parallel()
 	fixture := newExtractionFixture(t)
 	call := feedbackCalls(t)[0]
 	snapshot := cloneFeedback(t, call.Snapshot)
@@ -427,8 +434,8 @@ func TestFeedbackTwoKindsSupportOneFactInOneCall(t *testing.T) {
 	reply := extractionText(t, map[string]any{"facts": []any{fact}})
 	response, calls := fixture.run(t, snapshot, reply, reply)
 	requireFeedbackReceipt(t, response, "completed")
-	fields := feedbackFields(t, fixture.node("Fact Customer 90001 | demand | certificates: staplerschein"))
-	if calls != 2 || fields["support"] != float64(2) || !reflect.DeepEqual(fields["evidence"], []any{"Feedback override 9000101@2026-12-17T09:00:00Z", "Feedback rating 9000101@2026-12-10T08:15:00Z"}) {
+	fields := feedbackFields(t, fixture.node("Fact Customer 90001 | demand | topic 92a638e4a28cb369"))
+	if calls != 2 || fields["support"] != nil || !reflect.DeepEqual(feedbackCommittedEvidence(t, fixture.store, "Fact Customer 90001 | demand | topic 92a638e4a28cb369"), []any{"Feedback override 9000101@2026-12-17T09:00:00Z", "Feedback rating 9000101@2026-12-10T08:15:00Z"}) {
 		t.Fatal(fields, calls)
 	}
 	nodes, edges := fixture.counts()
@@ -438,6 +445,7 @@ func TestFeedbackTwoKindsSupportOneFactInOneCall(t *testing.T) {
 }
 
 func TestFeedbackEditedNativeFailureAbortsWholeCallThenConverges(t *testing.T) {
+	t.Parallel()
 	fixture := newExtractionFixture(t)
 	fixture.arrangeThroughF2(t)
 	fixture.arrangeInsightEdges(t)
@@ -477,6 +485,7 @@ func TestFeedbackEditedNativeFailureAbortsWholeCallThenConverges(t *testing.T) {
 }
 
 func TestFeedbackKnownWriteInterruptionResendConverges(t *testing.T) {
+	t.Parallel()
 	fixture := newExtractionFixture(t)
 	call := feedbackCalls(t)[0]
 	failed := false
@@ -525,6 +534,7 @@ func TestFeedbackKnownWriteInterruptionResendConverges(t *testing.T) {
 }
 
 func TestFeedbackFractionalSnapshotStaleGuard(t *testing.T) {
+	t.Parallel()
 	for _, fraction := range []string{".500", ".0000001"} {
 		t.Run(fraction, func(t *testing.T) {
 			fixture := newExtractionFixture(t)
@@ -561,6 +571,7 @@ func (m unavailableConfiguredFeedbackModel) Complete(context.Context, completion
 	return completion.Result{}, fmt.Errorf("synthetic completion unavailable")
 }
 func TestFeedbackNoJudgementPathsDoNotSelectConfiguredModel(t *testing.T) {
+	t.Parallel()
 	fixture := newExtractionFixture(t)
 	call := feedbackCalls(t)[0]
 	first, _ := fixture.run(t, call.Snapshot, extractionText(t, call.Extracted["rating"]))

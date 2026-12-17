@@ -15,10 +15,10 @@
     "Criterion category location",
     "Criterion category tasks",
     "Customer 90001 — Beispiel Personal GmbH",
-    "Fact Customer 90001 | demand | certificates: staplerschein",
-    "Fact Job 900101 | demand | location: pendeldistanz",
-    "Fact Job 900102 | demand | tasks: schichtbereitschaft",
-    "Fact Job 900103 | demand | languages: deutschkenntnisse",
+    "Fact Customer 90001 | demand | topic 92a638e4a28cb369",
+    "Fact Job 900101 | demand | topic 5b33cc8223c4d37c",
+    "Fact Job 900102 | demand | topic c68709ce15d6fd33",
+    "Fact Job 900103 | demand | topic eb9175207e7fe948",
     "Feedback rating 9000101",
     "Feedback rating 9000102",
     "Feedback rating 9000103",
@@ -117,19 +117,19 @@
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Customer 90001 | demand | certificates: staplerschein",
+      "source": "Fact Customer 90001 | demand | topic 92a638e4a28cb369",
       "context": "derived-from",
       "target": "Feedback rating 9000101",
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Customer 90001 | demand | certificates: staplerschein",
+      "source": "Fact Customer 90001 | demand | topic 92a638e4a28cb369",
       "context": "applies-to",
       "target": "Customer 90001",
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Customer 90001 | demand | certificates: staplerschein",
+      "source": "Fact Customer 90001 | demand | topic 92a638e4a28cb369",
       "context": "concerns",
       "target": "Topic certificates: staplerschein",
       "linkType": "Unidirectional"
@@ -141,19 +141,19 @@
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Job 900101 | demand | location: pendeldistanz",
+      "source": "Fact Job 900101 | demand | topic 5b33cc8223c4d37c",
       "context": "derived-from",
       "target": "Feedback rating 9000101",
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Job 900101 | demand | location: pendeldistanz",
+      "source": "Fact Job 900101 | demand | topic 5b33cc8223c4d37c",
       "context": "applies-to",
       "target": "Job 900101",
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Job 900101 | demand | location: pendeldistanz",
+      "source": "Fact Job 900101 | demand | topic 5b33cc8223c4d37c",
       "context": "concerns",
       "target": "Topic location: pendeldistanz",
       "linkType": "Unidirectional"
@@ -303,7 +303,7 @@
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Customer 90001 | demand | certificates: staplerschein",
+      "source": "Fact Customer 90001 | demand | topic 92a638e4a28cb369",
       "context": "derived-from",
       "target": "Feedback rating 9000102",
       "linkType": "Unidirectional"
@@ -351,19 +351,19 @@
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Job 900102 | demand | tasks: schichtbereitschaft",
+      "source": "Fact Job 900102 | demand | topic c68709ce15d6fd33",
       "context": "derived-from",
       "target": "Feedback rating 9000103",
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Job 900102 | demand | tasks: schichtbereitschaft",
+      "source": "Fact Job 900102 | demand | topic c68709ce15d6fd33",
       "context": "applies-to",
       "target": "Job 900102",
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Job 900102 | demand | tasks: schichtbereitschaft",
+      "source": "Fact Job 900102 | demand | topic c68709ce15d6fd33",
       "context": "concerns",
       "target": "Topic tasks: schichtbereitschaft",
       "linkType": "Unidirectional"
@@ -375,19 +375,19 @@
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Job 900103 | demand | languages: deutschkenntnisse",
+      "source": "Fact Job 900103 | demand | topic eb9175207e7fe948",
       "context": "derived-from",
       "target": "Feedback rating 9000104",
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Job 900103 | demand | languages: deutschkenntnisse",
+      "source": "Fact Job 900103 | demand | topic eb9175207e7fe948",
       "context": "applies-to",
       "target": "Job 900103",
       "linkType": "Unidirectional"
     },
     {
-      "source": "Fact Job 900103 | demand | languages: deutschkenntnisse",
+      "source": "Fact Job 900103 | demand | topic eb9175207e7fe948",
       "context": "concerns",
       "target": "Topic languages: deutschkenntnisse",
       "linkType": "Unidirectional"
@@ -400,9 +400,9 @@
     }
   ],
   "statements": {
-    "Fact Customer 90001 | demand | certificates: staplerschein": "Beispiel Personal GmbH verlangt für alle Lagerjobs zwingend einen gültigen Staplerschein.",
-    "Fact Job 900101 | demand | location: pendeldistanz": "Für den Job „Lagermitarbeiter Staplerfahrer (m/w/d)\" bei Beispiel Personal GmbH darf die Anfahrt höchstens 30 km betragen, weil im Schichtbetrieb gearbeitet wird.",
-    "Fact Job 900102 | demand | tasks: schichtbereitschaft": "Für den Job „Kommissionierer (m/w/d)\" bei Beispiel Personal GmbH ist Schichtbereitschaft Pflicht.",
-    "Fact Job 900103 | demand | languages: deutschkenntnisse": "Für den Job „Produktionshelfer (m/w/d)\" bei Beispiel Personal GmbH sind Deutschkenntnisse auf B1-Niveau Pflicht."
+    "Fact Customer 90001 | demand | topic 92a638e4a28cb369": "Beispiel Personal GmbH verlangt für alle Lagerjobs zwingend einen gültigen Staplerschein.",
+    "Fact Job 900101 | demand | topic 5b33cc8223c4d37c": "Für den Job „Lagermitarbeiter Staplerfahrer (m/w/d)\" bei Beispiel Personal GmbH darf die Anfahrt höchstens 30 km betragen, weil im Schichtbetrieb gearbeitet wird.",
+    "Fact Job 900102 | demand | topic c68709ce15d6fd33": "Für den Job „Kommissionierer (m/w/d)\" bei Beispiel Personal GmbH ist Schichtbereitschaft Pflicht.",
+    "Fact Job 900103 | demand | topic eb9175207e7fe948": "Für den Job „Produktionshelfer (m/w/d)\" bei Beispiel Personal GmbH sind Deutschkenntnisse auf B1-Niveau Pflicht."
   }
 }

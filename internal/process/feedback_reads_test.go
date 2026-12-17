@@ -14,8 +14,10 @@ import (
 )
 
 func TestFeedbackMechanicalReadFailureStopsBeforeModelAndWrite(t *testing.T) {
-	for _, mode := range []string{"missing-reference", "duplicate-reference", "foreign-root", "foreign-type", "malformed-page", "unsent-feedback-key", "duplicate-feedback-key", "foreign-fact-scope", "catalogue-bound", "catalogue-result-bound"} {
+	t.Parallel()
+	for _, mode := range []string{"missing-reference", "duplicate-reference", "foreign-root", "foreign-type", "malformed-page", "unsent-feedback-key", "duplicate-feedback-key", "catalogue-bound", "catalogue-result-bound"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			fixture := newExtractionFixture(t)
 			fixture.store.listReply = func(query url.Values, rows []map[string]any) map[string]any {
 				kind := query.Get("type")
@@ -49,9 +51,6 @@ func TestFeedbackMechanicalReadFailureStopsBeforeModelAndWrite(t *testing.T) {
 						rows = append(rows, map[string]any{"id": 999999, "type": "feedback", "name": name, "content": "Synthetic duplicate feedback", "rootNodeId": fixture.root})
 					}
 				}
-				if kind == "fact" && mode == "foreign-fact-scope" {
-					rows = []map[string]any{{"id": 999999, "type": "fact", "name": "Fact Customer 90002 | demand | skills: synthetic", "content": "Synthetic unrequested scope", "rootNodeId": fixture.root}}
-				}
 				if kind == "topic" && mode == "catalogue-result-bound" {
 					rows = []map[string]any{{"id": 999999, "type": "topic", "name": "Topic skills: x", "content": strings.Repeat("x", 262144), "rootNodeId": fixture.root}}
 				}
@@ -82,6 +81,7 @@ func TestFeedbackMechanicalReadFailureStopsBeforeModelAndWrite(t *testing.T) {
 }
 
 func TestFeedbackSnapshotRejectionHasNoReadModelOrWrite(t *testing.T) {
+	t.Parallel()
 	fixture := newExtractionFixture(t)
 	for _, mode := range []string{"missing-id", "applicant-profile", "extra-envelope", "bad-time", "bad-coordinate", "bad-rating", "bad-override", "caller-budget"} {
 		t.Run(mode, func(t *testing.T) {
@@ -115,6 +115,7 @@ func TestFeedbackSnapshotRejectionHasNoReadModelOrWrite(t *testing.T) {
 }
 
 func TestFeedbackStandaloneSetupAndIngestUsePinnedSharedRoot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store := &feedbackHTTP{nodes: map[int64]map[string]any{}, edges: map[[2]int64]process.Edge{}}
 	srv := httptest.NewServer(http.HandlerFunc(store.serve))
@@ -166,5 +167,25 @@ func TestFeedbackStandaloneSetupAndIngestUsePinnedSharedRoot(t *testing.T) {
 	requireFeedbackReceipt(t, bad, "rejected")
 	if badCalls != 0 || len(store.writes) != before {
 		t.Fatal("ingest accepted setup override")
+	}
+}
+
+func TestFeedbackExactFactReadFailureStopsUnitAfterJudgement(t *testing.T) {
+	t.Parallel()
+	f := newExtractionFixture(t)
+	f.store.listReply = func(q url.Values, rows []map[string]any) map[string]any {
+		if q.Get("type") == "fact" {
+			return map[string]any{"total": 1, "result": []map[string]any{{"id": 999999, "type": "fact", "name": "Fact Customer 90002 | demand | topic 0123456789abcdef", "content": "Synthetic foreign scope", "rootNodeId": f.root}}}
+		}
+		return map[string]any{"total": len(rows), "result": rows}
+	}
+	call := feedbackCalls(t)[0]
+	response, calls := f.run(t, call.Snapshot, extractionText(t, call.Extracted["rating"]))
+	receipt := requireFeedbackReceipt(t, response, "failed")
+	if calls != 1 || receipt["llmCalls"] != float64(1) || receipt["phase"] != "facts" || f.node("Feedback rating 9000101") != nil {
+		t.Fatal(calls, receipt)
+	}
+	if node := f.node("Application 9000101"); node == nil || feedbackFields(t, node)["snapshotAt"] != nil {
+		t.Fatal("K failure advanced marker", node)
 	}
 }

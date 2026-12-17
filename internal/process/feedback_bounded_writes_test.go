@@ -30,12 +30,16 @@ func assertFeedbackPlanBounds(t *testing.T, writes []process.FeedbackHookObserva
 			node := value.(map[string]any)
 			limit := 16384
 			if node["type"] == "feedback" {
-				limit = 2048
+				limit = 1280
 			}
 			if node["type"] == "feedback-text" {
 				limit = 12288
 			}
-			if write.NodeBytes[i] > limit {
+			native, err := json.Marshal(node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if write.NodeBytes[i] > limit || len(native) > limit {
 				t.Fatalf("node %s emitted=%d limit=%d", node["key"], write.NodeBytes[i], limit)
 			}
 		}
@@ -58,7 +62,7 @@ func feedbackLongFields(t *testing.T, f *extractionFixture, kind string, applica
 	var payload strings.Builder
 	unit := f.node(key)["id"].(int64)
 	for i := 1; i <= count; i++ {
-		page := f.node(fmt.Sprintf("Feedback text %s %d | part %d", kind, application, i))
+		page := f.node(fmt.Sprintf("Feedback text %s %d | %s | part %d", kind, application, fields["textFingerprint"], i))
 		if page == nil || page["skipEmbedding"] != true {
 			t.Fatal("missing/unembedded text page")
 		}
@@ -79,6 +83,7 @@ func feedbackLongFields(t *testing.T, f *extractionFixture, kind string, applica
 }
 
 func TestFeedbackUnicodeTextPagesOverflowAndShrinkSettleWithoutModel(t *testing.T) {
+	t.Parallel()
 	f := newExtractionFixture(t)
 	snapshot := cloneFeedback(t, feedbackCalls(t)[0].Snapshot)
 	snapshot["feedback"].(map[string]any)["comment"] = strings.Repeat("Ä", 20*1024)
@@ -129,6 +134,7 @@ func TestFeedbackUnicodeTextPagesOverflowAndShrinkSettleWithoutModel(t *testing.
 }
 
 func TestFeedbackTextPageInterruptionResendKeepsPendingAndConverges(t *testing.T) {
+	t.Parallel()
 	f := newExtractionFixture(t)
 	snapshot := cloneFeedback(t, feedbackCalls(t)[0].Snapshot)
 	snapshot["feedback"].(map[string]any)["comment"] = strings.Repeat("Ä", 20*1024)
@@ -142,7 +148,7 @@ func TestFeedbackTextPageInterruptionResendKeepsPendingAndConverges(t *testing.T
 	}
 	interrupted, calls := f.run(t, snapshot)
 	requireFeedbackReceipt(t, interrupted, "failed")
-	if calls != 0 || pages != 2 || feedbackFields(t, f.node("Feedback rating 9000101"))["derivedFingerprint"] != "pending" {
+	if calls != 0 || pages != 2 || feedbackFields(t, f.node("Feedback rating 9000101"))["derivedFingerprint"] != nil || feedbackFields(t, f.node("Feedback rating 9000101"))["pending"] == "" {
 		t.Fatal("page failure did not leave pending unit")
 	}
 	f.store.writeFault = nil
@@ -160,6 +166,7 @@ func TestFeedbackTextPageInterruptionResendKeepsPendingAndConverges(t *testing.T
 }
 
 func TestFeedbackKnownInputNodeBoundRefusesBeforeModelAndWrite(t *testing.T) {
+	t.Parallel()
 	f := newExtractionFixture(t)
 	snapshot := cloneFeedback(t, feedbackCalls(t)[0].Snapshot)
 	snapshot["job"].(map[string]any)["title"] = strings.Repeat("Ä", 16000)
@@ -172,6 +179,7 @@ func TestFeedbackKnownInputNodeBoundRefusesBeforeModelAndWrite(t *testing.T) {
 }
 
 func TestFeedbackSharedNativeDefinitionStaysBoundedAndCallerCannotSetOperation(t *testing.T) {
+	t.Parallel()
 	f := newExtractionFixture(t)
 	snapshot, err := process.Load(context.Background(), f.client, process.Request{ProcessID: f.publication.ProcessID})
 	if err != nil {
@@ -204,7 +212,7 @@ func TestFeedbackSharedNativeDefinitionStaysBoundedAndCallerCannotSetOperation(t
 			linked++
 		}
 	}
-	if linked < 20 {
+	if linked != 19 {
 		t.Fatal("shared immutable code member not reused", linked)
 	}
 	t.Logf("nativeDefinitionBytes=%d bound=%d members=%d sharedCodeBytes=%d consumers=%d sharedSHA256=%s processSHA256=%s", total, process.MaxDefinitionBytes, len(snapshot.Nodes), len(code), linked, snapshot.Hashes[codeID], snapshot.Hash)

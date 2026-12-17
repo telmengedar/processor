@@ -13,6 +13,7 @@ import (
 )
 
 func TestFeedbackSharedNativeIngestConsolidationGuidanceAndTerminalReplay(t *testing.T) {
+	t.Parallel()
 	f := newExtractionFixture(t)
 	f.arrangeThroughF2(t)
 	ingest := f.publication
@@ -29,10 +30,10 @@ func TestFeedbackSharedNativeIngestConsolidationGuidanceAndTerminalReplay(t *tes
 		t.Fatal("shared memory/distinct process roots not preserved")
 	}
 	checksByTopic := map[string]map[string]any{
-		"Staplerschein":       {"category": "certificates", "check": "Prüfe den gültigen Staplerschein für alle Lagerjobs.", "strength": "must"},
-		"Pendeldistanz":       {"category": "location", "check": "Prüfe eine Anfahrt von höchstens 30 km.", "condition": "Für Job Lagermitarbeiter Staplerfahrer (m/w/d)", "strength": "must"},
-		"Schichtbereitschaft": {"category": "tasks", "check": "Prüfe die Schichtbereitschaft.", "condition": "Für Job Kommissionierer (m/w/d)", "strength": "must"},
-		"Deutschkenntnisse":   {"category": "languages", "check": "Prüfe Deutschkenntnisse auf B1-Niveau.", "condition": "Für Job Produktionshelfer (m/w/d)", "strength": "must"},
+		"staplerschein":       {"category": "certificates", "check": "Prüfe den gültigen Staplerschein für alle Lagerjobs.", "strength": "must"},
+		"pendeldistanz":       {"category": "location", "check": "Prüfe eine Anfahrt von höchstens 30 km.", "condition": "Für Job Lagermitarbeiter Staplerfahrer (m/w/d)", "strength": "must"},
+		"schichtbereitschaft": {"category": "tasks", "check": "Prüfe die Schichtbereitschaft.", "condition": "Für Job Kommissionierer (m/w/d)", "strength": "must"},
+		"deutschkenntnisse":   {"category": "languages", "check": "Prüfe Deutschkenntnisse auf B1-Niveau.", "condition": "Für Job Produktionshelfer (m/w/d)", "strength": "must"},
 	}
 	calls := 0
 	f.engine.Model = feedbackModel{modelFunc(func(_ context.Context, request completion.Request) (completion.Result, error) {
@@ -68,10 +69,10 @@ func TestFeedbackSharedNativeIngestConsolidationGuidanceAndTerminalReplay(t *tes
 	response := f.engine.Run(context.Background(), process.Request{ProcessID: consolidation.ProcessID, Arguments: map[string]any{"customerId": 90001}})
 	receipt := requireFeedbackReceipt(t, response, "completed")
 	nodes, edges := f.counts()
-	if calls != 2 || nodes != 47 || edges != 70 || receipt["rejectedRule1"] != float64(8) || receipt["rejectedRule2"] != float64(7) || len(f.store.reads)-beforeReads != 7 {
+	if calls != 2 || nodes != 47 || edges != 70 || receipt["rejectedRule1"] != float64(8) || receipt["rejectedRule2"] != float64(7) || len(f.store.reads)-beforeReads != 10 {
 		t.Fatalf("E %d/%d calls=%d reads=%d receipt=%v", nodes, edges, calls, len(f.store.reads)-beforeReads, receipt)
 	}
-	facts := []string{"Fact Customer 90001 | demand | certificates: staplerschein", "Fact Job 900101 | demand | location: pendeldistanz", "Fact Job 900102 | demand | tasks: schichtbereitschaft", "Fact Job 900103 | demand | languages: deutschkenntnisse"}
+	facts := []string{"Fact Customer 90001 | demand | topic 92a638e4a28cb369", "Fact Job 900101 | demand | topic 5b33cc8223c4d37c", "Fact Job 900102 | demand | topic c68709ce15d6fd33", "Fact Job 900103 | demand | topic eb9175207e7fe948"}
 	contentBefore := map[string]any{}
 	for index, key := range []string{"Insight Customer 90001", "Insight Customer 90001 | Job category 17"} {
 		insight := f.node(key)
@@ -153,5 +154,5 @@ func TestFeedbackSharedNativeIngestConsolidationGuidanceAndTerminalReplay(t *tes
 	if replayCalls != 0 || len(f.store.writes) != before {
 		t.Fatal("H replay called or wrote")
 	}
-	t.Log("actual Client/HTTP fixture: A→F2 43/59; E47/70 with two model calls/seven reads; E replay0/0; G1/G2 two reads/no calls/writes; H46/64; H replay0/0")
+	t.Log("actual Client/HTTP fixture: A→F2 43/59; E47/70 with two model calls/ten reads; E replay0/0; G1/G2 two reads/no calls/writes; H46/64; H replay0/0")
 }
