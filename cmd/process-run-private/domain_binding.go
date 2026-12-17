@@ -38,7 +38,7 @@ func validDomainBinding(o options, bindings []domainBinding) bool {
 	if o.domainProfile == "" || o.domainSchema != domainSchemaHash() {
 		return false
 	}
-	if _, ok := domainEnum(o.domainProfile, "setup-v1", "ingest-v1", "consolidation-v1", "guidance-v1"); !ok {
+	if _, ok := domainEnum(o.domainProfile, "setup-v1", "ingest-v1", "consolidation-v1", "guidance-v1", "ingest-v2", "consolidation-v2"); !ok {
 		return false
 	}
 	seen := make(map[domainBinding]bool, len(bindings))
@@ -48,7 +48,7 @@ func validDomainBinding(o options, bindings []domainBinding) bool {
 		if !pin.valid() {
 			return false
 		}
-		if _, ok := domainEnum(b.profile, "setup-v1", "ingest-v1", "consolidation-v1", "guidance-v1"); !ok {
+		if _, ok := domainEnum(b.profile, "setup-v1", "ingest-v1", "consolidation-v1", "guidance-v1", "ingest-v2", "consolidation-v2"); !ok {
 			return false
 		}
 		key := b

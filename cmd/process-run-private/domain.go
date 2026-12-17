@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"math"
 	"math/big"
@@ -38,6 +40,8 @@ type domainGuidance struct {
 }
 
 type domainResult struct {
+	FailedStages             *[][4]uint64                   `json:"failedStages,omitempty"`
+	Measurements             *domainMeasurements            `json:"measurements,omitempty"`
 	SchemaVersion            int                            `json:"schemaVersion"`
 	Profile                  string                         `json:"profile"`
 	State                    string                         `json:"state"`
@@ -148,7 +152,7 @@ func domainRows() map[string]domainScopeOutcomes {
 	return map[string]domainScopeOutcomes{"row1": {}, "row2": {}, "row3": {}, "row4": {}, "row5": {}, "row6": {}, "row7": {}, "row8": {}, "row9": {}}
 }
 
-func projectDomain(profile string, output map[string]any) (result *domainResult, available bool, hold bool) {
+func projectDomainV1(profile string, output map[string]any) (result *domainResult, available bool, hold bool) {
 	d := &domainResult{SchemaVersion: 1, Profile: profile, State: "unsupported"}
 	defer func() {
 		if result == nil {
@@ -440,4 +444,340 @@ func projectGuidance(d *domainResult, output map[string]any) (*domainResult, boo
 	d.Guidance = g
 	d.State = "complete"
 	return d, true, false
+}
+
+type domainClassCounts struct {
+	Eligible         uint64 `json:"eligible"`
+	Facts            uint64 `json:"facts"`
+	NotGeneralisable uint64 `json:"notGeneralisable"`
+	ContractFailure  uint64 `json:"contractFailure"`
+	InputTooLarge    uint64 `json:"inputTooLarge"`
+}
+type domainClasses struct {
+	NewFeedback      domainClassCounts `json:"newFeedback"`
+	ExistingFeedback domainClassCounts `json:"existingFeedback"`
+}
+type domainUnit struct {
+	Class   string `json:"class"`
+	Outcome string `json:"outcome"`
+}
+type domainUnits struct {
+	Rating     *domainUnit `json:"rating,omitempty"`
+	AtsComment *domainUnit `json:"atsComment,omitempty"`
+	Override   *domainUnit `json:"override,omitempty"`
+}
+type domainMeasurements struct {
+	Version      int            `json:"version"`
+	Complete     bool           `json:"complete"`
+	Classes      *domainClasses `json:"classes,omitempty"`
+	Units        *domainUnits   `json:"units,omitempty"`
+	ChunkBytes   *uint64        `json:"chunkBytes,omitempty"`
+	StageCount   *uint64        `json:"stageCount,omitempty"`
+	PackedStages *string        `json:"packedStages,omitempty"`
+}
+type domainStage struct {
+	Row          byte
+	Ordinal      uint16
+	Kind         byte
+	Attempts     byte
+	ValidReplies byte
+	Values       [9]uint16
+	Available    bool
+}
+
+func decodeDomainStages(token string) ([]domainStage, bool) {
+	if len(token) > 256*28 || len(token)%28 != 0 {
+		return nil, false
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(token)
+	if err != nil || len(raw)%21 != 0 || base64.StdEncoding.EncodeToString(raw) != token {
+		return nil, false
+	}
+	stages := make([]domainStage, 0, len(raw)/21)
+	for i := 0; i < len(raw); i += 21 {
+		b := raw[i : i+21]
+		flags := b[2]
+		s := domainStage{Row: b[0], Ordinal: uint16(b[1]) + 1, Kind: flags & 3, Attempts: (flags >> 2) & 3, ValidReplies: (flags >> 4) & 3, Available: flags&64 != 0}
+		if flags&128 != 0 || s.Row < 1 || s.Row > 9 || s.Kind > 2 || s.Kind == 0 && s.Ordinal != 1 || s.Attempts < 1 || s.Attempts > 2 || s.ValidReplies > 2 || s.ValidReplies > s.Attempts {
+			return nil, false
+		}
+		for n := range s.Values {
+			s.Values[n] = binary.BigEndian.Uint16(b[3+n*2 : 5+n*2])
+		}
+		if s.Kind == 2 && s.Values[2] != 0 {
+			return nil, false
+		}
+		if s.Kind != 2 && s.Values[2] > 20480 {
+			return nil, false
+		}
+		sum := uint64(0)
+		for _, v := range s.Values[4:] {
+			sum += uint64(v)
+		}
+		if s.Available {
+			if s.ValidReplies == 0 || sum != uint64(s.Values[3]) {
+				return nil, false
+			}
+		} else if sum != 0 || s.ValidReplies != 0 {
+			return nil, false
+		}
+		if len(stages) == 0 {
+			if s.Ordinal != 1 {
+				return nil, false
+			}
+		} else {
+			prev := stages[len(stages)-1]
+			if s.Ordinal != 1 && (s.Row != prev.Row || s.Ordinal != prev.Ordinal+1) {
+				return nil, false
+			}
+		}
+		stages = append(stages, s)
+	}
+	return stages, true
+}
+func encodeDomainStages(stages []domainStage) string {
+	raw := make([]byte, len(stages)*21)
+	for i, s := range stages {
+		b := raw[i*21 : (i+1)*21]
+		b[0] = s.Row
+		b[1] = byte(s.Ordinal - 1)
+		b[2] = s.Kind | (s.Attempts << 2) | (s.ValidReplies << 4)
+		if s.Available {
+			b[2] |= 64
+		}
+		for n, v := range s.Values {
+			binary.BigEndian.PutUint16(b[3+n*2:5+n*2], v)
+		}
+	}
+	return base64.StdEncoding.EncodeToString(raw)
+}
+func projectDomain(profile string, output map[string]any) (*domainResult, bool, bool) {
+	base := profile
+	if profile == "ingest-v2" {
+		base = "ingest-v1"
+	} else if profile == "consolidation-v2" {
+		base = "consolidation-v1"
+	} else {
+		return projectDomainV1(profile, output)
+	}
+	d, baseAvailable, hold := projectDomainV1(base, output)
+	d.Profile = profile
+	d.SchemaVersion = 2
+	if d.State == "unsupported" || d.State == "unavailable" {
+		return d, false, hold
+	}
+	receipt, _ := output["receipt"].(map[string]any)
+	value, present := receipt["measurements"]
+	if !present {
+		d.State = "partial"
+		return d, false, hold
+	}
+	m, ok := value.(map[string]any)
+	if !ok {
+		return &domainResult{SchemaVersion: 2, Profile: profile, State: "unsupported"}, false, hold
+	}
+	unsupported := func() (*domainResult, bool, bool) {
+		return &domainResult{SchemaVersion: 2, Profile: profile, State: "unsupported"}, false, hold
+	}
+	version, ok := domainInteger(m["version"])
+	if !ok {
+		return unsupported()
+	}
+	complete, ok := m["complete"].(bool)
+	if !ok {
+		return unsupported()
+	}
+	metadataComplete := true
+	metrics := &domainMeasurements{Version: int(version), Complete: complete}
+	if profile == "ingest-v2" {
+		if version != 1 {
+			return unsupported()
+		}
+		classes, ok := m["classes"].(map[string]any)
+		if !ok {
+			return unsupported()
+		}
+		c := &domainClasses{}
+		for name, dst := range map[string]*domainClassCounts{"newFeedback": &c.NewFeedback, "existingFeedback": &c.ExistingFeedback} {
+			row, ok := classes[name].(map[string]any)
+			if !ok {
+				return unsupported()
+			}
+			for key, p := range map[string]*uint64{"eligible": &dst.Eligible, "facts": &dst.Facts, "notGeneralisable": &dst.NotGeneralisable, "contractFailure": &dst.ContractFailure, "inputTooLarge": &dst.InputTooLarge} {
+				n, valid := domainInteger(row[key])
+				if !valid {
+					return unsupported()
+				}
+				*p = n
+			}
+			sum := uint64(0)
+			for _, n := range []uint64{dst.Facts, dst.NotGeneralisable, dst.ContractFailure, dst.InputTooLarge} {
+				if !domainAdd(&sum, n) {
+					return unsupported()
+				}
+			}
+			if dst.Eligible > 3 || sum > dst.Eligible || complete && sum != dst.Eligible {
+				return unsupported()
+			}
+		}
+		units, ok := m["units"].(map[string]any)
+		if !ok || len(units) > 3 {
+			return unsupported()
+		}
+		u := &domainUnits{}
+		for key, dst := range map[string]**domainUnit{"rating": &u.Rating, "atsComment": &u.AtsComment, "override": &u.Override} {
+			if value, present := units[key]; present {
+				row, ok := value.(map[string]any)
+				if !ok {
+					return unsupported()
+				}
+				class, ok := domainEnum(row["class"], "newFeedback", "existingFeedback")
+				if !ok {
+					return unsupported()
+				}
+				outcome, ok := domainEnum(row["outcome"], "facts", "notGeneralisable", "contractFailure", "inputTooLarge")
+				if !ok {
+					return unsupported()
+				}
+				*dst = &domainUnit{Class: class, Outcome: outcome}
+			}
+		}
+		for key := range units {
+			if key != "rating" && key != "atsComment" && key != "override" {
+				return unsupported()
+			}
+		}
+		counts := map[string]domainClassCounts{"newFeedback": {}, "existingFeedback": {}}
+		for _, unit := range []*domainUnit{u.Rating, u.AtsComment, u.Override} {
+			if unit == nil {
+				continue
+			}
+			row := counts[unit.Class]
+			switch unit.Outcome {
+			case "facts":
+				row.Facts++
+			case "notGeneralisable":
+				row.NotGeneralisable++
+			case "contractFailure":
+				row.ContractFailure++
+			case "inputTooLarge":
+				row.InputTooLarge++
+			}
+			counts[unit.Class] = row
+		}
+		for name, want := range map[string]domainClassCounts{"newFeedback": c.NewFeedback, "existingFeedback": c.ExistingFeedback} {
+			got := counts[name]
+			if got.Facts != want.Facts || got.NotGeneralisable != want.NotGeneralisable || got.ContractFailure != want.ContractFailure || got.InputTooLarge != want.InputTooLarge {
+				return unsupported()
+			}
+		}
+		if c.NewFeedback.Eligible+c.ExistingFeedback.Eligible > 3 {
+			return unsupported()
+		}
+		metrics.Classes = c
+		metrics.Units = u
+	} else {
+		if version != 2 {
+			return unsupported()
+		}
+		chunk, ok := domainNumber(m, "chunkBytes")
+		if !ok || *chunk != 20480 {
+			return unsupported()
+		}
+		token, ok := m["packedStages"].(string)
+		if !ok {
+			return unsupported()
+		}
+		stages, ok := decodeDomainStages(token)
+		if !ok {
+			return unsupported()
+		}
+		packed := encodeDomainStages(stages)
+		count := uint64(len(stages))
+		scopes, valid := domainArray(receipt["scopes"])
+		if !valid {
+			return unsupported()
+		}
+		failures := make([][4]uint64, 0)
+		for i, value := range scopes {
+			scope, valid := value.(map[string]any)
+			if !valid {
+				return unsupported()
+			}
+			kindValue, hasKind := scope["failedStageKind"]
+			ordinalValue, hasOrdinal := scope["failedStageOrdinal"]
+			if !hasKind || !hasOrdinal {
+				if hasKind {
+					if _, valid := domainEnum(kindValue, "none", "single", "chunk", "merge"); !valid {
+						return unsupported()
+					}
+				}
+				if hasOrdinal {
+					if n, valid := domainInteger(ordinalValue); !valid || n > 256 {
+						return unsupported()
+					}
+				}
+				metadataComplete = false
+				continue
+			}
+			kind, valid := domainEnum(kindValue, "none", "single", "chunk", "merge")
+			if !valid {
+				return unsupported()
+			}
+			ordinal, valid := domainInteger(ordinalValue)
+			if !valid || ordinal > 256 {
+				return unsupported()
+			}
+			if kind == "none" {
+				if ordinal != 0 {
+					return unsupported()
+				}
+				continue
+			}
+			if ordinal == 0 || kind == "single" && ordinal != 1 || scope["outcome"] != "contract-failure" {
+				return unsupported()
+			}
+			row, valid := domainInteger(scope["row"])
+			if !valid || row < 1 || row > 9 {
+				return unsupported()
+			}
+			code := uint64(0)
+			if kind == "chunk" {
+				code = 1
+			} else if kind == "merge" {
+				code = 2
+			}
+			failures = append(failures, [4]uint64{uint64(i + 1), row, code, ordinal})
+			if len(failures) > 256 || len(failures) > len(stages) {
+				return unsupported()
+			}
+		}
+		if metadataComplete {
+			d.FailedStages = &failures
+		}
+		metrics.ChunkBytes = chunk
+		metrics.StageCount = &count
+		metrics.PackedStages = &packed
+	}
+	d.Measurements = metrics
+	if !complete || !metadataComplete {
+		d.State = "partial"
+	}
+	body, err := json.Marshal(d)
+	if err != nil || len(body) > 16<<10 {
+		return unsupported()
+	}
+	return d, baseAvailable && complete && metadataComplete, hold
+}
+
+func boundDomainReceipt(r receipt) receipt {
+	if r.Domain == nil {
+		return r
+	}
+	raw, err := json.Marshal(r)
+	if err != nil || len(raw) > 16<<10 {
+		r.Domain = &domainResult{SchemaVersion: r.Domain.SchemaVersion, Profile: r.Domain.Profile, State: "unsupported"}
+		r.DomainMeasurementsAvailable = false
+	}
+	return r
 }

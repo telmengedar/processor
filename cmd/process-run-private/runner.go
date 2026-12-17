@@ -235,5 +235,5 @@ func execute(ctx context.Context, o options, request process.Request, graph nati
 			r.ResolvedIDs = append(r.ResolvedIDs, id)
 		}
 	}
-	return r
+	return boundDomainReceipt(r)
 }
