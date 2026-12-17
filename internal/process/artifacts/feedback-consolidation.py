@@ -1,8 +1,8 @@
 """Authored P5 domain logic. No graph/network/model access from Python."""
 from collections import defaultdict, Counter
-from datetime import datetime, timezone
+from datetime import datetime as p5_datetime, timezone as p5_timezone
 
-CONSOLIDATION_VERSION = 'feedback-consolidate/4'
+CONSOLIDATION_VERSION = 'feedback-consolidate/5'
 CHUNK_BYTES = 20480
 MIN_JOBS = 2
 CATEGORIES = ['experience','languages','certificates','education','location','tasks','skills','other']
@@ -32,8 +32,11 @@ def p5_value(value):
 
 
 def p5_date(fact):
-    dates = [entry.rsplit('@', 1)[1] for entry in fact.get('evidence', [])]
-    return max(dates, key=lambda x: datetime.fromisoformat(x.replace('Z','+00:00'))) if dates else ''
+    value=fact['latestEvidenceAt']
+    if not isinstance(value,str) or not value.endswith('Z'):raise ValueError('latestEvidenceAt must be UTC')
+    instant=p5_datetime.fromisoformat(value[:-1]+'+00:00')
+    if instant.tzinfo is None:raise ValueError('latestEvidenceAt must be UTC instant')
+    return value
 
 
 def p5_dataset(c):
@@ -66,10 +69,11 @@ def p5_dataset(c):
 def p5_scopes(customer_id, reference, jobs, facts, max_judgements, customer_name=None):
     base = 'Insight Customer ' + str(customer_id)
     customer_facts = {k for k,f in facts.items() if f['target'] == 'Customer '+str(customer_id)}
-    campaigns = {k for k,f in facts.items() if f['target'].startswith('Campaign ')}
     candidates = {base: {'keys':set(facts), 'jobs':set(), 'ancestors':[]}}
+    by_target=defaultdict(set)
+    for key,fact in facts.items():by_target[fact['target']].add(key)
     for job_key, job in sorted(jobs.items()):
-        job_facts = {k for k,f in facts.items() if f['target']==job_key}
+        job_facts = by_target.get(job_key,set())
         if not job_facts:
             continue
         chain_job = dict(job, mgoCategory=p5_value(job.get('mgoCategory')), expertise=p5_value(job.get('expertise')))
@@ -108,38 +112,6 @@ def p5_projection(fact, index):
     return {'handle':'f'+str(index), **{k:fact[k] for k in ['statement','polarity','category','topic','scope','support','latestEvidenceAt','jobTitle','jobCity'] if k in fact}}
 
 
-def p5_partition(facts):
-    lines = [p5_projection(f,i) for i,f in enumerate(facts)]
-    if len(compact(lines).encode()) <= CHUNK_BYTES:
-        return [{'indices':list(range(len(facts))), 'split':False}]
-    groups = defaultdict(list)
-    for i,f in enumerate(facts):
-        groups[(f['category'],f['topic'])].append(i)
-    pieces = []
-    for group in sorted(groups):
-        indices = sorted(groups[group],key=lambda i:(facts[i]['polarity'],facts[i]['key']))
-        if len(compact([lines[i] for i in indices]).encode()) <= CHUNK_BYTES:
-            pieces.append({'indices':indices,'split':False})
-        else:
-            current=[]
-            for i in sorted(indices,key=lambda i:facts[i]['key']):
-                if len(compact([lines[n] for n in current+[i]]).encode()) > CHUNK_BYTES:
-                    if not current: raise ValueError('fact projection exceeds chunkBytes')
-                    pieces.append({'indices':current,'split':True}); current=[]
-                current.append(i)
-            if current: pieces.append({'indices':current,'split':True})
-    chunks=[]
-    for piece in pieces:
-        if chunks and not piece['split'] and not chunks[-1]['split'] and len(compact([lines[i] for i in chunks[-1]['indices']+piece['indices']]).encode())<=CHUNK_BYTES:
-            chunks[-1]['indices']+=piece['indices']
-        else: chunks.append(piece)
-    return chunks
-
-
-def p5_nominal(chunks):
-    return chunks + (chunks+1)//3 if chunks>1 else 1
-
-
 def p5_strict(raw, handles):
     def pairs(items):
         obj={}
@@ -167,10 +139,10 @@ def p5_strict(raw, handles):
             if h not in handles: raise ValueError('foreign handle')
             covered.add(h)
     for omission in value['omitted']:
-        shape(omission,['factKey','reason']); text(omission['reason']);text(omission['factKey'])
-        if len(omission['reason'].encode())>64:raise ValueError('omission_reason_bytes_exceeded')
-        if omission['factKey'] not in handles: raise ValueError('foreign omission')
-        covered.add(omission['factKey'])
+        shape(omission,['handle','reason']); text(omission['reason']);text(omission['handle'])
+        if omission['reason'] not in P5_REASONS:raise ValueError('omission reason code')
+        if omission['handle'] not in handles: raise ValueError('foreign omission')
+        covered.add(omission['handle'])
     if covered != set(handles): raise ValueError('incomplete coverage')
     return value
 
@@ -180,7 +152,7 @@ def p5_expand(value, mapping, history, merge=False):
     for check in value['checks']:
         check=dict(check); check['basis']=sorted({i for h in check['basis'] for i in mapping[h]});checks.append(check)
     for omission in value['omitted']:
-        for i in mapping[omission['factKey']]:
+        for i in mapping[omission['handle']]:
             history[str(i)] = ('merged away: ' if merge else '')+omission['reason']
     return checks
 
@@ -194,9 +166,9 @@ def p5_render(scope, facts, draft, history, reference, at, failed_stage=None):
     if covered | {int(i) for i in history} != set(range(len(facts))): raise RuntimeError('original fact coverage lost')
     lines=[sentence]
     for number,check in enumerate(p5_ordered_checks(draft),1):
-        evidence={e for i in check['basis'] for e in facts[i].get('evidence',[])}
-        lines.append(str(number)+'. '+check['category']+': '+check['check']+(' ('+check['condition']+')' if 'condition' in check else '')+' [Support '+str(len(evidence))+']')
-    counts=Counter(p5_omission(reason)[0] for i,reason in history.items() if int(i) not in covered)
+        support=p5_support(facts,check['basis'])
+        lines.append(str(number)+'. '+check['category']+': '+check['check']+(' ('+check['condition']+')' if 'condition' in check else '')+' [Support '+str(support)+']')
+    counts=Counter(P5_REASONS.get(p5_omission(reason)[0],p5_omission(reason)[0]) for i,reason in history.items() if int(i) not in covered)
     lines.extend(str(n)+' nicht übernommen: '+reason for reason,n in sorted(counts.items()))
     rendered=content('\n'.join(lines),fields)
     if len(rendered.encode())>5120: raise ValueError('rendered_content_bytes_exceeded')
@@ -236,11 +208,19 @@ def p5_load(c):
 def p5_prepare(c):
     reference,facts,old,scopes,r1,r2=p5_load(c)
     total=0;applies=0;visits=16
+    receipt_bound=[{'key':scope['key'],'outcome':'contract-failure','failedStage':'merge 256','created':False,'chunks':256,'merges':256} for scope in scopes]
+    if len(p5_encoded(receipt_bound))+512>1024:
+        c.clear();c['route']='capacity';return {'mode':'result','value':{'status':'failed','reason':'capacity','scope':'run-control','llmCalls':0}}
     for scope in scopes:
         previous=parse_fields(old[scope['key']]['content']) if scope['key'] in old else {}
         if previous.get('inputFingerprint')!=scope['fingerprint']:
             selected=[facts[k] for k in scope['keys']]
-            stages=p5_nominal(len(p5_partition(selected)))
+            try:capacity=p5_capacity_plan(scope,selected,c.get('contextBytes',32768))
+            except ValueError as error:
+                if str(error).startswith('capacity:'):
+                    c.clear();c['route']='capacity';return {'mode':'result','value':{'status':'failed','reason':'capacity','scope':scope['key'],'llmCalls':0}}
+                raise
+            stages=len(capacity['schedule'])
             total+=2*stages
             reserve_history={}
             reserve_draft=[{'category':'other','check':'Prüfe.','strength':'must','basis':list(range(len(selected)))}]
@@ -253,18 +233,20 @@ def p5_prepare(c):
     cleanup_count=len(p5_cleanup_plans(old,{s['key'] for s in scopes},c.get('planBytes',PLAN_BYTES)))
     visits+=3*cleanup_count;applies+=cleanup_count
     if visits>c.get('maxVisits',4096) or applies+7+total>c.get('maxDispatches',1024):raise ValueError('write visit preflight')
+    bound=c.get('contextBytes',32768)
     c.clear()
-    return {'mode':'result','value':{'cursor':0,'calls':0,'scopes':[],'rejectedRule1':r1,'rejectedRule2':r2,'stage':0,'drafts':[],'history':{},'repair':False,'chunkCalls':0,'mergeCalls':0,'fallbackLabels':0,'at':datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}}
+    return {'mode':'result','value':{'plannedJudgements':total,'plannedApplies':applies,'plannedVisits':visits,'cursor':0,'calls':0,'scopes':[],'rejectedRule1':r1,'rejectedRule2':r2,'stage':0,'drafts':[],'history':{},'repair':False,'bound':bound,'chunkCalls':0,'mergeCalls':0,'fallbackLabels':0,'at':p5_datetime.now(p5_timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}}
 
 
 def p5_stage(scope, facts, state):
-    chunks=p5_partition(facts)
+    plan=p5_capacity_plan(scope,facts,state.get('bound',32768))
+    chunks=plan['chunks'];g=plan['g']
     index=state['stage']
     # Interleave chunks and rolling merges; carry plus at most three new drafts.
     schedule=[]
     for i,chunk in enumerate(chunks):
         schedule.append(('chunk',i))
-        if i>0 and (i%3==0 or i==len(chunks)-1):schedule.append(('merge',(i+2)//3))
+        if i>0 and (i%g==0 or i==len(chunks)-1):schedule.append(('merge',(i+g-1)//g))
     kind,n=schedule[index]
     if kind=='chunk':
         chunk=chunks[n];indices=chunk['indices']
@@ -274,13 +256,14 @@ def p5_stage(scope, facts, state):
         for check in draft:
             h='c'+str(len(lines));mapping[h]=check['basis']
             basis=[facts[i] for i in check['basis']]
-            lines.append({**{k:v for k,v in check.items() if k!='basis'},'handle':h,'topics':sorted({f['topic'] for f in basis}),'support':len({e for f in basis for e in f.get('evidence',[])}),'latestEvidenceAt':max((f['latestEvidenceAt'] for f in basis),default=''),'split-topic':any(ch['split'] and set(ch['indices'])&set(check['basis']) for ch in chunks)})
+            lines.append({**{k:v for k,v in check.items() if k!='basis'},'handle':h,'topics':sorted({f['topic'] for f in basis}),'support':p5_support(facts,check['basis']),'latestEvidenceAt':max((f['latestEvidenceAt'] for f in basis),default=''),'split-topic':any(ch['split'] and set(ch['indices'])&set(check['basis']) for ch in chunks)})
     return {'scope':scope['labels']['judgement'],'checks':lines},mapping,kind,'merge '+str(n),len(schedule)
 
 
 def p5_judge(c):
     reference,all_facts,old,scopes,_,_=p5_load(c)
     state=c.pop('state');scope=scopes[state['cursor']];facts=[all_facts[k] for k in scope['keys']]
+    p5_unpack(state,scope,facts)
     projection,mapping,kind,label,count=p5_stage(scope,facts,state)
     c.clear();c.update(projection)
     return {'mode':'continue'}
@@ -289,7 +272,8 @@ def p5_judge(c):
 def p5_check(c):
     reference,all_facts,old,scopes,_,_=p5_load(c)
     state=c.pop('state');scope=scopes[state['cursor']];facts=[all_facts[k] for k in scope['keys']]
-    raw=c.pop('reply')['reply'];projection,mapping,kind,label,count=p5_stage(scope,facts,state)
+    raw=c.pop('reply')['reply'];p5_unpack(state,scope,facts)
+    projection,mapping,kind,label,count=p5_stage(scope,facts,state)
     state['calls']+=1
     counter='mergeCalls' if kind=='merge' else 'chunkCalls'
     state[counter]=state.get(counter,0)+1
@@ -298,12 +282,13 @@ def p5_check(c):
         history=dict(state['history']);draft=p5_expand(value,mapping,history,kind=='merge')
         for i,reason in list(history.items()):
             if state['history'].get(i)!=reason:history[i]={'reason':reason.removeprefix('merged away: ') if kind=='merge' else reason,'stage':label,'merged':kind=='merge'}
+        p5_draft_caps(draft,facts)
         if state['stage']==count-1:
             p5_render(scope,facts,draft,history,reference,state['at'])
             p5_basis_pages(scope,facts,draft,history,state['at'],c.get('basisPageBytes',BASIS_PAGE_BYTES))
     except (ValueError,TypeError,KeyError,UnicodeError) as error:
         if not state['repair']:
-            state['repair']=True;state['previous']=raw;state['errors']=[str(error)];route='repair'
+            state['repair']=True;state['errors']=[str(error)[:200]];route='repair'
         else:
             state['failedStage']=label;route='apply'
     else:
@@ -312,43 +297,9 @@ def p5_check(c):
         else:state['drafts'].append(draft)
         state['stage']+=1;state['repair']=False;state.pop('previous',None);state.pop('errors',None)
         route='apply' if state['stage']==count else 'judge'
+    p5_pack(state,scope,facts)
     c.clear();c.update(state=state,route=route)
     return {'mode':'result','value':None}
-
-
-def p5_apply(c, cleanup=False):
-    reference,all_facts,old,scopes,_,_=p5_load(c)
-    state=c.pop('state')
-    if cleanup:
-        plan={k:[] for k in ['nodes','lookups','ensureEdges','replaceEdges','removeEdges','deleteNodes','markers']}
-        active={s['key'] for s in scopes}
-        for key in sorted(set(old)-active):
-            ref='obsolete'+str(len(plan['lookups']))
-            plan['lookups'].append({'ref':ref,'type':'insight','key':key})
-            plan['replaceEdges'].append({'source':ref,'context':'derived-from','target':None})
-            plan['deleteNodes'].append({'ref':ref,'ifNoOutgoingContext':'derived-from'})
-            p5_drop_basis(plan,key,1,parse_fields(old[key]['content']).get('basisPages',0))
-            state['scopes'].append({'key':key,'outcome':'deleted'})
-    else:
-        scope=scopes[state['cursor']];facts=[all_facts[k] for k in scope['keys']]
-        failed=state.get('failedStage')
-        rendered=p5_render(scope,facts,state['drafts'][0] if not failed else [],state['history'],reference,state['at'],failed)
-        plan=p5_plan(scope,facts,old.get(scope['key']),rendered,bool(failed))
-        if failed:plan['replaceEdges'].append({'source':'i','context':'derived-from','target':None})
-        else:
-            desired=set(scope['keys'])
-            for i,key in enumerate(sorted(set(all_facts)-desired)):
-                ref='remove'+str(i);plan['lookups'].append({'ref':ref,'type':'fact','key':key})
-                plan['removeEdges'].append({'source':'i','target':ref,'context':'derived-from','linkType':'Unidirectional'})
-        state['scopes'].append({'key':scope['key'],'outcome':'contract-failure' if failed else 'updated','failedStage':failed,'created':scope['key'] not in old,'chunks':state.get('chunkCalls',0),'merges':state.get('mergeCalls',0)})
-        if scope['labels']['customerLabelSource']=='fallback':state['fallbackLabels']=state.get('fallbackLabels',0)+1
-        state.update(cursor=state['cursor']+1,stage=0,drafts=[],history={},repair=False,chunkCalls=0,mergeCalls=0)
-        state.pop('failedStage',None)
-    c.clear()
-    if cleanup and not plan['deleteNodes']:
-        return {'mode':'result','value':{'ok':True,'value':{'status':'COMPLETED'}}}
-    c['plan']=p5_compact_plan(plan)
-    return {'mode':'continue'}
 
 
 def p5_route(c):
@@ -356,7 +307,7 @@ def p5_route(c):
     state=c.pop('state')
     while state['cursor']<len(scopes) and scopes[state['cursor']]['key'] in old and p5_unchanged(scopes[state['cursor']],old[scopes[state['cursor']]['key']]):
         state['scopes'].append({'key':scopes[state['cursor']]['key'],'outcome':'unchanged'});state['cursor']+=1
-    route='cleanup' if state['cursor']==len(scopes) else p5_stage(scopes[state['cursor']],[all_facts[k] for k in scopes[state['cursor']]['keys']],state)[2]
+    route='cleanup' if state['cursor']==len(scopes) else p5_capacity_plan(scopes[state['cursor']],[all_facts[k] for k in scopes[state['cursor']]['keys']],state.get('bound',32768))['schedule'][state['stage']][0]
     if route!='cleanup':
         scope=scopes[state['cursor']]
         if scope['key'] in old and parse_fields(old[scope['key']]['content']).get('inputFingerprint')==scope['fingerprint']:
@@ -383,6 +334,7 @@ def p5_summary(c, cleanup=False):
         state['scopes'].append({'key':scope['key'],'outcome':'contract-failure' if failed else 'updated','failedStage':failed,'created':scope['key'] not in old,'chunks':state.get('chunkCalls',0),'merges':state.get('mergeCalls',0)})
         if scope['labels']['customerLabelSource']=='fallback':state['fallbackLabels']=state.get('fallbackLabels',0)+1
         state.update(cursor=state['cursor']+1,stage=0,drafts=[],history={},repair=False,chunkCalls=0,mergeCalls=0)
+        state.pop('record',None)
         state.pop('failedStage',None)
     c.clear();return {'mode':'result','value':state}
 
@@ -391,7 +343,7 @@ def p5_receipt(c):
     report=c.pop('report');state=c.pop('state')
     status='completed' if report['ok'] and report['value']['status']=='COMPLETED' else 'unknown' if report.get('value',{}).get('status')=='UNKNOWN' else 'failed'
     if status=='completed' and any(s['outcome']=='contract-failure' for s in state['scopes']):status='partial'
-    c.clear();return {'mode':'result','value':dict(status=status,llmCalls=state['calls'],scopes=state['scopes'],rejectedRule1=state['rejectedRule1'],rejectedRule2=state['rejectedRule2'],fallbackLabels=state.get('fallbackLabels',0),extractsCreated=sum(bool(s.get('created')) for s in state['scopes']),extractsUpdated=sum(s['outcome'] in ['updated','contract-failure','relabelled'] and not s.get('created',False) for s in state['scopes']),extractsUnchanged=sum(s['outcome']=='unchanged' for s in state['scopes']),extractsDeleted=sum(s['outcome']=='deleted' for s in state['scopes']))}
+    c.clear();return {'mode':'result','value':dict(status=status,plannedJudgements=state.get('plannedJudgements',0),plannedApplies=state.get('plannedApplies',0),plannedVisits=state.get('plannedVisits',0),llmCalls=state['calls'],scopes=state['scopes'],rejectedRule1=state['rejectedRule1'],rejectedRule2=state['rejectedRule2'],fallbackLabels=state.get('fallbackLabels',0),extractsCreated=sum(bool(s.get('created')) for s in state['scopes']),extractsUpdated=sum(s['outcome'] in ['updated','contract-failure','relabelled'] and not s.get('created',False) for s in state['scopes']),extractsUnchanged=sum(s['outcome']=='unchanged' for s in state['scopes']),extractsDeleted=sum(s['outcome']=='deleted' for s in state['scopes']))}
 
 
 def p5_require_applied(c):
@@ -513,7 +465,7 @@ def p5_basis_pages(scope,facts,draft,history,at,page_bytes=BASIS_PAGE_BYTES):
             # Reasons are exact authored output; oversized reasons are repaired,
             # never shortened by code.
             if len(reason.encode())>64:raise ValueError('omission_reason_bytes_exceeded')
-            role='omitted: '+('merged away: ' if merged else '')+reason+' ('+stage+')'
+            role='omitted: '+('merged away: ' if merged else '')+P5_REASONS.get(reason,reason)+' ('+stage+')'
         else:raise RuntimeError('basis coverage code defect')
         lines.append(fact['key']+' → '+role)
     if len({f['key'] for f in facts})!=len(lines):raise RuntimeError('basis coverage code defect')
@@ -614,7 +566,10 @@ def p5_write_plans(c):
     state=c.pop('state')
     if state.get('cleanup'):return state,p5_cleanup_plans(old,{s['key'] for s in scopes},c.get('planBytes',PLAN_BYTES))
     scope=scopes[state['cursor']];facts=[all_facts[k] for k in scope['keys']]
-    return state,p5_scope_plans(scope,facts,all_facts,old.get(scope['key']),state['drafts'][0] if not state.get('failedStage') else [],state['history'],reference,state['at'],state.get('failedStage'),c.get('planBytes',PLAN_BYTES),c.get('basisPageBytes',BASIS_PAGE_BYTES))
+    p5_unpack(state,scope,facts)
+    plans=p5_scope_plans(scope,facts,all_facts,old.get(scope['key']),state['drafts'][0] if not state.get('failedStage') else [],state['history'],reference,state['at'],state.get('failedStage'),c.get('planBytes',PLAN_BYTES),c.get('basisPageBytes',BASIS_PAGE_BYTES))
+    p5_pack(state,scope,facts)
+    return state,plans
 
 
 def p5_write_prepare(c):
@@ -677,3 +632,130 @@ def p5_cleanup_prepare(c):
 
 def p5_plan_stdout_bytes(plan):
     return len(json.dumps({'context':{'plan':plan},'result':{'mode':'continue'}},allow_nan=False,separators=(',',':')).encode())+18
+
+P5_REASONS={'single-job':'nicht verallgemeinert: einzelner Job','covered-elsewhere':'durch eine andere Prüfung abgedeckt','not-screenable':'beim Screening nicht prüfbar','too-vague':'zu unbestimmt'}
+P5_REASON_CHARS=dict(zip(P5_REASONS,'abde'))
+P5_ALPHABET='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+
+def p5_encoded(value):
+    return compact(value).replace('&','\\u0026').replace('<','\\u003c').replace('>','\\u003e').replace('\u2028','\\u2028').replace('\u2029','\\u2029').encode()
+
+
+def p5_messages(template,projection,schema,original=None):
+    data={'input':projection,'outputSchema':schema}
+    if original is not None:data.update(validationErrors=[])
+    return len(p5_encoded([{'role':'system','content':template},{'role':'user','content':p5_encoded(data).decode()}]))
+
+
+def p5_capacity_build(scope,facts,bound=32768):
+    contract=P5_CONTRACT
+    n=len(facts)
+    for g in [3,2,1]:
+        retained=1024+4*n+(g+1)*4096
+        merge=p5_messages(contract['merge'],{'scope':scope['labels']['judgement'],'checks':[]},contract['mergeSchema'])+(g+1)*6144+1024+retained
+        repair_merge=p5_messages(contract['merge'],{'scope':scope['labels']['judgement'],'checks':[]},contract['mergeSchema'],contract['merge'])+(g+1)*6144+1024+retained
+        if max(merge,repair_merge)>bound-1024:continue
+        def weigh(indices,split):
+            lines=[p5_projection(facts[i],i) for i in indices]
+            if len(compact(lines).encode())>CHUNK_BYTES:return bound+1
+            projection={'scope':scope['labels']['judgement'],'facts':lines,'split-topic':split}
+            messages=max(p5_messages(contract['chunk'],projection,contract['chunkSchema']),p5_messages(contract['chunk'],projection,contract['chunkSchema'],contract['chunk']))
+            return messages+1024+retained
+        groups=defaultdict(list)
+        for i,fact in enumerate(facts):groups[(fact['category'],fact['topic'])].append(i)
+        pieces=[];impossible=False
+        for topic in sorted(groups):
+            indices=sorted(groups[topic],key=lambda i:(facts[i]['polarity'],facts[i]['key']))
+            if weigh(indices,False)<=bound-1024:pieces.append({'indices':indices,'split':False});continue
+            current=[]
+            for i in sorted(indices,key=lambda i:facts[i]['key']):
+                if weigh(current+[i],True)>bound-1024:
+                    if not current:impossible=True;break
+                    pieces.append({'indices':current,'split':True});current=[]
+                if weigh([i],True)>bound-1024:impossible=True;break
+                current.append(i)
+            if current:pieces.append({'indices':current,'split':True})
+            if impossible:break
+        if impossible:continue
+        chunks=[]
+        for piece in pieces:
+            if chunks and not chunks[-1]['split'] and not piece['split'] and weigh(chunks[-1]['indices']+piece['indices'],False)<=bound-1024:chunks[-1]['indices']+=piece['indices']
+            else:chunks.append(piece)
+        schedule=[]
+        for i,ch in enumerate(chunks):
+            schedule.append(('chunk',i,weigh(ch['indices'],ch['split'])))
+            if i>0 and (i%g==0 or i==len(chunks)-1):schedule.append(('merge',(i+g-1)//g,max(merge,repair_merge)))
+        return {'chunks':chunks,'g':g,'schedule':schedule}
+    raise ValueError('capacity: '+scope['key'])
+
+
+def p5_draft_caps(draft,facts):
+    stored=[{k:v for k,v in check.items() if k!='basis'} for check in draft]
+    rendered=[]
+    for i,check in enumerate(draft):
+        basis=[facts[n] for n in check['basis']]
+        rendered.append(dict(stored[i],handle='c63',topics=sorted({f['topic'] for f in basis}),support=p5_support(facts,check['basis']),latestEvidenceAt=max((f['latestEvidenceAt'] for f in basis),default=''),**{'split-topic':False}))
+    if len(p5_encoded(stored))>4096 or len(p5_encoded(p5_encoded(rendered).decode()))>6144:raise ValueError('draft_bytes_exceeded')
+
+
+def p5_mask(value):
+    return ''.join(P5_ALPHABET[(value>>shift)&63] for shift in [12,6,0])
+
+
+def p5_unmask(value):
+    return sum(P5_ALPHABET.index(ch)<<shift for ch,shift in zip(value,[12,6,0]))
+
+
+def p5_pack(state,scope,facts):
+    plan=p5_capacity_plan(scope,facts,state.get('bound',32768))
+    records=['.AAA']*len(facts)
+    for draft in state['drafts']:
+        for number,check in enumerate(draft):
+            for i in check['basis']:
+                mask=p5_unmask(records[i][1:]) if records[i][0]=='c' else 0
+                records[i]='c'+p5_mask(mask|(1<<number))
+    labels=[('single' if len(plan['chunks'])==1 else 'chunk '+str(i+1)) if kind=='chunk' else 'merge '+str(i) for kind,i,_ in plan['schedule']]
+    for key,record in state['history'].items():
+        i=int(key)
+        if records[i][0]=='c':continue
+        reason,stage,merged=p5_omission(record)
+        char=P5_REASON_CHARS[reason]
+        records[i]=(char.upper() if merged else char)+p5_mask(labels.index(stage))
+    state['record']=''.join(records);state.pop('history',None)
+    for draft in state['drafts']:
+        for check in draft:check.pop('basis',None)
+
+
+def p5_unpack(state,scope,facts):
+    if 'record' not in state:return
+    plan=p5_capacity_plan(scope,facts,state.get('bound',32768))
+    schedule=plan['schedule'];completed=schedule[:state['stage']]
+    groups=[]
+    for kind,i,_ in completed:
+        if kind=='chunk':groups.append(list(plan['chunks'][i]['indices']))
+        else:groups=[sum(groups,[])]
+    state['history']={}
+    reasons={v:k for k,v in P5_REASON_CHARS.items()}
+    labels=[('single' if len(plan['chunks'])==1 else 'chunk '+str(i+1)) if kind=='chunk' else 'merge '+str(i) for kind,i,_ in schedule]
+    for draft in state['drafts']:
+        for check in draft:check['basis']=[]
+    for i in range(len(facts)):
+        char=state['record'][4*i];mask=p5_unmask(state['record'][4*i+1:4*i+4])
+        if char=='c':
+            owner=next(j for j,indices in enumerate(groups) if i in indices)
+            for bit,check in enumerate(state['drafts'][owner]):
+                if mask&(1<<bit):check['basis'].append(i)
+        elif char!='.':state['history'][str(i)]={'reason':reasons[char.lower()],'stage':labels[mask],'merged':char.isupper()}
+
+
+_P5_INVOCATION_PLANS={}
+
+def p5_capacity_plan(scope,facts,bound=32768):
+    key=(scope['key'],scope['fingerprint'],bound)
+    if key not in _P5_INVOCATION_PLANS:_P5_INVOCATION_PLANS[key]=p5_capacity_build(scope,facts,bound)
+    return _P5_INVOCATION_PLANS[key]
+
+
+def p5_support(facts,indices):
+    return sum(facts[i]['support'] for i in set(indices))

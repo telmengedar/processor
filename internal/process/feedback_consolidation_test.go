@@ -13,7 +13,7 @@ import (
 )
 
 func TestFeedbackConsolidationDomain(t *testing.T) {
-	source := exampleText("artifacts/feedback-common.py") + "\n" + exampleText("artifacts/feedback-scopes.py") + "\n" + exampleText("artifacts/feedback-consolidation.py") + "\n" + exampleText("artifacts/feedback-consolidation-test.py")
+	source := feedbackConsolidationSource() + "\n" + exampleText("artifacts/feedback-consolidation-test.py")
 	command := exec.Command("python3", "-c", source)
 	output, err := command.CombinedOutput()
 	if err != nil {
@@ -141,10 +141,14 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 			p := sandboxPython(t)
 			b := FeedbackConsolidation()
 			g := &consolidationGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, rows: map[string][]GraphListNode{
-				"customer":           {{ID: 99, Type: "customer", Name: "Customer 9 — Synthetic customer", Content: "Fields\ncustomerId: 9\nname: \"Synthetic customer\""}},
+				"customer":           {{ID: 99, Type: "customer", Name: "Customer 9 — Synthetic customer", Content: "Synthetic\n\nFields\ncustomerId: 9\nname: \"Synthetic customer\""}},
 				"location-reference": {{ID: 100, Type: "location-reference", Name: "Location reference", Content: `{"referenceVersion":"test","areas":[],"stateAliases":{}}`}},
-				"customerFacts":      {{ID: 101, Type: "fact", Name: "Fact Customer 9 | demand | skills: test", Content: "Fields\nstatement: \"Eine belegte Anforderung.\"\npolarity: \"demand\"\ncategory: \"skills\"\ntopic: \"test\"\nscope: \"customer\"\nsupport: 1\nevidence: [\"Feedback rating 1@2026-12-17T00:00:00Z\"]"}},
+				"customerFacts":      {{ID: 101, Type: "fact", Name: "Fact Customer 9 | demand | skills: test", Content: "Synthetic\n\nFields\nstatement: \"Eine belegte Anforderung.\"\npolarity: \"demand\"\ncategory: \"skills\"\ntopic: \"test\"\nscope: \"customer\"\nsupport: 1\nlatestEvidenceAt: \"2026-12-17T00:00:00Z\"\nevidence: [\"Feedback rating 1@2026-12-17T00:00:00Z\"]"}},
 			}}
+			second := g.rows["customerFacts"][0]
+			second.ID = 102
+			second.Name = "Fact Customer 9 | demand | skills: second"
+			g.rows["customerFacts"] = append(g.rows["customerFacts"], second)
 			pub, err := Import(context.Background(), g, b)
 			if err != nil {
 				t.Fatal(err)
@@ -158,9 +162,9 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 				if !reflect.DeepEqual(r.Thinking, completion.NamedThinking("medium")) {
 					t.Fatalf("thinking=%+v", r.Thinking)
 				}
-				text := `{"checks":[{"category":"skills","check":"Prüfe die Anforderung.","strength":"must","basis":["f0"]}],"omitted":[]}`
+				text := `{"checks":[{"category":"skills","check":"Prüfe die Anforderung.","strength":"must","basis":["f0","f1"]}],"omitted":[]}`
 				if calls == 1 || terminal {
-					text = "malformed JSON TEXT"
+					text = `{"checks":[{"category":"skills","check":"Prüfe.","strength":"must","basis":["f0"]}],"omitted":[]}`
 				}
 				return completion.Result{Text: text}, nil
 			})
@@ -191,7 +195,7 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 				t.Fatal("unchanged replay applied a plan")
 			}
 			previous := g.rows["insight"][0].Content
-			g.rows["customer"][0].Content = "Fields\ncustomerId: 9\nname: \"Renamed customer\""
+			g.rows["customer"][0].Content = "Synthetic\n\nFields\ncustomerId: 9\nname: \"Renamed customer\""
 			renamed := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
 			if renamed.Status != "completed" || calls != 0 || len(g.plans) != 1 {
 				t.Fatalf("relabel error=%v calls=%d plans=%d", renamed.Error, calls, len(g.plans))
@@ -221,7 +225,7 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 			}
 
 			g.plans = nil
-			g.rows["customer"][0].Content = "Fields\ncustomerId: 9\nname: \"   \""
+			g.rows["customer"][0].Content = "Synthetic\n\nFields\ncustomerId: 9\nname: \"   \""
 			missing := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
 			if missing.Status != "completed" || calls != 0 || len(g.plans) != 1 || !strings.Contains(g.rows["insight"][0].Content, `customerLabelSource: "fallback"`) || !strings.Contains(g.rows["insight"][0].Name, "Kunde 9") {
 				t.Fatalf("fallback error=%v calls=%d plans=%d", missing.Error, calls, len(g.plans))
@@ -235,10 +239,10 @@ func TestFeedbackConsolidationNativeStaged(t *testing.T) {
 	p := sandboxPython(t)
 	b := FeedbackConsolidation()
 	g := &consolidationGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, rows: map[string][]GraphListNode{
-		"customer":           {{ID: 99, Type: "customer", Name: "Customer 9 — Synthetic customer", Content: "Fields\ncustomerId: 9\nname: \"Synthetic customer\""}},
+		"customer":           {{ID: 99, Type: "customer", Name: "Customer 9 — Synthetic customer", Content: "Synthetic\n\nFields\ncustomerId: 9\nname: \"Synthetic customer\""}},
 		"location-reference": {{ID: 100, Type: "location-reference", Name: "Location reference", Content: `{"referenceVersion":"test","areas":[],"stateAliases":{}}`}}}}
 	fields := func(v map[string]any) string {
-		out := "Fields\n"
+		out := "Synthetic\n\nFields\n"
 		for k, value := range v {
 			raw, _ := json.Marshal(value)
 			out += k + ": " + string(raw) + "\n"
@@ -258,14 +262,14 @@ func TestFeedbackConsolidationNativeStaged(t *testing.T) {
 			polarity = "acceptance"
 		}
 		key := fmt.Sprintf("Fact Job %d | %s | skills: %s", i, polarity, topic)
-		g.rows["jobFacts"] = append(g.rows["jobFacts"], GraphListNode{ID: int64(200 + i), Type: "fact", Name: key, Content: fields(map[string]any{"statement": fmt.Sprintf("Für Job %d: ", i) + strings.Repeat("Ä", 470), "polarity": polarity, "category": "skills", "topic": topic, "scope": "job", "support": 1, "evidence": []string{fmt.Sprintf("Feedback rating %d@2026-12-17T00:00:00Z", i)}})})
+		g.rows["jobFacts"] = append(g.rows["jobFacts"], GraphListNode{ID: int64(200 + i), Type: "fact", Name: key, Content: fields(map[string]any{"statement": fmt.Sprintf("Für Job %d: ", i) + strings.Repeat("Ä", 470), "polarity": polarity, "category": "skills", "topic": topic, "scope": "job", "support": 1, "latestEvidenceAt": "2026-12-17T00:00:00Z", "evidence": []string{fmt.Sprintf("Feedback rating %d@2026-12-17T00:00:00Z", i)}})})
 		g.rows["job"] = append(g.rows["job"], GraphListNode{ID: int64(400 + i), Type: "job", Name: fmt.Sprintf("Job %d", i), Content: fields(map[string]any{"jobId": i, "title": fmt.Sprintf("Job %d", i), "mgoCategory": 17, "expertise": 1, "country": "de", "state": "Berlin", "city": "Berlin"})})
 	}
 	pub, err := Import(context.Background(), g, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	consolidationMeasure(t, g)
+	probe := consolidationMeasure(t, g)
 	chunks, merges, calls := 0, 0, 0
 	model := completionModel(func(_ context.Context, r completion.Request) (completion.Result, error) {
 		calls++
@@ -290,14 +294,10 @@ func TestFeedbackConsolidationNativeStaged(t *testing.T) {
 		return completion.Result{Text: string(raw)}, nil
 	})
 	result := (&Engine{Graph: g, Python: p, Model: consolidationConfiguredModel{model}}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
-	if result.Error != nil && result.Error.Code == "context_bound" && calls == 0 && len(g.plans) == 0 {
-		t.Log("Observed staged integration blocker: original native listings still charged to judgement transport; providerCalls=0")
-		return
-	}
 	if result.Status != "completed" || result.Error != nil {
 		t.Fatalf("error=%v chunks=%d merges=%d calls=%d", result.Error, chunks, merges, calls)
 	}
-	if chunks < 2 || merges != (chunks+1)/3 || calls != chunks+merges {
+	if chunks < 2 || merges != (chunks+int(probe["planner"].(map[string]any)["g"].(float64))-2)/int(probe["planner"].(map[string]any)["g"].(float64)) || calls != chunks+merges {
 		t.Fatalf("chunks=%d merges=%d calls=%d", chunks, merges, calls)
 	}
 	if len(g.plans) != 1 || len(g.plans[0].EnsureEdges) != 82 {
@@ -313,11 +313,11 @@ func TestFeedbackConsolidationREV10CustomerRead(t *testing.T) {
 			g := &consolidationGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, rows: map[string][]GraphListNode{}}
 			switch kind {
 			case "mismatch":
-				g.rows["customer"] = []GraphListNode{{ID: 1, Type: "customer", Name: "Customer 9", Content: "Fields\ncustomerId: 10\nname: \"wrong\""}}
+				g.rows["customer"] = []GraphListNode{{ID: 1, Type: "customer", Name: "Customer 9", Content: "Synthetic\n\nFields\ncustomerId: 10\nname: \"wrong\""}}
 			case "two":
 				g.rows["customer"] = []GraphListNode{{ID: 1, Type: "customer", Name: "Customer 9"}, {ID: 2, Type: "customer", Name: "Customer 9 — duplicate"}}
 			case "unparseable":
-				g.rows["customer"] = []GraphListNode{{ID: 1, Type: "customer", Name: "Customer 9", Content: "Fields\ncustomerId: invalid JSON"}}
+				g.rows["customer"] = []GraphListNode{{ID: 1, Type: "customer", Name: "Customer 9", Content: "Synthetic\n\nFields\ncustomerId: invalid JSON"}}
 			}
 			pub, err := Import(context.Background(), g, FeedbackConsolidation())
 			if err != nil {
@@ -353,13 +353,13 @@ func consolidationMeasure(t *testing.T, g *consolidationGraph) map[string]any {
 		}
 		data[key] = map[string]any{"ok": true, "value": GraphListResult{Nodes: rows, Count: len(rows)}}
 	}
-	script := exampleText("artifacts/feedback-common.py") + "\n" + exampleText("artifacts/feedback-scopes.py") + "\n" + exampleText("artifacts/feedback-consolidation.py") + ` 
+	script := feedbackConsolidationSource() + ` 
 import sys, copy
 original=json.load(sys.stdin)
 state=p5_prepare(copy.deepcopy(original))['value']
 reference,facts,old,scopes,_,_=p5_load(copy.deepcopy(original))
 projection,mapping,kind,label,count=p5_stage(scopes[0],[facts[k] for k in scopes[0]['keys']],state)
-print(compact({'projection':projection,'state':state,'uniqueProjection':[p5_projection(f,i) for i,f in enumerate(sorted(facts.values(),key=lambda f:f['key']))], 'identityMapping':sorted(facts),'candidateScopes':scopes,'statementOnlyBytes':sum(len(f['statement'].encode()) for f in facts.values()),'uniqueStatements':len({f['statement'] for f in facts.values()}),'chunkInputs':[{'scope':scopes[0]['labels']['judgement'],'facts':[p5_projection(sorted(facts.values(),key=lambda f:f['key'])[i],i) for i in ch['indices']],'split-topic':ch['split']} for ch in p5_partition(sorted(facts.values(),key=lambda f:f['key']))]}))
+print(compact({'projection':projection,'state':state,'uniqueProjection':[p5_projection(f,i) for i,f in enumerate(sorted(facts.values(),key=lambda f:f['key']))], 'identityMapping':sorted(facts),'candidateScopes':scopes,'planner':p5_capacity_plan(scopes[0],[facts[k] for k in scopes[0]['keys']],32768),'statementOnlyBytes':sum(len(f['statement'].encode()) for f in facts.values()),'uniqueStatements':len({f['statement'] for f in facts.values()}),'chunkInputs':[{'scope':scopes[0]['labels']['judgement'],'facts':[p5_projection(sorted(facts.values(),key=lambda f:f['key'])[i],i) for i in ch['indices']],'split-topic':ch['split']} for ch in p5_capacity_plan(scopes[0],[facts[k] for k in scopes[0]['keys']],32768)['chunks']]}))
 `
 	command := exec.Command("python3", "-c", script)
 	command.Stdin = strings.NewReader(string(mustConsolidationJSON(data)))
@@ -387,7 +387,7 @@ print(compact({'projection':projection,'state':state,'uniqueProjection':[p5_proj
 }
 
 func TestFeedbackConsolidationNativeCompletedScopeSurvivesAbort(t *testing.T) {
-	source := exampleText("artifacts/feedback-common.py") + "\n" + exampleText("artifacts/feedback-scopes.py") + "\n" + exampleText("artifacts/feedback-consolidation.py") + "\n" + exampleText("artifacts/feedback-consolidation-test.py") + `
+	source := feedbackConsolidationSource() + "\n" + exampleText("artifacts/feedback-consolidation-test.py") + `
 facts.pop('Fact Job 900101 | demand | skills: scannerbedienung',None)
 rows={'customer':[{'id':99,'type':'customer','name':'Customer 90001 — Beispiel Personal GmbH','content':content('Customer',{'customerId':90001,'name':'Beispiel Personal GmbH'})}],'location-reference':[{'id':100,'type':'location-reference','name':'Location reference','content':compact(reference)}],'job':[],'jobFacts':[],'customerFacts':[]}
 for i,(key,job) in enumerate(jobs.items()):rows['job'].append({'id':200+i,'type':'job','name':key,'content':content(key,job)})
@@ -452,7 +452,7 @@ print(compact(rows))
 	if len(g.plans[0].EnsureEdges) != 5 {
 		t.Fatalf("category plan edges=%d", len(g.plans[0].EnsureEdges))
 	}
-	g.rows["jobFacts"] = append(g.rows["jobFacts"], GraphListNode{ID: 600, Type: "fact", Name: "Fact Job 900101 | demand | skills: scannerbedienung", Content: "Fields\nstatement: \"Für den Job Lagermitarbeiter ist Scannerbedienung Pflicht.\"\npolarity: \"demand\"\ncategory: \"skills\"\ntopic: \"Scannerbedienung\"\nscope: \"job\"\nsupport: 1\nevidence: [\"Feedback rating 9000105@2026-12-15T09:00:00Z\"]"})
+	g.rows["jobFacts"] = append(g.rows["jobFacts"], GraphListNode{ID: 600, Type: "fact", Name: "Fact Job 900101 | demand | skills: scannerbedienung", Content: "Synthetic\n\nFields\nstatement: \"Für den Job Lagermitarbeiter ist Scannerbedienung Pflicht.\"\npolarity: \"demand\"\ncategory: \"skills\"\ntopic: \"Scannerbedienung\"\nscope: \"job\"\nsupport: 1\nlatestEvidenceAt: \"2026-12-17T00:00:00Z\"\nevidence: [\"Feedback rating 9000105@2026-12-15T09:00:00Z\"]"})
 	calls = 0
 	g.plans = nil
 	e3Failure = true
@@ -489,7 +489,7 @@ func TestFeedbackConsolidation400PlanNativeStdoutBoundary(t *testing.T) {
 	b.Nodes = nodes
 	b.Edges = []DraftEdge{{From: "writer", To: "probe", Role: "tool"}, {From: "probe_code", To: "probe", Role: "code"}, {From: "probe", To: "done", Default: true}}
 	b.Entry = "probe"
-	source := exampleText("artifacts/feedback-common.py") + "\n" + exampleText("artifacts/feedback-scopes.py") + "\n" + exampleText("artifacts/feedback-consolidation.py") + `
+	source := feedbackConsolidationSource() + `
 def execute(c):
  facts=[{'key':'Fact Job '+str(900000000+i)+' | demand | skills: scannerbedienung'} for i in range(400)]
  scope={'key':'Insight Customer 9','labels':p5_labels('Insight Customer 9','Synthetic customer',{}, {'areas':[]})}
@@ -511,14 +511,13 @@ def execute(c):
 	t.Log("Observed400fact shortest-ref minimal179Bcontent plan exceeds64KiB script stdout; GraphApply calls0/providerCalls0")
 }
 
-// Fake adapter identity records configured-route provenance without model I/O.
 type consolidationConfiguredModel struct{ completion.Model }
 
 func (consolidationConfiguredModel) ModelID() string { return "qwen3.8:27b" }
 
 func TestFeedbackConsolidationEPInterruptionRevert(t *testing.T) {
 
-	source := exampleText("artifacts/feedback-common.py") + "\n" + exampleText("artifacts/feedback-scopes.py") + "\n" + exampleText("artifacts/feedback-consolidation.py") + "\n" + exampleText("artifacts/feedback-consolidation-test.py") + `
+	source := feedbackConsolidationSource() + "\n" + exampleText("artifacts/feedback-consolidation-test.py") + `
 facts.pop('Fact Job 900101 | demand | skills: scannerbedienung',None)
 rows={'customer':[{'id':99,'type':'customer','name':'Customer 90001 — Beispiel Personal GmbH','content':content('Customer',{'customerId':90001,'name':'Beispiel Personal GmbH'})}],'location-reference':[{'id':100,'type':'location-reference','name':'Location reference','content':compact(reference)}],'job':[],'jobFacts':[],'customerFacts':[]}
 for i,(key,job) in enumerate(jobs.items()):rows['job'].append({'id':200+i,'type':'job','name':key,'content':content(key,job)})
@@ -613,7 +612,6 @@ print(compact(rows))
 	g.rows = pendingRows
 	g.edges = pendingEdges
 
-	// An uncertain result returns UNKNOWN and stops; this test does NOT resend it.
 	savedRows := map[string][]GraphListNode{}
 	_ = json.Unmarshal(mustConsolidationJSON(g.rows), &savedRows)
 	savedEdges := map[string]bool{}
@@ -630,7 +628,6 @@ print(compact(rows))
 	g.unknownAt = 0
 	g.rows = savedRows
 	g.edges = savedEdges
-	// Revert to exactly the baseline inputs. Old fingerprint would otherwise skip.
 	g.rows["customerFacts"] = g.rows["customerFacts"][:1]
 	g.failAt = 0
 	g.plans = nil
@@ -659,7 +656,7 @@ func TestFeedbackConsolidationUnicodeMaximumPageNativeStdout(t *testing.T) {
 	b.Nodes = nodes
 	b.Edges = []DraftEdge{{From: "writer", To: "probe", Role: "tool"}, {From: "probe_code", To: "probe", Role: "code"}, {From: "probe", To: "done", Default: true}}
 	b.Entry = "probe"
-	source := exampleText("artifacts/feedback-common.py") + "\n" + exampleText("artifacts/feedback-scopes.py") + "\n" + exampleText("artifacts/feedback-consolidation.py") + `
+	source := feedbackConsolidationSource() + `
 def execute(c):
  page='Ä'*6144
  key='Insight basis Customer 9 | part 1'
@@ -680,14 +677,43 @@ def execute(c):
 	t.Log("Native12288UTF8-byte Unicode page admitted; ASCII-escaped page body36864B plus bounded wrapper; providerCalls0")
 }
 
-func TestFeedbackConsolidationDistinctReasonsCapacityRefusal(t *testing.T) {
+func TestFeedbackConsolidationAdversarialCapacityPlannedBeforeFirstCall(t *testing.T) {
 	p := sandboxPython(t)
 	b := FeedbackConsolidation()
+	for i, n := range b.Nodes {
+		if n.Symbol == "consolidation_code" {
+			b.Nodes[i].Body = n.Body.(string) + `
+import copy
+_p5_execute=execute
+def execute(c):
+ if not c.get('_measure',False):return _p5_execute(c)
+ snapshot=copy.deepcopy(c.state)
+ raw=copy.deepcopy(c)
+ reference,facts,old,scopes,_,_=p5_load(raw)
+ scope=scopes[snapshot['cursor']]
+ planned=p5_capacity_plan(scope,[facts[k] for k in scope['keys']],snapshot.get('bound',32768))['schedule'][snapshot['stage']][2]
+ retained={name:{'ok':True,'value':None} for name in ['customer','reference','customerFacts','jobFacts','campaignFacts','jobs','insights']}
+ retained['state']=snapshot
+ charged=len(p5_encoded(retained))
+ result=_p5_execute(c)
+ c['_retainedBytes']=charged;c['_plannedBytes']=planned
+ return result
+`
+		}
+	}
+	for i, n := range b.Nodes {
+		if step, ok := n.Body.(Step); ok && step.Kind == "judgement" {
+			in := step.Input.(map[string]any)
+			in["_measure"] = true
+			step.Input = in
+			b.Nodes[i].Body = step
+		}
+	}
 	g := &consolidationGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, rows: map[string][]GraphListNode{
-		"customer":           {{ID: 99, Type: "customer", Name: "Customer 9 — Synthetic customer", Content: "Fields\ncustomerId: 9\nname: \"Synthetic customer\""}},
+		"customer":           {{ID: 99, Type: "customer", Name: "Customer 9 — Synthetic customer", Content: "Synthetic\n\nFields\ncustomerId: 9\nname: \"Synthetic customer\""}},
 		"location-reference": {{ID: 100, Type: "location-reference", Name: "Location reference", Content: `{"referenceVersion":"test","areas":[],"stateAliases":{}}`}}}}
 	fields := func(v map[string]any) string {
-		out := "Fields\n"
+		out := "Synthetic\n\nFields\n"
 		for k, value := range v {
 			raw, _ := json.Marshal(value)
 			out += k + ": " + string(raw) + "\n"
@@ -707,7 +733,7 @@ func TestFeedbackConsolidationDistinctReasonsCapacityRefusal(t *testing.T) {
 			polarity = "acceptance"
 		}
 		key := fmt.Sprintf("Fact Job %d | %s | skills: %s", i, polarity, topic)
-		g.rows["jobFacts"] = append(g.rows["jobFacts"], GraphListNode{ID: int64(200 + i), Type: "fact", Name: key, Content: fields(map[string]any{"statement": fmt.Sprintf("Für Job %d: ", i) + strings.Repeat("Ä", 470), "polarity": polarity, "category": "skills", "topic": topic, "scope": "job", "support": 1, "evidence": []string{fmt.Sprintf("Feedback rating %d@2026-12-17T00:00:00Z", i)}})})
+		g.rows["jobFacts"] = append(g.rows["jobFacts"], GraphListNode{ID: int64(200 + i), Type: "fact", Name: key, Content: fields(map[string]any{"statement": fmt.Sprintf("Für Job %d: ", i) + strings.Repeat("Ä", 470), "polarity": polarity, "category": "skills", "topic": topic, "scope": "job", "support": 1, "latestEvidenceAt": "2026-12-17T00:00:00Z", "evidence": []string{fmt.Sprintf("Feedback rating %d@2026-12-17T00:00:00Z", i)}})})
 		g.rows["job"] = append(g.rows["job"], GraphListNode{ID: int64(400 + i), Type: "job", Name: fmt.Sprintf("Job %d", i), Content: fields(map[string]any{"jobId": i, "title": fmt.Sprintf("Job %d", i), "mgoCategory": 17, "expertise": 1, "country": "de", "state": "Berlin", "city": "Berlin"})})
 	}
 	pub, err := Import(context.Background(), g, b)
@@ -716,6 +742,7 @@ func TestFeedbackConsolidationDistinctReasonsCapacityRefusal(t *testing.T) {
 	}
 	probe := consolidationMeasure(t, g)
 	chunks, merges, calls := 0, 0, 0
+	maxCharged, maxW := 0, 0
 	journal := map[string]any{}
 	model := completionModel(func(_ context.Context, r completion.Request) (completion.Result, error) {
 		calls++
@@ -724,6 +751,17 @@ func TestFeedbackConsolidationDistinctReasonsCapacityRefusal(t *testing.T) {
 		}
 		if err := json.Unmarshal([]byte(r.Messages[1].Content), &body); err != nil {
 			t.Fatal(err)
+		}
+		charged := len(mustConsolidationJSON(r.Messages)) + int(body.Input["_retainedBytes"].(float64))
+		plannedBytes := int(body.Input["_plannedBytes"].(float64))
+		if charged > maxCharged {
+			maxCharged = charged
+		}
+		if plannedBytes > maxW {
+			maxW = plannedBytes
+		}
+		if charged > plannedBytes {
+			t.Fatalf("actual charged=%d > plannedW=%d", charged, plannedBytes)
 		}
 		rows, ok := body.Input["facts"].([]any)
 		if ok {
@@ -742,25 +780,201 @@ func TestFeedbackConsolidationDistinctReasonsCapacityRefusal(t *testing.T) {
 		if ok {
 			basis = handles[:1]
 			for _, h := range handles[1:] {
-				omitted = append(omitted, map[string]any{"factKey": h, "reason": fmt.Sprintf("%064s", h)})
-				journal[h[1:]] = map[string]any{"reason": fmt.Sprintf("%064s", h), "stage": fmt.Sprintf("chunk %d", chunks), "merged": false}
+				omitted = append(omitted, map[string]any{"handle": h, "reason": "too-vague"})
+				journal[h[1:]] = map[string]any{"reason": "too-vague", "stage": fmt.Sprintf("chunk %d", chunks), "merged": false}
 			}
 		}
-		raw, _ := json.Marshal(map[string]any{"checks": []any{map[string]any{"category": "skills", "check": "Prüfe.", "strength": "must", "basis": basis}}, "omitted": omitted})
+		text := "Pruefe."
+		retained := []any{map[string]any{"category": "skills", "check": text, "strength": "must"}}
+		text += strings.Repeat("x", 4096-len(mustConsolidationJSON(retained)))
+		raw, _ := json.Marshal(map[string]any{"checks": []any{map[string]any{"category": "skills", "check": text, "strength": "must", "basis": basis}}, "omitted": omitted})
 
 		return completion.Result{Text: string(raw)}, nil
 	})
 	result := (&Engine{Graph: g, Python: p, Model: consolidationConfiguredModel{model}}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
 
-	if result.Error == nil || result.Error.Code != "context_bound" || calls == 0 || len(g.plans) != 0 {
-		t.Fatalf("error=%v calls=%d writes=%d", result.Error, calls, len(g.plans))
+	planner := probe["planner"].(map[string]any)
+	planned := len(planner["schedule"].([]any))
+	if result.Status != "completed" || result.Error != nil || calls != planned {
+		t.Fatalf("error=%v calls=%d planned=%d writes=%d", result.Error, calls, planned, len(g.plans))
 	}
-	next := probe["chunkInputs"].([]any)[chunks]
-	var schema any
-	_ = json.Unmarshal([]byte(exampleText("artifacts/feedback-consolidate-chunk-schema.json")), &schema)
-	user := map[string]any{"input": next, "outputSchema": schema}
-	messages := []completion.Message{{Role: "system", Content: exampleText("artifacts/feedback-consolidate-chunk.md")}, {Role: "user", Content: string(mustConsolidationJSON(user))}}
-	t.Logf("failed nextchunk projection=%d renderedMessages=%d exact retainedReasonJournal=%d lowerBound=%d bound=%d (excludes remaining ordinary control)", len(mustConsolidationJSON(next)), len(mustConsolidationJSON(messages)), len(mustConsolidationJSON(journal)), len(mustConsolidationJSON(messages))+len(mustConsolidationJSON(journal)), MaxContextBytes)
+	t.Logf("400facts g=%v chunks=%d merges=%d calls=%d planned=%d complete providerCalls=0", planner["g"], chunks, merges, calls, planned)
+	t.Logf("per-stage native actualcharged<=plannedW; maximumactual=%d maximumW=%d B=32768", maxCharged, maxW)
+}
 
-	t.Logf("Observed ordinary distinct64-byte-reason journal capacity refusal calls=%d chunks=%d merges=%d GraphApply=0 providerCalls=0; rawnative exemption preserved ordinary bound", calls, chunks, merges)
+func TestFeedbackConsolidationFreeTextReasonFailsContract(t *testing.T) {
+	for _, terminal := range []bool{false, true} {
+		t.Run(fmt.Sprint(terminal), func(t *testing.T) {
+			p := sandboxPython(t)
+			b := FeedbackConsolidation()
+			g := &consolidationGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, rows: map[string][]GraphListNode{
+				"customer":           {{ID: 99, Type: "customer", Name: "Customer 9 — Synthetic customer", Content: "Synthetic\n\nFields\ncustomerId: 9\nname: \"Synthetic customer\""}},
+				"location-reference": {{ID: 100, Type: "location-reference", Name: "Location reference", Content: `{"referenceVersion":"test","areas":[],"stateAliases":{}}`}},
+				"customerFacts":      {{ID: 101, Type: "fact", Name: "Fact Customer 9 | demand | skills: test", Content: "Synthetic\n\nFields\nstatement: \"Eine belegte Anforderung.\"\npolarity: \"demand\"\ncategory: \"skills\"\ntopic: \"test\"\nscope: \"customer\"\nsupport: 1\nlatestEvidenceAt: \"2026-12-17T00:00:00Z\"\nevidence: [\"Feedback rating 1@2026-12-17T00:00:00Z\"]"}},
+			}}
+			second := g.rows["customerFacts"][0]
+			second.ID = 102
+			second.Name = "Fact Customer 9 | demand | skills: second"
+			g.rows["customerFacts"] = append(g.rows["customerFacts"], second)
+			pub, err := Import(context.Background(), g, b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			model := completionModel(func(_ context.Context, r completion.Request) (completion.Result, error) {
+				calls++
+				if len(r.Tools) != 0 {
+					t.Fatal("tools offered")
+				}
+				if !reflect.DeepEqual(r.Thinking, completion.NamedThinking("medium")) {
+					t.Fatalf("thinking=%+v", r.Thinking)
+				}
+				text := `{"checks":[{"category":"skills","check":"Prüfe die Anforderung.","strength":"must","basis":["f0","f1"]}],"omitted":[]}`
+				if calls == 1 || terminal {
+					text = `{"checks":[{"category":"skills","check":"Prüfe.","strength":"must","basis":["f0"]}],"omitted":[{"handle":"f1","reason":"free text"}]}`
+				}
+				return completion.Result{Text: text}, nil
+			})
+			engine := &Engine{Graph: g, Python: p, Model: consolidationConfiguredModel{model}}
+			result := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+			if result.Status != "completed" || result.Error != nil {
+				t.Fatalf("run=%+v calls=%d plans=%d", result, calls, len(g.plans))
+			}
+			for _, trace := range result.Trace {
+				if trace.Kind == "judgement" && (trace.Model != "qwen3.8:27b" || trace.ModelSource != "configured") {
+					t.Fatalf("model provenance %s/%s", trace.Model, trace.ModelSource)
+				}
+			}
+			if calls != 2 || len(g.plans) != 1 {
+				t.Fatalf("calls=%d plans=%d", calls, len(g.plans))
+			}
+			marker := strings.Contains(g.plans[0].Markers[0].Content, `extractOutcome: "contract-failure"`)
+			if marker != terminal {
+				t.Fatalf("marker=%v terminal=%v", marker, terminal)
+			}
+			g.plans = nil
+			calls = 0
+			replay := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+			if replay.Status != "completed" || calls != 0 {
+				t.Fatalf("replay=%+v calls=%d", replay, calls)
+			}
+			if len(g.plans) != 0 {
+				t.Fatal("unchanged replay applied a plan")
+			}
+			previous := g.rows["insight"][0].Content
+			g.rows["customer"][0].Content = "Synthetic\n\nFields\ncustomerId: 9\nname: \"Renamed customer\""
+			renamed := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+			if renamed.Status != "completed" || calls != 0 || len(g.plans) != 1 {
+				t.Fatalf("relabel error=%v calls=%d plans=%d", renamed.Error, calls, len(g.plans))
+			}
+			if len(g.plans[0].EnsureEdges) != 0 || len(g.plans[0].RemoveEdges) != 0 || !strings.Contains(g.rows["insight"][0].Content, "Renamed customer") {
+				t.Fatal("relabel content/edges")
+			}
+			oldFields := map[string]any{}
+			newFields := map[string]any{}
+			for _, pair := range []struct {
+				text   string
+				target map[string]any
+			}{{previous, oldFields}, {g.rows["insight"][0].Content, newFields}} {
+				for _, line := range strings.Split(strings.Split(pair.text, "\nFields\n")[1], "\n") {
+					k, v, ok := strings.Cut(line, ": ")
+					if ok {
+						var value any
+						_ = json.Unmarshal([]byte(v), &value)
+						pair.target[k] = value
+					}
+				}
+			}
+			for _, field := range []string{"inputFingerprint", "consolidatedAt", "extractOutcome"} {
+				if !reflect.DeepEqual(oldFields[field], newFields[field]) {
+					t.Fatalf("relabel changed %s", field)
+				}
+			}
+
+			g.plans = nil
+			g.rows["customer"][0].Content = "Synthetic\n\nFields\ncustomerId: 9\nname: \"   \""
+			missing := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+			if missing.Status != "completed" || calls != 0 || len(g.plans) != 1 || !strings.Contains(g.rows["insight"][0].Content, `customerLabelSource: "fallback"`) || !strings.Contains(g.rows["insight"][0].Name, "Kunde 9") {
+				t.Fatalf("fallback error=%v calls=%d plans=%d", missing.Error, calls, len(g.plans))
+			}
+
+		})
+	}
+}
+
+func TestFeedbackConsolidationUnplannableScopeRefusedWithZeroCalls(t *testing.T) {
+	for _, terminal := range []bool{false, true} {
+		t.Run(fmt.Sprint(terminal), func(t *testing.T) {
+			p := sandboxPython(t)
+			b := FeedbackConsolidation()
+			for i, n := range b.Nodes {
+				if step, ok := n.Body.(Step); ok {
+					if in, ok := step.Input.(map[string]any); ok {
+						if _, present := in["maxJudgements"]; present {
+							in["contextBytes"] = 4096
+							step.Input = in
+							b.Nodes[i].Body = step
+						}
+					}
+				}
+			}
+			g := &consolidationGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, rows: map[string][]GraphListNode{
+				"customer":           {{ID: 99, Type: "customer", Name: "Customer 9 — Synthetic customer", Content: "Synthetic\n\nFields\ncustomerId: 9\nname: \"Synthetic customer\""}},
+				"location-reference": {{ID: 100, Type: "location-reference", Name: "Location reference", Content: `{"referenceVersion":"test","areas":[],"stateAliases":{}}`}},
+				"customerFacts":      {{ID: 101, Type: "fact", Name: "Fact Customer 9 | demand | skills: test", Content: "Synthetic\n\nFields\nstatement: \"Eine belegte Anforderung.\"\npolarity: \"demand\"\ncategory: \"skills\"\ntopic: \"test\"\nscope: \"customer\"\nsupport: 1\nlatestEvidenceAt: \"2026-12-17T00:00:00Z\"\nevidence: [\"Feedback rating 1@2026-12-17T00:00:00Z\"]"}},
+			}}
+			second := g.rows["customerFacts"][0]
+			second.ID = 102
+			second.Name = "Fact Customer 9 | demand | skills: second"
+			g.rows["customerFacts"] = append(g.rows["customerFacts"], second)
+			pub, err := Import(context.Background(), g, b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			model := completionModel(func(_ context.Context, r completion.Request) (completion.Result, error) {
+				calls++
+				if len(r.Tools) != 0 {
+					t.Fatal("tools offered")
+				}
+				if !reflect.DeepEqual(r.Thinking, completion.NamedThinking("medium")) {
+					t.Fatalf("thinking=%+v", r.Thinking)
+				}
+				text := `{"checks":[{"category":"skills","check":"Prüfe die Anforderung.","strength":"must","basis":["f0","f1"]}],"omitted":[]}`
+				if calls == 1 || terminal {
+					text = `{"checks":[{"category":"skills","check":"Prüfe.","strength":"must","basis":["f0"]}],"omitted":[]}`
+				}
+				return completion.Result{Text: text}, nil
+			})
+			engine := &Engine{Graph: g, Python: p, Model: consolidationConfiguredModel{model}}
+			result := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+			if calls != 0 || len(g.plans) != 0 || !strings.Contains(string(mustConsolidationJSON(result.Output)), `"reason":"capacity"`) {
+				t.Fatalf("capacity result=%+v calls=%d writes=%d", result, calls, len(g.plans))
+			}
+			replay := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+			if calls != 0 || len(g.plans) != 0 || !strings.Contains(string(mustConsolidationJSON(replay.Output)), `"reason":"capacity"`) {
+				t.Fatalf("capacity replay=%+v", replay)
+			}
+		})
+	}
+}
+
+func TestFeedbackConsolidationSerializerEquality(t *testing.T) {
+	projection := map[string]any{"special": "<>&\u2028\u2029\x00\b\f\n\r\t\"\\Ä😀", "facts": []any{}}
+	schema := map[string]any{"type": "object"}
+	template := "same-frame <>&\u2028\n"
+	user := map[string]any{"input": projection, "outputSchema": schema}
+	messages := []completion.Message{{Role: "system", Content: template}, {Role: "user", Content: string(mustConsolidationJSON(user))}}
+	script := feedbackConsolidationSource() + "\nimport sys\nv=json.load(sys.stdin)\nprint(p5_messages(v['template'],v['input'],v['schema']))"
+	command := exec.Command("python3", "-c", script)
+	command.Stdin = strings.NewReader(string(mustConsolidationJSON(map[string]any{"template": template, "input": projection, "schema": schema})))
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("probe %v %s", err, output)
+	}
+	expected := fmt.Sprint(len(mustConsolidationJSON(messages)))
+	if strings.TrimSpace(string(output)) != expected {
+		t.Fatalf("Python=%s Go=%s", output, expected)
+	}
+	t.Logf("Go-native encoded message bytes=%s exact Pythonplanner match includingHTML/separators/controls/quotes/Unicode", expected)
 }

@@ -17,13 +17,23 @@ func FeedbackConsolidation() Blueprint {
 	}
 	add("data_root", "memory-root", "Feedback memory (mamgo)")
 	b.Nodes[0].Name = "Feedback memory (mamgo)"
-	source := exampleText("artifacts/feedback-common.py") + "\n" + exampleText("artifacts/feedback-scopes.py") + "\n" + exampleText("artifacts/feedback-consolidation.py")
+	source := feedbackConsolidationSource()
 	edge := func(from, to string) { b.Edges = append(b.Edges, DraftEdge{From: from, To: to, Default: true}) }
 	named := func(from, to, name string) { b.Edges = append(b.Edges, DraftEdge{From: from, To: to, Name: name}) }
+	add("consolidation_code", "process-step-code", source+"\ndef execute(c): return eval(c.pop('_entry'))\ndef traversal(c): return c.get('route')")
 	code := func(key, entry string) {
-		add(key+"_code", "process-step-code", source+"\ndef execute(c): return "+entry+"\ndef traversal(c): return c.get('route')")
-		b.Edges = append(b.Edges, DraftEdge{From: key + "_code", To: key, Role: "code"})
+		for i, node := range b.Nodes {
+			if node.Symbol == key {
+				step := node.Body.(Step)
+				in := step.Input.(map[string]any)
+				in["_entry"] = entry
+				step.Input = in
+				b.Nodes[i].Body = step
+			}
+		}
+		b.Edges = append(b.Edges, DraftEdge{From: "consolidation_code", To: key, Role: "code"})
 	}
+
 	datasets := []string{"customer", "reference", "customerFacts", "jobFacts", "campaignFacts", "jobs", "insights"}
 	passthrough := func() map[string]any {
 		m := map[string]any{}
@@ -97,6 +107,8 @@ func FeedbackConsolidation() Blueprint {
 	step("next", "code", input(), next)
 	code("next", "p5_route(c)")
 	edge("prepare", "next")
+	named("prepare", "capacity", "capacity")
+	add("capacity", "process-step", Step{Version: 2, Key: "capacity", Kind: "return", Output: map[string]any{"receipt": carried("state")}})
 	named("next", "relabel", "relabel")
 	relabelExports := passthrough()
 	relabelExports["state"] = carried("state")
@@ -117,7 +129,7 @@ func FeedbackConsolidation() Blueprint {
 		if err := json.Unmarshal([]byte(exampleText("artifacts/feedback-consolidate-"+kind+"-schema.json")), &schema); err != nil {
 			panic(err)
 		}
-		instructions := exampleText("artifacts/feedback-consolidate-" + kind + ".md")
+		instructions := exampleText("artifacts/feedback-consolidate-"+kind+".md") + "\n\n" + exampleText("artifacts/feedback-consolidate-repair.md")
 		for _, repair := range []bool{false, true} {
 			key := kind
 			if repair {
@@ -132,8 +144,8 @@ func FeedbackConsolidation() Blueprint {
 			current.Context = []ContextItem{{Key: "outputSchema", Value: schema, Required: true}}
 			prompt := instructions
 			if repair {
-				prompt = exampleText("artifacts/feedback-consolidate-repair.md")
-				current.Context = append(current.Context, ContextItem{Key: "originalInstructions", Value: instructions, Required: true}, ContextItem{Key: "previousOutputJson", Value: carried("state.previous"), Required: true}, ContextItem{Key: "validationErrors", Value: carried("state.errors"), Required: true})
+				prompt = instructions
+				current.Context = append(current.Context, ContextItem{Key: "validationErrors", Value: carried("state.errors"), Required: true})
 			}
 			b.Nodes[len(b.Nodes)-1].Body = current
 			add(key+"_prompt", "process-prompt-template", prompt)
@@ -224,3 +236,16 @@ func FeedbackConsolidation() Blueprint {
 
 func jsonString(value string) string   { b, _ := json.Marshal(value); return string(b) }
 func hookWithJSON(value string) string { return "import json\n" + value }
+
+func feedbackConsolidationSource() string {
+	var chunkSchema, mergeSchema any
+	if err := json.Unmarshal([]byte(exampleText("artifacts/feedback-consolidate-chunk-schema.json")), &chunkSchema); err != nil {
+		panic(err)
+	}
+	if err := json.Unmarshal([]byte(exampleText("artifacts/feedback-consolidate-merge-schema.json")), &mergeSchema); err != nil {
+		panic(err)
+	}
+	contract := map[string]any{"chunk": exampleText("artifacts/feedback-consolidate-chunk.md") + "\n\n" + exampleText("artifacts/feedback-consolidate-repair.md"), "merge": exampleText("artifacts/feedback-consolidate-merge.md") + "\n\n" + exampleText("artifacts/feedback-consolidate-repair.md"), "repair": exampleText("artifacts/feedback-consolidate-repair.md"), "chunkSchema": chunkSchema, "mergeSchema": mergeSchema}
+	encoded, _ := json.Marshal(contract)
+	return exampleText("artifacts/feedback-common.py") + "\n" + exampleText("artifacts/feedback-scopes.py") + "\n" + exampleText("artifacts/feedback-consolidation.py") + "\nP5_CONTRACT=json.loads(" + jsonString(string(encoded)) + ")\n"
+}
