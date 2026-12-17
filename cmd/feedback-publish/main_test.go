@@ -190,3 +190,81 @@ func TestRootEdgesRefused(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestUntrustedOptionsDoNotEcho(t *testing.T) {
+	const marker = "SYNTHETIC_PRIVATE_ARGV"
+	for _, extra := range [][]string{
+		{"-memory-root-sha256", marker}, {"-memory-root", marker},
+		{"-mode", marker}, {"-timeout", marker}, {"-blueprint-sha256", marker},
+		{"-" + marker}, {marker},
+	} {
+		t.Run(extra[0], func(t *testing.T) {
+			args := append([]string{"-memory-root", "100", "-memory-root-sha256", process.Hash("{}")}, extra...)
+			raw, _ := json.Marshal(blueprint())
+			var out, diag bytes.Buffer
+			code := run(args, bytes.NewReader(raw), &out, &diag, func() (process.FeedbackPublisher, error) { t.Fatal("unexpected dial"); return nil, nil })
+			if code == 0 || bytes.Contains(out.Bytes(), []byte(marker)) || bytes.Contains(diag.Bytes(), []byte(marker)) {
+				t.Fatal("untrusted option accepted or echoed")
+			}
+		})
+	}
+}
+func TestBlueprintBodyPin(t *testing.T) {
+	b := blueprint()
+	b.Nodes[0].Body = "different"
+	r, c := invokeBlueprint(t, nil, b, "validate")
+	if c == 0 || r.Cause != "blueprint_root_mismatch" {
+		t.Fatalf("root mismatch accepted: %+v code%d", r, c)
+	}
+}
+
+type alteredDefinitionGraph struct {
+	*graph
+	changeName bool
+}
+
+func (g *alteredDefinitionGraph) Node(ctx context.Context, id int64, f loop.Filter) (loop.Anchor, bool, error) {
+	n, ok, err := g.graph.Node(ctx, id, f)
+	if n.Type == "process" && n.Content != "" {
+		if g.changeName {
+			n.Name = "Other definition"
+		} else {
+			var d map[string]any
+			if err := json.Unmarshal([]byte(n.Content), &d); err != nil {
+				return n, false, err
+			}
+			d["maxVisits"] = 99
+			raw, err := json.Marshal(d)
+			if err != nil {
+				return n, false, err
+			}
+			n.Content = string(raw)
+		}
+	}
+	return n, ok, err
+}
+func invokeBlueprint(t *testing.T, g process.FeedbackPublisher, b process.Blueprint, mode string) (receipt, int) {
+	t.Helper()
+	raw, _ := json.Marshal(b)
+	var out, diag bytes.Buffer
+	code := run([]string{"-mode", mode, "-memory-root", "100", "-memory-root-sha256", process.Hash("{}")}, bytes.NewReader(raw), &out, &diag, func() (process.FeedbackPublisher, error) {
+		if g == nil {
+			t.Fatal("unexpected dial")
+		}
+		return g, nil
+	})
+	var r receipt
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	return r, code
+}
+func TestValidDefinitionDrift(t *testing.T) {
+	for _, name := range []bool{false, true} {
+		g := &alteredDefinitionGraph{graph: newGraph(), changeName: name}
+		r, c := invokeBlueprint(t, g, blueprint(), "publish")
+		if c == 0 || r.Cause != "definition_readback_mismatch" || r.Publication.ProcessID != 101 || r.Publication.Members["data_root"] != 100 || !reflect.DeepEqual(r.CreatedNodes, []int64{101, 102}) || r.UncertainAllocation {
+			t.Fatalf("valid changed definition accepted or ledger lost: %+v code%d", r, c)
+		}
+	}
+}

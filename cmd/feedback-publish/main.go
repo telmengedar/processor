@@ -1,5 +1,3 @@
-// feedback-publish consumes one reviewed Blueprint on stdin, never feedback snapshots.
-// Graph credentials use boot.LoadGraph's existing private environment route only.
 package main
 
 import (
@@ -55,21 +53,20 @@ func run(args []string, input io.Reader, output, diagnostic io.Writer, dial conn
 		return 0
 	}
 	f := flag.NewFlagSet("feedback-publish", flag.ContinueOnError)
-	// Flag parser errors can echo arbitrary argv: suppress them, emit a fixed code.
 	f.SetOutput(io.Discard)
 	mode := f.String("mode", "validate", "validate (offline), check-pin (read-only), or publish (allocates once)")
 	id := f.Int64("memory-root", 0, "existing immutable owned memory-root ID")
 	hash := f.String("memory-root-sha256", "", "exact lowercase SHA256 of root body")
 	expected := f.String("blueprint-sha256", "", "optional canonical Blueprint hash; require match before Graph access")
-	timeout := f.Duration("timeout", 2*time.Minute, "whole operation deadline, maximum 10m")
+	timeout := f.Duration("timeout", 2*time.Minute, "validation/Graph context budget after stdin decode; excludes blocking stdin/connector, maximum 10m")
 	if f.Parse(args) != nil || f.NArg() != 0 {
 		return emit("invalid_flags")
 	}
 	_ = diagnostic
-	r.MemoryRoot = process.FeedbackMemoryRoot{ID: *id, SHA256: *hash}
 	if (*mode != "validate" && *mode != "check-pin" && *mode != "publish") || *timeout <= 0 || *timeout > 10*time.Minute || *id <= 0 || !validHash(*hash) {
 		return emit("invalid_options")
 	}
+	r.MemoryRoot = process.FeedbackMemoryRoot{ID: *id, SHA256: *hash}
 	raw, err := io.ReadAll(io.LimitReader(input, process.MaxDefinitionBytes+1))
 	if err != nil || len(raw) > process.MaxDefinitionBytes {
 		return emit("invalid_blueprint")
@@ -118,7 +115,6 @@ func run(args []string, input io.Reader, output, diagnostic io.Writer, dial conn
 			r.CreatedNodes = append(r.CreatedNodes, failure.CreatedNodes...)
 			r.UncertainAllocation = failure.UncertainAllocation
 		}
-		// Native errors may carry remote response bodies. Never emit their text.
 		return emit("import_failed")
 	}
 	for _, n := range r.Publication.Members {
@@ -134,7 +130,6 @@ func run(args []string, input io.Reader, output, diagnostic io.Writer, dial conn
 		return emit("definition_readback_failed")
 	}
 	r.DefinitionSHA256 = snapshot.Hash
-	// Compare the returned definition against the exact content sent by Import.
 	if snapshot.Hash != process.Hash(recorder.bodies[r.Publication.ProcessID]) || snapshot.Name != b.Name {
 		return emit("definition_readback_mismatch")
 	}
@@ -193,7 +188,6 @@ func checkPin(ctx context.Context, g process.FeedbackPublisher, p process.Feedba
 	return nil
 }
 
-// Retains intended definition bytes in process memory only, never the receipt.
 type recordingPublisher struct {
 	process.FeedbackPublisher
 	bodies map[int64]string
