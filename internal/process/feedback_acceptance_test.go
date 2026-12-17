@@ -8,8 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +28,9 @@ type feedbackHTTP struct {
 	next          int64
 	writes        []string
 	contentWrites []int64
+	reads         []url.Values
+	listReply     func(url.Values, []map[string]any) map[string]any
+	writeFault    func(*http.Request, int64) bool
 }
 
 func feedbackPair(a, b int64) [2]int64 {
@@ -42,6 +47,10 @@ func (f *feedbackHTTP) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet {
 		q := r.URL.Query()
+		if q.Get("fields") == "id,type,name,content,rootNodeId" {
+			f.reads = append(f.reads, q)
+		}
+		selected := f.pathIDs(q.Get("path"))
 		if r.URL.Path == "/api/nodes/links" {
 			source, _ := strconv.ParseInt(q.Get("ids"), 10, 64)
 			rows := []process.Edge{}
@@ -61,6 +70,9 @@ func (f *feedbackHTTP) serve(w http.ResponseWriter, r *http.Request) {
 		rows := []map[string]any{}
 		for _, nodeID := range ids {
 			n := f.nodes[nodeID]
+			if selected != nil && !selected[nodeID] {
+				continue
+			}
 			if q.Get("id") != "" && q.Get("id") != strconv.FormatInt(nodeID, 10) {
 				continue
 			}
@@ -97,10 +109,19 @@ func (f *feedbackHTTP) serve(w http.ResponseWriter, r *http.Request) {
 				rows = rows[:limit]
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{"result": rows, "total": total})
+		envelope := map[string]any{"result": rows, "total": total}
+		if q.Get("fields") == "id,type,name,content,rootNodeId" && f.listReply != nil {
+			envelope = f.listReply(q, rows)
+		}
+		json.NewEncoder(w).Encode(envelope)
 		return
 	}
 	f.writes = append(f.writes, r.Method+" "+r.URL.Path)
+	if f.writeFault != nil && f.writeFault(r, id) {
+		w.WriteHeader(500)
+		fmt.Fprint(w, "synthetic known write failure")
+		return
+	}
 	switch {
 	case r.Method == http.MethodPost && len(parts) == 2:
 		n := map[string]any{}
@@ -166,6 +187,64 @@ func (f *feedbackHTTP) serve(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, `{}`)
 }
 
+func (f *feedbackHTTP) pathIDs(path string) map[int64]bool {
+	if path == "" {
+		return nil
+	}
+	segments := strings.Split(path, "/")
+	selected := map[int64]bool{}
+	for index, segment := range segments {
+		types := regexp.MustCompile(`type:([^,\]]+)`).FindStringSubmatch(segment)
+		names := []string{}
+		for _, encoded := range regexp.MustCompile(`"(?:\\.|[^"\\])*"`).FindAllString(segment, -1) {
+			var name string
+			_ = json.Unmarshal([]byte(encoded), &name)
+			names = append(names, name)
+		}
+		next := map[int64]bool{}
+		for id, n := range f.nodes {
+			kind := n["type"].(string)
+			if len(types) > 1 && !strings.Contains("|"+types[1]+"|", "|"+kind+"|") {
+				continue
+			}
+			matches := len(names) == 0
+			for _, name := range names {
+				value := n["name"].(string)
+				if value == name || strings.HasSuffix(name, "%") && strings.HasPrefix(value, strings.TrimSuffix(name, "%")) {
+					matches = true
+				}
+			}
+			if !matches {
+				continue
+			}
+			connected := index == 0
+			if index > 0 {
+				for _, e := range f.edges {
+					if e.Source == id && selected[e.Target] || e.Target == id && selected[e.Source] {
+						connected = true
+					}
+				}
+			}
+			if connected {
+				next[id] = true
+			}
+		}
+		selected = next
+	}
+	return selected
+}
+
+type feedbackModel struct{ modelFunc }
+
+func (m feedbackModel) ModelID() string { return "qwen3.8:27b" }
+
+func (m feedbackModel) SelectModel(_ context.Context, name string) (completion.Model, error) {
+	if name != "qwen3.8:27b" {
+		return nil, fmt.Errorf("unexpected fixture model %s", name)
+	}
+	return m, nil
+}
+
 type feedbackObservedGraph struct {
 	*divoid.Client
 	plans []process.GraphPlan
@@ -217,7 +296,9 @@ func TestFeedbackStructuralNativeFixtures(t *testing.T) {
 	}
 	python := process.FeedbackFixturePython(t)
 	observed := &feedbackObservedGraph{Client: client}
-	engine := &process.Engine{Graph: observed, Python: python}
+	engine := &process.Engine{Graph: observed, Python: python, Model: feedbackModel{modelFunc(func(context.Context, completion.Request) (completion.Result, error) {
+		return completion.Result{}, fmt.Errorf("unexpected setup completion")
+	})}}
 	setup := engine.Run(ctx, process.Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"snapshot": map[string]any{"setup": true}}})
 	if setup.Status != "completed" || setup.Error != nil {
 		t.Fatalf("setup %+v", setup)
@@ -236,19 +317,47 @@ func TestFeedbackStructuralNativeFixtures(t *testing.T) {
 	for _, call := range calls {
 		t.Run(call.Call, func(t *testing.T) {
 			modelCalls := 0
-			engine.Model = modelFunc(func(_ context.Context, r completion.Request) (completion.Result, error) {
+			engine.Model = feedbackModel{modelFunc(func(_ context.Context, r completion.Request) (completion.Result, error) {
 				modelCalls++
 				raw, _ := json.Marshal(call.Extracted["rating"])
-				return completion.Result{Calls: []completion.Call{{ID: "fixture", Name: "submit_facts", Arguments: raw}}}, nil
-			})
+				if len(r.Tools) != 0 || !reflect.DeepEqual(r.Thinking, completion.NamedThinking("medium")) {
+					t.Fatalf("invalid raw extraction request %+v", r)
+				}
+				return completion.Result{Text: string(raw), Thinking: r.Thinking}, nil
+			})}
 			before := len(f.writes)
 			beforeContent := len(f.contentWrites)
 			beforePlans := len(observed.plans)
+			beforeReads := len(f.reads)
 			response := engine.Run(ctx, process.Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"snapshot": call.Snapshot}})
 			if response.Status != "completed" || response.Error != nil {
 				t.Fatalf("call %s %+v", call.Call, response)
 			}
 			receipt := jsonNormalized(t, response.Output["receipt"]).(map[string]any)
+			readTypes := []string{}
+			for _, query := range f.reads[beforeReads:] {
+				if query.Get("rootNodeId") != strconv.FormatInt(root, 10) || query.Has("query") || query.Has("queries") || query.Get("count") != "500" {
+					t.Fatalf("nonmechanical read %v", query)
+				}
+				readTypes = append(readTypes, query.Get("type"))
+				if query.Get("type") == "feedback" && (!strings.Contains(query.Get("path"), `name:"Feedback rating `) || !strings.Contains(query.Get("path"), `"Feedback override `)) {
+					t.Fatalf("I3 path %v", query)
+				}
+				if query.Get("type") == "fact" && (!strings.Contains(query.Get("path"), `[type:job|campaign|customer,name:`) || !strings.HasSuffix(query.Get("path"), `/[type:fact]`)) {
+					t.Fatalf("I4 path %v", query)
+				}
+			}
+			wantReads := []string{"location-reference", "application", "feedback", "fact"}
+			if call.ModelCalls > 0 {
+				wantReads = append(wantReads, "topic")
+			}
+			if !reflect.DeepEqual(readTypes, wantReads) {
+				t.Fatalf("read types %v want %v", readTypes, wantReads)
+			}
+			if receipt["llmCalls"] != float64(modelCalls) {
+				t.Fatalf("LLM count receipt=%v actual=%d", receipt, modelCalls)
+			}
+
 			wantStatus := "completed"
 			if call.Call == "C-prime" {
 				wantStatus = "stale"
@@ -533,6 +642,9 @@ func assertFeedbackFinalFixture(t *testing.T, f *feedbackHTTP, data map[int64]ma
 			t.Fatalf("embedding %s=%v", n["name"], n["skipEmbedding"])
 		}
 		fields := feedbackFields(t, n)
+		if kind == "criterion-category" && fields["description"] != expectedFeedbackCategories[fields["name"].(string)] {
+			t.Fatalf("category description %v", fields)
+		}
 		for _, key := range required[kind] {
 			if _, ok := fields[key]; !ok {
 				t.Fatalf("missing %s.%s", n["name"], key)
@@ -652,5 +764,19 @@ func TestFeedbackPublicationAmbiguousCreateKeepsReconciliationSignal(t *testing.
 	}
 	if !strings.Contains(err.Error(), "500") {
 		t.Fatal("cause lost", err)
+	}
+}
+
+func TestFeedbackIngestFreshRootPortableAssets(t *testing.T) {
+	for _, blueprint := range []process.Blueprint{process.FeedbackStructuralFixture(), process.FeedbackSetup(), process.FeedbackIngest()} {
+		if err := process.Validate(context.Background(), blueprint); err != nil {
+			t.Fatal(err)
+		}
+		for _, node := range blueprint.Nodes {
+			if node.Type == "process-tool" && node.Body.(map[string]any)["builtin"] == "recall" {
+				t.Fatal("mechanical recall remains")
+			}
+		}
+		exportRoundTrip(t, blueprint)
 	}
 }

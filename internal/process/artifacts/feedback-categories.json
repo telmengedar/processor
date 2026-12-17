@@ -1,0 +1,10 @@
+{
+  "experience": "Years / type of professional experience required for the role.",
+  "languages": "Language skills required (e.g. German B2, English fluent).",
+  "certificates": "Mandatory licences, certificates or legal authorisations (e.g. Führerschein Klasse B).",
+  "education": "Required educational qualification (e.g. Ausbildung, Bachelor).",
+  "location": "Geographic constraint required (e.g. max commute distance, willingness to relocate).",
+  "tasks": "Specific job tasks or working conditions preferred (e.g. shift work, outdoor work).",
+  "skills": "Practical skills or competencies that are a plus (e.g. forklift operation, CNC programming).",
+  "other": "none of the above"
+}

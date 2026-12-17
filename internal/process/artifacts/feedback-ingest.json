@@ -1,0 +1,1332 @@
+{
+  "version": 2,
+  "name": "Feedback ingest",
+  "entry": "start",
+  "maxVisits": 64,
+  "maxJudgements": 6,
+  "maxDispatches": 8,
+  "inputs": {
+    "snapshot": {
+      "type": "object"
+    }
+  },
+  "outputs": {
+    "receipt": {
+      "type": "object"
+    }
+  },
+  "nodes": [
+    {
+      "symbol": "data_root",
+      "type": "memory-root",
+      "name": "Feedback memory (mamgo)",
+      "body": "Feedback memory (mamgo)"
+    },
+    {
+      "symbol": "reference_reader",
+      "type": "process-tool",
+      "name": "reference_reader",
+      "body": {
+        "version": 2,
+        "name": "reference_reader",
+        "description": "Read complete feedback memory under the authored root.",
+        "builtin": "graphList",
+        "schema": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "graphRead": {
+          "root": {
+            "nodeRef": "data_root"
+          },
+          "maxNodes": 1,
+          "resultBytes": 65536
+        }
+      }
+    },
+    {
+      "symbol": "application_reader",
+      "type": "process-tool",
+      "name": "application_reader",
+      "body": {
+        "version": 2,
+        "name": "application_reader",
+        "description": "Read complete feedback memory under the authored root.",
+        "builtin": "graphList",
+        "schema": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "graphRead": {
+          "root": {
+            "nodeRef": "data_root"
+          },
+          "maxNodes": 1
+        }
+      }
+    },
+    {
+      "symbol": "feedback_reader",
+      "type": "process-tool",
+      "name": "feedback_reader",
+      "body": {
+        "version": 2,
+        "name": "feedback_reader",
+        "description": "Read complete feedback memory under the authored root.",
+        "builtin": "graphList",
+        "schema": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "graphRead": {
+          "root": {
+            "nodeRef": "data_root"
+          },
+          "maxNodes": 3
+        }
+      }
+    },
+    {
+      "symbol": "fact_reader",
+      "type": "process-tool",
+      "name": "fact_reader",
+      "body": {
+        "version": 2,
+        "name": "fact_reader",
+        "description": "Read complete feedback memory under the authored root.",
+        "builtin": "graphList",
+        "schema": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "graphRead": {
+          "root": {
+            "nodeRef": "data_root"
+          },
+          "maxNodes": 500,
+          "resultBytes": 262144
+        }
+      }
+    },
+    {
+      "symbol": "topic_reader",
+      "type": "process-tool",
+      "name": "topic_reader",
+      "body": {
+        "version": 2,
+        "name": "topic_reader",
+        "description": "Read complete feedback memory under the authored root.",
+        "builtin": "graphList",
+        "schema": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "graphRead": {
+          "root": {
+            "nodeRef": "data_root"
+          },
+          "maxNodes": 2000,
+          "resultBytes": 262144
+        }
+      }
+    },
+    {
+      "symbol": "writer",
+      "type": "process-tool",
+      "name": "writer",
+      "body": {
+        "version": 2,
+        "name": "writer",
+        "description": "Apply the deterministic feedback-memory plan.",
+        "builtin": "graphApply",
+        "schema": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "graphWrite": {
+          "root": {
+            "nodeRef": "data_root"
+          },
+          "types": [
+            "customer",
+            "campaign",
+            "job",
+            "job-category",
+            "seniority",
+            "location",
+            "region",
+            "applicant",
+            "application",
+            "suitability-band",
+            "outcome",
+            "criterion-category",
+            "feedback",
+            "topic",
+            "fact",
+            "insight"
+          ]
+        }
+      }
+    },
+    {
+      "symbol": "setup_writer",
+      "type": "process-tool",
+      "name": "setup_writer",
+      "body": {
+        "version": 2,
+        "name": "setup_writer",
+        "description": "Apply the deterministic feedback-memory plan.",
+        "builtin": "graphApply",
+        "schema": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "graphWrite": {
+          "root": {
+            "nodeRef": "data_root"
+          },
+          "types": [
+            "location-reference"
+          ]
+        }
+      }
+    },
+    {
+      "symbol": "extract_prompt",
+      "type": "process-prompt-template",
+      "name": "extract_prompt",
+      "body": "asset:feedback-extract.md"
+    },
+    {
+      "symbol": "repair_prompt",
+      "type": "process-prompt-template",
+      "name": "repair_prompt",
+      "body": "asset:feedback-extract-repair.md"
+    },
+    {
+      "symbol": "start",
+      "type": "process-step",
+      "name": "start",
+      "body": {
+        "version": 2,
+        "key": "start",
+        "kind": "code",
+        "input": {
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "start_code",
+      "type": "process-step-code",
+      "name": "start_code",
+      "body": "feedback:initial(c)"
+    },
+    {
+      "symbol": "setup",
+      "type": "process-step",
+      "name": "setup",
+      "body": {
+        "version": 2,
+        "key": "setup",
+        "kind": "code",
+        "input": {},
+        "exports": {
+          "plan": {
+            "source": "result",
+            "path": ""
+          }
+        }
+      }
+    },
+    {
+      "symbol": "setup_code",
+      "type": "process-step-code",
+      "name": "setup_code",
+      "body": "feedback:setup"
+    },
+    {
+      "symbol": "setup_apply",
+      "type": "process-step",
+      "name": "setup_apply",
+      "body": {
+        "version": 2,
+        "key": "setup_apply",
+        "kind": "action",
+        "input": {
+          "plan": {
+            "source": "transport",
+            "path": "plan"
+          }
+        },
+        "exports": {
+          "receipt": {
+            "source": "result",
+            "path": "value"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "setup_done",
+      "type": "process-step",
+      "name": "setup_done",
+      "body": {
+        "version": 2,
+        "key": "setup_done",
+        "kind": "return",
+        "output": {
+          "receipt": {
+            "source": "transport",
+            "path": "receipt"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "reference",
+      "type": "process-step",
+      "name": "reference",
+      "body": {
+        "version": 2,
+        "key": "reference",
+        "kind": "action",
+        "input": {
+          "query": {
+            "type": "location-reference",
+            "name": "Location reference"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "read": {
+            "source": "result",
+            "path": ""
+          }
+        }
+      }
+    },
+    {
+      "symbol": "reference_check",
+      "type": "process-step",
+      "name": "reference_check",
+      "body": {
+        "version": 2,
+        "key": "reference_check",
+        "kind": "code",
+        "input": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "read": {
+            "source": "transport",
+            "path": "read"
+          },
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          },
+          "query": {
+            "source": "local",
+            "path": "query"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "reference_check_code",
+      "type": "process-step-code",
+      "name": "reference_check_code",
+      "body": "feedback:read_result(c, 'reference')"
+    },
+    {
+      "symbol": "application",
+      "type": "process-step",
+      "name": "application",
+      "body": {
+        "version": 2,
+        "key": "application",
+        "kind": "action",
+        "input": {
+          "query": {
+            "source": "transport",
+            "path": "query"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "read": {
+            "source": "result",
+            "path": ""
+          }
+        }
+      }
+    },
+    {
+      "symbol": "application_check",
+      "type": "process-step",
+      "name": "application_check",
+      "body": {
+        "version": 2,
+        "key": "application_check",
+        "kind": "code",
+        "input": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "read": {
+            "source": "transport",
+            "path": "read"
+          },
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          },
+          "query": {
+            "source": "local",
+            "path": "query"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "application_check_code",
+      "type": "process-step-code",
+      "name": "application_check_code",
+      "body": "feedback:read_result(c, 'application')"
+    },
+    {
+      "symbol": "feedback",
+      "type": "process-step",
+      "name": "feedback",
+      "body": {
+        "version": 2,
+        "key": "feedback",
+        "kind": "action",
+        "input": {
+          "query": {
+            "source": "transport",
+            "path": "query"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "read": {
+            "source": "result",
+            "path": ""
+          }
+        }
+      }
+    },
+    {
+      "symbol": "feedback_check",
+      "type": "process-step",
+      "name": "feedback_check",
+      "body": {
+        "version": 2,
+        "key": "feedback_check",
+        "kind": "code",
+        "input": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "read": {
+            "source": "transport",
+            "path": "read"
+          },
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          },
+          "query": {
+            "source": "local",
+            "path": "query"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "feedback_check_code",
+      "type": "process-step-code",
+      "name": "feedback_check_code",
+      "body": "feedback:read_result(c, 'feedback')"
+    },
+    {
+      "symbol": "facts",
+      "type": "process-step",
+      "name": "facts",
+      "body": {
+        "version": 2,
+        "key": "facts",
+        "kind": "action",
+        "input": {
+          "query": {
+            "source": "transport",
+            "path": "query"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "read": {
+            "source": "result",
+            "path": ""
+          }
+        }
+      }
+    },
+    {
+      "symbol": "facts_check",
+      "type": "process-step",
+      "name": "facts_check",
+      "body": {
+        "version": 2,
+        "key": "facts_check",
+        "kind": "code",
+        "input": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "read": {
+            "source": "transport",
+            "path": "read"
+          },
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "facts_check_code",
+      "type": "process-step-code",
+      "name": "facts_check_code",
+      "body": "feedback:read_result(c, 'facts')"
+    },
+    {
+      "symbol": "items",
+      "type": "process-step",
+      "name": "items",
+      "body": {
+        "version": 2,
+        "key": "items",
+        "kind": "code",
+        "input": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "items_code",
+      "type": "process-step-code",
+      "name": "items_code",
+      "body": "feedback:prepare_items(c)"
+    },
+    {
+      "symbol": "topics",
+      "type": "process-step",
+      "name": "topics",
+      "body": {
+        "version": 2,
+        "key": "topics",
+        "kind": "action",
+        "input": {
+          "query": {
+            "type": "topic"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "read": {
+            "source": "result",
+            "path": ""
+          }
+        }
+      }
+    },
+    {
+      "symbol": "topics_check",
+      "type": "process-step",
+      "name": "topics_check",
+      "body": {
+        "version": 2,
+        "key": "topics_check",
+        "kind": "code",
+        "input": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "read": {
+            "source": "transport",
+            "path": "read"
+          },
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "topics_check_code",
+      "type": "process-step-code",
+      "name": "topics_check_code",
+      "body": "feedback:read_result(c, 'topics')"
+    },
+    {
+      "symbol": "select_item",
+      "type": "process-step",
+      "name": "select_item",
+      "body": {
+        "version": 2,
+        "key": "select_item",
+        "kind": "code",
+        "input": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "select_item_code",
+      "type": "process-step-code",
+      "name": "select_item_code",
+      "body": "feedback:select_item(c)"
+    },
+    {
+      "symbol": "judge",
+      "type": "process-step",
+      "name": "judge",
+      "body": {
+        "version": 2,
+        "key": "judge",
+        "kind": "judgement",
+        "input": {
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
+          },
+          "state": {
+            "source": "transport",
+            "path": "state"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "raw": {
+            "source": "result",
+            "path": "reply"
+          }
+        },
+        "thinking": "medium",
+        "context": [
+          {
+            "key": "outputSchema",
+            "value": "feedback:outputSchema",
+            "required": true
+          }
+        ]
+      }
+    },
+    {
+      "symbol": "judge_check",
+      "type": "process-step",
+      "name": "judge_check",
+      "body": {
+        "version": 2,
+        "key": "judge_check",
+        "kind": "code",
+        "input": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "raw": {
+            "source": "transport",
+            "path": "raw"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          },
+          "validationErrors": {
+            "source": "local",
+            "path": "validationErrors"
+          },
+          "previousOutputJson": {
+            "source": "local",
+            "path": "previousOutputJson"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "judge_check_code",
+      "type": "process-step-code",
+      "name": "judge_check_code",
+      "body": "feedback:check_extraction(c, False)"
+    },
+    {
+      "symbol": "repair",
+      "type": "process-step",
+      "name": "repair",
+      "body": {
+        "version": 2,
+        "key": "repair",
+        "kind": "judgement",
+        "input": {
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
+          },
+          "state": {
+            "source": "transport",
+            "path": "state"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "raw": {
+            "source": "result",
+            "path": "reply"
+          }
+        },
+        "thinking": "medium",
+        "context": [
+          {
+            "key": "outputSchema",
+            "value": "feedback:outputSchema",
+            "required": true
+          },
+          {
+            "key": "originalInstructions",
+            "value": "feedback:instructions",
+            "required": true
+          },
+          {
+            "key": "previousOutputJson",
+            "value": {
+              "source": "transport",
+              "path": "previousOutputJson"
+            },
+            "required": true
+          },
+          {
+            "key": "validationErrors",
+            "value": {
+              "source": "transport",
+              "path": "validationErrors"
+            },
+            "required": true
+          }
+        ]
+      }
+    },
+    {
+      "symbol": "repair_check",
+      "type": "process-step",
+      "name": "repair_check",
+      "body": {
+        "version": 2,
+        "key": "repair_check",
+        "kind": "code",
+        "input": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "raw": {
+            "source": "transport",
+            "path": "raw"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          },
+          "validationErrors": {
+            "source": "local",
+            "path": "validationErrors"
+          },
+          "previousOutputJson": {
+            "source": "local",
+            "path": "previousOutputJson"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "repair_check_code",
+      "type": "process-step-code",
+      "name": "repair_check_code",
+      "body": "feedback:check_extraction(c, True)"
+    },
+    {
+      "symbol": "advance",
+      "type": "process-step",
+      "name": "advance",
+      "body": {
+        "version": 2,
+        "key": "advance",
+        "kind": "code",
+        "input": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "advance_code",
+      "type": "process-step-code",
+      "name": "advance_code",
+      "body": "feedback:advance_item(c)"
+    },
+    {
+      "symbol": "plan",
+      "type": "process-step",
+      "name": "plan",
+      "body": {
+        "version": 2,
+        "key": "plan",
+        "kind": "code",
+        "input": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          },
+          "summary": {
+            "source": "result",
+            "path": ""
+          }
+        }
+      }
+    },
+    {
+      "symbol": "plan_code",
+      "type": "process-step-code",
+      "name": "plan_code",
+      "body": "feedback:prepare_apply(c)"
+    },
+    {
+      "symbol": "apply",
+      "type": "process-step",
+      "name": "apply",
+      "body": {
+        "version": 2,
+        "key": "apply",
+        "kind": "action",
+        "input": {
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
+          },
+          "state": {
+            "source": "transport",
+            "path": "state"
+          }
+        },
+        "exports": {
+          "report": {
+            "source": "result",
+            "path": "value"
+          },
+          "summary": {
+            "source": "transport",
+            "path": "summary"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "finish",
+      "type": "process-step",
+      "name": "finish",
+      "body": {
+        "version": 2,
+        "key": "finish",
+        "kind": "code",
+        "input": {
+          "report": {
+            "source": "transport",
+            "path": "report"
+          },
+          "summary": {
+            "source": "transport",
+            "path": "summary"
+          }
+        },
+        "exports": {
+          "receipt": {
+            "source": "result",
+            "path": ""
+          }
+        }
+      }
+    },
+    {
+      "symbol": "finish_code",
+      "type": "process-step-code",
+      "name": "finish_code",
+      "body": "feedback:finish(c)"
+    },
+    {
+      "symbol": "done",
+      "type": "process-step",
+      "name": "done",
+      "body": {
+        "version": 2,
+        "key": "done",
+        "kind": "return",
+        "output": {
+          "receipt": {
+            "source": "transport",
+            "path": "receipt"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "read_failed",
+      "type": "process-step",
+      "name": "read_failed",
+      "body": {
+        "version": 2,
+        "key": "read_failed",
+        "kind": "return",
+        "output": {
+          "receipt": {
+            "source": "transport",
+            "path": "state.receipt"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "judge_code",
+      "type": "process-step-code",
+      "name": "judge_code",
+      "body": "feedback:prepare_judgement(c)"
+    },
+    {
+      "symbol": "repair_code",
+      "type": "process-step-code",
+      "name": "repair_code",
+      "body": "feedback:prepare_judgement(c)"
+    },
+    {
+      "symbol": "apply_code",
+      "type": "process-step-code",
+      "name": "apply_code",
+      "body": "feedback:apply_plan(c)"
+    }
+  ],
+  "edges": [
+    {
+      "from": "start_code",
+      "to": "start",
+      "role": "code"
+    },
+    {
+      "from": "start",
+      "to": "setup",
+      "name": "setup"
+    },
+    {
+      "from": "start",
+      "to": "reference",
+      "name": "reference"
+    },
+    {
+      "from": "start",
+      "to": "read_failed",
+      "name": "failed"
+    },
+    {
+      "from": "setup_code",
+      "to": "setup",
+      "role": "code"
+    },
+    {
+      "from": "setup_writer",
+      "to": "setup_apply",
+      "role": "tool"
+    },
+    {
+      "from": "setup",
+      "to": "setup_apply",
+      "default": true
+    },
+    {
+      "from": "setup_apply",
+      "to": "setup_done",
+      "default": true
+    },
+    {
+      "from": "reference_reader",
+      "to": "reference",
+      "role": "tool"
+    },
+    {
+      "from": "reference_check_code",
+      "to": "reference_check",
+      "role": "code"
+    },
+    {
+      "from": "reference",
+      "to": "reference_check",
+      "default": true
+    },
+    {
+      "from": "reference_check",
+      "to": "application",
+      "name": "next"
+    },
+    {
+      "from": "reference_check",
+      "to": "read_failed",
+      "name": "failed"
+    },
+    {
+      "from": "application_reader",
+      "to": "application",
+      "role": "tool"
+    },
+    {
+      "from": "application_check_code",
+      "to": "application_check",
+      "role": "code"
+    },
+    {
+      "from": "application",
+      "to": "application_check",
+      "default": true
+    },
+    {
+      "from": "application_check",
+      "to": "feedback",
+      "name": "next"
+    },
+    {
+      "from": "application_check",
+      "to": "read_failed",
+      "name": "failed"
+    },
+    {
+      "from": "feedback_reader",
+      "to": "feedback",
+      "role": "tool"
+    },
+    {
+      "from": "feedback_check_code",
+      "to": "feedback_check",
+      "role": "code"
+    },
+    {
+      "from": "feedback",
+      "to": "feedback_check",
+      "default": true
+    },
+    {
+      "from": "feedback_check",
+      "to": "facts",
+      "name": "next"
+    },
+    {
+      "from": "feedback_check",
+      "to": "read_failed",
+      "name": "failed"
+    },
+    {
+      "from": "fact_reader",
+      "to": "facts",
+      "role": "tool"
+    },
+    {
+      "from": "facts_check_code",
+      "to": "facts_check",
+      "role": "code"
+    },
+    {
+      "from": "facts",
+      "to": "facts_check",
+      "default": true
+    },
+    {
+      "from": "facts_check",
+      "to": "items",
+      "name": "next"
+    },
+    {
+      "from": "facts_check",
+      "to": "read_failed",
+      "name": "failed"
+    },
+    {
+      "from": "items_code",
+      "to": "items",
+      "role": "code"
+    },
+    {
+      "from": "items",
+      "to": "topics",
+      "name": "topics"
+    },
+    {
+      "from": "items",
+      "to": "plan",
+      "name": "plan"
+    },
+    {
+      "from": "items",
+      "to": "read_failed",
+      "name": "stale"
+    },
+    {
+      "from": "topic_reader",
+      "to": "topics",
+      "role": "tool"
+    },
+    {
+      "from": "topics_check_code",
+      "to": "topics_check",
+      "role": "code"
+    },
+    {
+      "from": "topics",
+      "to": "topics_check",
+      "default": true
+    },
+    {
+      "from": "topics_check",
+      "to": "select_item",
+      "name": "next"
+    },
+    {
+      "from": "topics_check",
+      "to": "read_failed",
+      "name": "failed"
+    },
+    {
+      "from": "select_item_code",
+      "to": "select_item",
+      "role": "code"
+    },
+    {
+      "from": "select_item",
+      "to": "plan",
+      "name": "plan"
+    },
+    {
+      "from": "select_item",
+      "to": "judge",
+      "name": "judge"
+    },
+    {
+      "from": "extract_prompt",
+      "to": "judge",
+      "role": "prompt"
+    },
+    {
+      "from": "judge_check_code",
+      "to": "judge_check",
+      "role": "code"
+    },
+    {
+      "from": "judge",
+      "to": "judge_check",
+      "default": true
+    },
+    {
+      "from": "judge_check",
+      "to": "advance",
+      "name": "advance"
+    },
+    {
+      "from": "repair_prompt",
+      "to": "repair",
+      "role": "prompt"
+    },
+    {
+      "from": "repair_check_code",
+      "to": "repair_check",
+      "role": "code"
+    },
+    {
+      "from": "repair",
+      "to": "repair_check",
+      "default": true
+    },
+    {
+      "from": "repair_check",
+      "to": "advance",
+      "name": "advance"
+    },
+    {
+      "from": "judge_check",
+      "to": "repair",
+      "name": "repair"
+    },
+    {
+      "from": "advance_code",
+      "to": "advance",
+      "role": "code"
+    },
+    {
+      "from": "advance",
+      "to": "select_item",
+      "default": true
+    },
+    {
+      "from": "plan_code",
+      "to": "plan",
+      "role": "code"
+    },
+    {
+      "from": "writer",
+      "to": "apply",
+      "role": "tool"
+    },
+    {
+      "from": "plan",
+      "to": "apply",
+      "default": true
+    },
+    {
+      "from": "finish_code",
+      "to": "finish",
+      "role": "code"
+    },
+    {
+      "from": "apply",
+      "to": "finish",
+      "default": true
+    },
+    {
+      "from": "finish",
+      "to": "done",
+      "default": true
+    },
+    {
+      "from": "judge_code",
+      "to": "judge",
+      "role": "code"
+    },
+    {
+      "from": "repair_code",
+      "to": "repair",
+      "role": "code"
+    },
+    {
+      "from": "apply_code",
+      "to": "apply",
+      "role": "code"
+    }
+  ]
+}
