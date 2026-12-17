@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"fmt"
+	"time"
 )
 
 //go:embed domain.go
@@ -40,10 +41,25 @@ func validDomainBinding(o options, bindings []domainBinding) bool {
 	if _, ok := domainEnum(o.domainProfile, "setup-v1", "ingest-v1", "consolidation-v1", "guidance-v1"); !ok {
 		return false
 	}
+	seen := make(map[domainBinding]bool, len(bindings))
+	matched := false
 	for _, b := range bindings {
+		pin := options{processID: b.processID, processHash: b.processHash, rootID: b.rootID, rootHash: b.rootHash, calls: 1, deadline: time.Second}
+		if !pin.valid() {
+			return false
+		}
+		if _, ok := domainEnum(b.profile, "setup-v1", "ingest-v1", "consolidation-v1", "guidance-v1"); !ok {
+			return false
+		}
+		key := b
+		key.profile = ""
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
 		if b.processID == o.processID && b.processHash == o.processHash && b.rootID == o.rootID && b.rootHash == o.rootHash && b.profile == o.domainProfile {
-			return true
+			matched = true
 		}
 	}
-	return false
+	return matched
 }

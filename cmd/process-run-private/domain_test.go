@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"github.com/telmengedar/processor/internal/boot"
 	"github.com/telmengedar/processor/internal/process"
 	"math"
+	"os"
 	"strings"
 	"testing"
 )
@@ -230,5 +233,114 @@ func TestDomainSelectedFieldsRejectMissingAndWrongTypes(t *testing.T) {
 	d, ok, hold := projectDomain("consolidation-v1", o)
 	if ok || !hold || d.State != "partial" || d.Counters.PlannedApplies != nil || d.ScopesByRow["row9"].Updated != 1 {
 		t.Fatal("unknown partial metrics")
+	}
+}
+
+func TestDomainBindingDuplicateRefused(t *testing.T) {
+	_, o := fixture(t)
+	o.domainProfile = "ingest-v1"
+	o.domainSchema = domainSchemaHash()
+	b := domainBinding{o.processID, o.processHash, o.rootID, o.rootHash, o.domainProfile}
+	if !validDomainBinding(o, []domainBinding{b}) {
+		t.Fatal("valid control refused")
+	}
+	conflict := b
+	conflict.profile = "setup-v1"
+	for _, table := range [][]domainBinding{{b, b}, {b, conflict}, {conflict, b}, {b, {0, "bad", 0, "bad", "bad"}}} {
+		if validDomainBinding(o, table) {
+			t.Fatal("invalid table accepted")
+		}
+	}
+	for _, mutate := range []func(*domainBinding){func(b *domainBinding) { b.processID = 0 }, func(b *domainBinding) { b.rootID = b.processID }, func(b *domainBinding) { b.rootHash = "BAD" }, func(b *domainBinding) { b.processHash = "BAD" }, func(b *domainBinding) { b.profile = "bad" }} {
+		bad := b
+		bad.processID = 99
+		mutate(&bad)
+		for _, table := range [][]domainBinding{{b, bad}, {bad, b}} {
+			if validDomainBinding(o, table) {
+				t.Fatal("malformed unrelated tuple accepted")
+			}
+		}
+	}
+}
+
+func TestDomainSchemaEmbeddedByteDigest(t *testing.T) {
+	a, err := os.ReadFile("domain.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile("domain_counters.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := append([]byte("processor-private-domain-schema/v1\n"), a...)
+	body = append(body, 0)
+	body = append(body, b...)
+	expected := fmt.Sprintf("%x", sha256.Sum256(body))
+	if expected != "3b6f54437ea28f988ccc1146bfe783e2bf15c67d273cbffde58d7f801239b94e" {
+		t.Fatal("mapping bytes changed; review and freeze schema oracle")
+	}
+	if domainSchemaHash() != expected {
+		t.Fatal("schema digest omits or changes frozen bytes")
+	}
+}
+
+func TestDomainRunnerUnknownHoldAndWire(t *testing.T) {
+	g, o := fixture(t)
+	output := ingestDomainFixture()
+	output["receipt"].(map[string]any)["graphStatus"] = "UNKNOWN"
+	body, err := json.Marshal(process.Step{Version: 2, Kind: "return", Key: "end", Output: output})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := g.nodes[2]
+	step.Content = string(body)
+	g.nodes[2] = step
+	var def process.Definition
+	if err := json.Unmarshal([]byte(g.nodes[1].Content), &def); err != nil {
+		t.Fatal(err)
+	}
+	def.Outputs = map[string]process.Declaration{"receipt": {Type: "object"}}
+	def.Members[0].SHA256 = process.Hash(step.Content)
+	body, err = json.Marshal(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := g.nodes[1]
+	node.Content = string(body)
+	g.nodes[1] = node
+	o.processHash = process.Hash(node.Content)
+	o.domainProfile = "ingest-v1"
+	o.domainSchema = domainSchemaHash()
+	saved := compiledDomainBindings
+	t.Cleanup(func() { compiledDomainBindings = saved })
+	compiledDomainBindings = []domainBinding{{o.processID, o.processHash, o.rootID, o.rootHash, o.domainProfile}}
+	model := &fakeModel{}
+	r := execute(context.Background(), o, process.Request{ProcessID: 1, Arguments: map[string]any{"snapshot": "PRIVATE"}}, g, model, boot.LimitsConfig{})
+	if r.NativeStatus != "completed" || r.Outcome != "completed" || !r.DomainMeasurementsAvailable || g.processReads != 2 || model.calls != 0 || g.writes != 0 {
+		t.Fatal("native fixture did not reach domain consumer")
+	}
+	if !r.Hold {
+		t.Fatal("domain UNKNOWN did not hold completed native execution")
+	}
+	body, err = json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Hold         bool   `json:"hold"`
+		NativeStatus string `json:"nativeStatus"`
+		Domain       struct {
+			AcceptedFactCount uint64 `json:"acceptedFactCount"`
+			GraphStatus       string `json:"graphStatus"`
+		} `json:"domain"`
+	}
+	if err := json.Unmarshal(body, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if !wire.Hold || wire.NativeStatus != "completed" || wire.Domain.GraphStatus != "UNKNOWN" || wire.Domain.AcceptedFactCount != 5 {
+		t.Fatal("domain wire contract missing or wrong")
+	}
+	if bytes.Contains(body, []byte("PRIVATE")) {
+		t.Fatal("private wire leak")
 	}
 }
