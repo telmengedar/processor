@@ -2,6 +2,8 @@ package process
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"github.com/telmengedar/processor/internal/completion"
@@ -160,8 +162,10 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 			calls := 0
+			var measuredMessages []int
 			model := completionModel(func(_ context.Context, r completion.Request) (completion.Result, error) {
 				calls++
+				measuredMessages = append(measuredMessages, len(mustConsolidationJSON(r.Messages)))
 				var input struct {
 					Input struct {
 						Facts []map[string]any `json:"facts"`
@@ -189,6 +193,18 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 			engine := &Engine{Graph: g, Python: p, Model: consolidationConfiguredModel{model}}
 			result := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
 			assertConsolidationCustomerReceiptRows(t, result.Output)
+			rows := consolidationMeasurementRows(t, result.Output)
+			if len(rows) != 1 || rows[0][3] != 2 || rows[0][6] != max(measuredMessages[0], measuredMessages[1]) {
+				t.Fatalf("actual stage metrics=%v messages=%v", rows, measuredMessages)
+			}
+			if terminal {
+				if rows[0][9] != -1 || rows[0][4] != 0 {
+					t.Fatal(rows)
+				}
+			} else if rows[0][9] != 2 || rows[0][4] != 1 {
+				t.Fatal(rows)
+			}
+
 			if result.Status != "completed" || result.Error != nil {
 				t.Fatalf("run=%+v calls=%d plans=%d", result, calls, len(g.plans))
 			}
@@ -208,6 +224,9 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 			calls = 0
 			replay := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
 			assertConsolidationCustomerReceiptRows(t, replay.Output)
+			if len(consolidationMeasurementRows(t, replay.Output)) != 0 {
+				t.Fatal("no-call outcome retained stage metrics")
+			}
 			if replay.Status != "completed" || calls != 0 {
 				t.Fatalf("replay=%+v calls=%d", replay, calls)
 			}
@@ -218,6 +237,9 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 			g.rows["customer"][0].Content = "Synthetic\n\nFields\ncustomerId: 9\nname: \"Renamed customer\""
 			renamed := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
 			assertConsolidationCustomerReceiptRows(t, renamed.Output)
+			if len(consolidationMeasurementRows(t, renamed.Output)) != 0 {
+				t.Fatal("no-call outcome retained stage metrics")
+			}
 			if renamed.Status != "completed" || calls != 0 || len(g.plans) != 1 {
 				t.Fatalf("relabel error=%v calls=%d plans=%d", renamed.Error, calls, len(g.plans))
 			}
@@ -249,6 +271,9 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 			g.rows["customer"][0].Content = "Synthetic\n\nFields\ncustomerId: 9\nname: \"   \""
 			missing := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
 			assertConsolidationCustomerReceiptRows(t, missing.Output)
+			if len(consolidationMeasurementRows(t, missing.Output)) != 0 {
+				t.Fatal("no-call outcome retained stage metrics")
+			}
 			if missing.Status != "completed" || calls != 0 || len(g.plans) != 1 || !strings.Contains(g.rows["insight"][0].Content, `customerLabelSource: "fallback"`) || !strings.Contains(g.rows["insight"][0].Name, "Kunde 9") {
 				t.Fatalf("fallback error=%v calls=%d plans=%d", missing.Error, calls, len(g.plans))
 			}
@@ -386,7 +411,7 @@ original=json.load(sys.stdin)
 state=p5_prepare(copy.deepcopy(original))['value']
 reference,facts,old,scopes,_,_=p5_load(copy.deepcopy(original))
 projection,mapping,kind,label,count=p5_stage(scopes[0],[facts[k] for k in scopes[0]['keys']],state)
-print(compact({'projection':projection,'state':state,'uniqueProjection':[p5_projection(f,i) for i,f in enumerate(sorted(facts.values(),key=lambda f:f['key']))], 'identityMapping':sorted(facts),'candidateScopes':scopes,'planner':p5_capacity_plan(scopes[0],[facts[k] for k in scopes[0]['keys']],32768),'statementOnlyBytes':sum(len(f['statement'].encode()) for f in facts.values()),'uniqueStatements':len({f['statement'] for f in facts.values()}),'chunkInputs':[{'scope':scopes[0]['labels']['judgement'],'facts':[p5_projection(sorted(facts.values(),key=lambda f:f['key'])[i],i) for i in ch['indices']],'split-topic':ch['split']} for ch in p5_capacity_plan(scopes[0],[facts[k] for k in scopes[0]['keys']],32768)['chunks']]}))
+print(compact({'projection':projection,'state':state,'uniqueProjection':[p5_projection(f,i) for i,f in enumerate(sorted(facts.values(),key=lambda f:f['key']))], 'identityMapping':sorted(facts),'candidateScopes':scopes,'planner':p5_capacity_plan(scopes[0],[facts[k] for k in scopes[0]['keys']],32768,state.get('measurementReserve',0)),'statementOnlyBytes':sum(len(f['statement'].encode()) for f in facts.values()),'uniqueStatements':len({f['statement'] for f in facts.values()}),'chunkInputs':[{'scope':scopes[0]['labels']['judgement'],'facts':[p5_projection(sorted(facts.values(),key=lambda f:f['key'])[i],i) for i in ch['indices']],'split-topic':ch['split']} for ch in p5_capacity_plan(scopes[0],[facts[k] for k in scopes[0]['keys']],32768,state.get('measurementReserve',0))['chunks']]}))
 `
 	command := exec.Command("python3", "-c", script)
 	command.Stdin = strings.NewReader(string(mustConsolidationJSON(data)))
@@ -755,7 +780,7 @@ def execute(c):
  raw=copy.deepcopy(c)
  reference,facts,old,scopes,_,_=p5_load(raw)
  scope=scopes[snapshot['cursor']]
- planned=p5_capacity_plan(scope,[facts[k] for k in scope['keys']],snapshot.get('bound',32768))['schedule'][snapshot['stage']][2]
+ planned=p5_capacity_plan(scope,[facts[k] for k in scope['keys']],snapshot.get('bound',32768),snapshot.get('measurementReserve',0))['schedule'][snapshot['stage']][2]
  retained={name:{'ok':True,'value':None} for name in ['customer','reference','customerFacts','jobFacts','campaignFacts','customerFeedback','jobFeedback','campaignFeedback','jobs','insights']}
  retained['state']=snapshot
  charged=len(p5_encoded(retained))
@@ -773,33 +798,7 @@ def execute(c):
 			b.Nodes[i].Body = step
 		}
 	}
-	g := &consolidationGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, rows: map[string][]GraphListNode{
-		"customer":           {{ID: 99, Type: "customer", Name: "Customer 9 — Synthetic customer", Content: "Synthetic\n\nFields\ncustomerId: 9\nname: \"Synthetic customer\""}},
-		"location-reference": {{ID: 100, Type: "location-reference", Name: "Location reference", Content: `{"referenceVersion":"test","areas":[],"stateAliases":{}}`}}}}
-	fields := func(v map[string]any) string {
-		out := "Synthetic\n\nFields\n"
-		for k, value := range v {
-			raw, _ := json.Marshal(value)
-			out += k + ": " + string(raw) + "\n"
-		}
-		return out
-	}
-	for i := 0; i < 400; i++ {
-		topic := "large"
-		if i == 0 {
-			topic = "other"
-		}
-		if i == 1 || i == 2 {
-			topic = "contradiction"
-		}
-		polarity := "demand"
-		if i == 2 {
-			polarity = "acceptance"
-		}
-		key := fmt.Sprintf("Fact Job %d | %s | skills: %s", i, polarity, topic)
-		g.rows["jobFacts"] = append(g.rows["jobFacts"], GraphListNode{ID: int64(200 + i), Type: "fact", Name: key, Content: fields(map[string]any{"statement": fmt.Sprintf("Für Job %d: ", i) + strings.Repeat("Ä", 470), "polarity": polarity, "category": "skills", "topic": topic, "scope": "job", "support": 1, "latestEvidenceAt": "2026-12-17T00:00:00Z", "evidence": []string{fmt.Sprintf("Feedback rating %d@2026-12-17T00:00:00Z", i)}})})
-		g.rows["job"] = append(g.rows["job"], GraphListNode{ID: int64(400 + i), Type: "job", Name: fmt.Sprintf("Job %d", i), Content: fields(map[string]any{"jobId": i, "title": fmt.Sprintf("Job %d", i), "mgoCategory": 17, "expertise": 1, "country": "de", "state": "Berlin", "city": "Berlin"})})
-	}
+	g := consolidation400Graph()
 	pub, err := Import(context.Background(), g, b)
 	if err != nil {
 		t.Fatal(err)
@@ -857,6 +856,10 @@ def execute(c):
 	})
 	result := (&Engine{Graph: g, Python: p, Model: consolidationConfiguredModel{model}}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
 
+	metricRows := consolidationMeasurementRows(t, result.Output)
+	if len(metricRows) != calls {
+		t.Fatalf("metric rows=%d calls=%d", len(metricRows), calls)
+	}
 	planner := probe["planner"].(map[string]any)
 	planned := len(planner["schedule"].([]any))
 	if result.Status != "completed" || result.Error != nil || calls != planned {
@@ -1342,4 +1345,172 @@ func consolidationFixtureContent(title string, fields map[string]any) string {
 		text += key + ": " + string(mustConsolidationJSON(value)) + "\n"
 	}
 	return strings.TrimSuffix(text, "\n")
+}
+
+func consolidation400Graph() *consolidationGraph {
+	g := &consolidationGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, rows: map[string][]GraphListNode{
+		"customer":           {{ID: 99, Type: "customer", Name: "Customer 9 — Synthetic customer", Content: "Synthetic\n\nFields\ncustomerId: 9\nname: \"Synthetic customer\""}},
+		"location-reference": {{ID: 100, Type: "location-reference", Name: "Location reference", Content: `{"referenceVersion":"test","areas":[],"stateAliases":{}}`}}}}
+	fields := func(v map[string]any) string {
+		out := "Synthetic\n\nFields\n"
+		for k, value := range v {
+			raw, _ := json.Marshal(value)
+			out += k + ": " + string(raw) + "\n"
+		}
+		return out
+	}
+	for i := 0; i < 400; i++ {
+		topic := "large"
+		if i == 0 {
+			topic = "other"
+		}
+		if i == 1 || i == 2 {
+			topic = "contradiction"
+		}
+		polarity := "demand"
+		if i == 2 {
+			polarity = "acceptance"
+		}
+		key := fmt.Sprintf("Fact Job %d | %s | skills: %s", i, polarity, topic)
+		g.rows["jobFacts"] = append(g.rows["jobFacts"], GraphListNode{ID: int64(200 + i), Type: "fact", Name: key, Content: fields(map[string]any{"statement": fmt.Sprintf("Für Job %d: ", i) + strings.Repeat("Ä", 470), "polarity": polarity, "category": "skills", "topic": topic, "scope": "job", "support": 1, "latestEvidenceAt": "2026-12-17T00:00:00Z", "evidence": []string{fmt.Sprintf("Feedback rating %d@2026-12-17T00:00:00Z", i)}})})
+		g.rows["job"] = append(g.rows["job"], GraphListNode{ID: int64(400 + i), Type: "job", Name: fmt.Sprintf("Job %d", i), Content: fields(map[string]any{"jobId": i, "title": fmt.Sprintf("Job %d", i), "mgoCategory": 17, "expertise": 1, "country": "de", "state": "Berlin", "city": "Berlin"})})
+	}
+	return g
+}
+
+func TestP5MeasurementAdmissionDiscriminator(t *testing.T) {
+	g := consolidation400Graph()
+	if err := g.prepareCommittedFixture(); err != nil {
+		t.Fatal(err)
+	}
+	data := map[string]any{"customerId": 9, "maxJudgements": 256}
+	for key, kind := range map[string]string{"customer": "customer", "reference": "location-reference", "customerFacts": "customerFacts", "jobFacts": "jobFacts", "campaignFacts": "campaignFacts", "jobs": "job", "insights": "insight", "customerFeedback": "feedback", "jobFeedback": "feedback", "campaignFeedback": "feedback"} {
+		rows := g.rows[kind]
+		if rows == nil {
+			rows = []GraphListNode{}
+		}
+		data[key] = map[string]any{"ok": true, "value": GraphListResult{Nodes: rows, Count: len(rows)}}
+	}
+	source := strings.Replace(feedbackConsolidationSource(), "retained=1024+reserve+4*n", "retained=P5_TEST_CONTROL_BYTES+reserve+4*n", 1)
+	source += `
+import sys,copy
+P5_TEST_CONTROL_BYTES=1024
+raw=json.load(sys.stdin)
+reference,facts,old,scopes,_,_=p5_load(copy.deepcopy(raw))
+scope=scopes[0];selected=[facts[k] for k in scope['keys']]
+base=p5_capacity_build(scope,selected)
+assert len(base['schedule'])==71 and base['g']==1
+# Deliberately optimistic LOWER bound: zero byte metrics, one fact, no retained control,
+# and only one normal attempt. Real metric rows/control must be larger.
+rows=[[9,i+1,1 if kind=='chunk' else 2,1,1,0,0,0,1,1,0,0,0,0] for i,(kind,_,_) in enumerate(base['schedule'])]
+payload={'version':1,'complete':True,'chunkBytes':20480,'stages':rows}
+P5_TEST_CONTROL_BYTES=len(p5_encoded(payload))
+optimistic=P5_TEST_CONTROL_BYTES
+P5_TEST_CONTROL_BYTES=1024
+state={'stage':0,'drafts':[],'history':{},'bound':32768}
+actual_rows=[]
+for ordinal in range(len(base['schedule'])):
+ state['stage']=ordinal
+ projection,mapping,kind,label,count=p5_stage(scope,selected,state)
+ handles=list(mapping)
+ basis=handles[:1] if kind=='chunk' else handles
+ omitted=[{'handle':h,'reason':'too-vague'} for h in handles[1:]] if kind=='chunk' else []
+ check={'category':'skills','check':'Pruefe.','strength':'must','basis':basis}
+ check['check']+='x'*(4096-len(p5_encoded([{k:v for k,v in check.items() if k!='basis'}])))
+ value={'checks':[check],'omitted':omitted}
+ draft=p5_expand(value,mapping,state['history'],kind=='merge')
+ p5_draft_caps(draft,selected)
+ inputs=set(i for v in mapping.values() for i in v)
+ kept=set(i for h in basis for i in mapping[h])
+ template=P5_CONTRACT[kind];schema=P5_CONTRACT[kind+'Schema']
+ actual_rows.append([9,ordinal+1,1 if kind=='chunk' else 2,1,1,len(p5_encoded(projection)),p5_messages(template,projection,schema),len(compact(projection['facts']).encode()) if kind=='chunk' else 0,len(inputs),len(kept),0,0,0,len(inputs-kept)])
+ state['drafts']=[draft] if kind=='merge' else state['drafts']+[draft]
+actual_bytes=len(p5_encoded({'version':1,'complete':True,'chunkBytes':20480,'stages':actual_rows}))
+P5_TEST_CONTROL_BYTES=optimistic
+minimum_plan=p5_capacity_build(scope,selected)
+upper_rows=[[9,i+1,2,2,2,32768,32768,20480,400,400,400,400,400,400] for i in range(len(base['schedule']))]
+upper_payload={'version':1,'complete':True,'chunkBytes':20480,'stages':upper_rows}
+# Safe field-width reservation for existing schedule only; further chunk splitting
+# cannot reduce logical-stage count. Ordinary preexisting control still costs1024.
+upper_bytes=len(p5_encoded(upper_payload))
+P5_TEST_CONTROL_BYTES=1024+upper_bytes
+try:p5_capacity_build(scope,selected)
+except ValueError as e:assert str(e).startswith('capacity:')
+else:raise AssertionError('expected conservative full-measurement planner conflict')
+low,high=1024,P5_TEST_CONTROL_BYTES
+while low+1<high:
+ mid=(low+high)//2;P5_TEST_CONTROL_BYTES=mid
+ try:p5_capacity_build(scope,selected)
+ except ValueError:high=mid
+ else:low=mid
+# Latest packed contract: monotone source planning with total-run N reserve.
+N=len(base['schedule']);packed_passes=[];packed_status='unverified'
+for pass_index in range(257):
+ P5_TEST_CONTROL_BYTES=1024+128+28*N
+ try:packed_plan=p5_capacity_build(scope,selected)
+ except ValueError as error:
+  assert str(error).startswith('capacity:')
+  packed_status='capacity';packed_passes.append({'N':N,'control':P5_TEST_CONTROL_BYTES,'status':'capacity'});break
+ nextN=max(N,len(packed_plan['schedule']))
+ packed_passes.append({'N':N,'control':P5_TEST_CONTROL_BYTES,'scheduled':len(packed_plan['schedule']),'maxW':max(s[2] for s in packed_plan['schedule'])})
+ if nextN==N:packed_status='stable';break
+ assert nextN>N
+ N=nextN
+ if N>256:packed_status='stage-limit';break
+else:raise AssertionError('fixed point exceeded monotone pass bound')
+print(compact({'packedStatus':packed_status,'packedPasses':packed_passes,'zeroModels':True,'zeroGraph':True}))
+print(compact({'baseStages':len(base['schedule']),'optimisticMeasurementBytes':optimistic,'optimisticReplannedStages':len(minimum_plan['schedule']),'actualFrozenScheduleMeasurementBytes':actual_bytes,'actualFrozenSchedulePlusControl':actual_bytes+1024,'fieldWidthMeasurementBytes':upper_bytes,'requiredControlPlusMeasurement':1024+upper_bytes,'largestAdmittedControlReserve':low,'firstRefusedControlReserve':high,'baseMaxW':max(s[2] for s in base['schedule']),'admissionLimit':32768-1024,'modelCalls':0,'graphWrites':0}))
+`
+	command := exec.Command("python3", "-c", source)
+	command.Stdin = strings.NewReader(string(mustConsolidationJSON(data)))
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	t.Log(string(output))
+}
+
+func consolidationMeasurementRows(t *testing.T, output any) [][]int {
+	t.Helper()
+	var body struct {
+		Receipt struct {
+			Measurements struct {
+				Version      int
+				Complete     bool
+				ChunkBytes   int
+				PackedStages string
+			}
+		}
+	}
+	if err := json.Unmarshal(mustConsolidationJSON(output), &body); err != nil {
+		t.Fatal(err)
+	}
+	m := body.Receipt.Measurements
+	envelope := map[string]any{"measurements": map[string]any{"version": 2, "complete": false, "chunkBytes": 20480, "packedStages": ""}}
+	if len(mustConsolidationJSON(envelope)) > 128 {
+		t.Fatal("native measurement envelope exceeds reserve")
+	}
+	if m.Version != 2 || !m.Complete || m.ChunkBytes != 20480 {
+		t.Fatalf("measurement envelope %+v", m)
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(m.PackedStages)
+	if err != nil || len(raw)%21 != 0 {
+		t.Fatalf("packed metrics invalid %v", err)
+	}
+	rows := [][]int{}
+	for len(raw) > 0 {
+		b := raw[:21]
+		raw = raw[21:]
+		row := []int{int(b[0]), int(b[1]) + 1, int(b[2] & 3), int((b[2] >> 2) & 3), int((b[2] >> 4) & 3)}
+		for i := 3; i < 21; i += 2 {
+			row = append(row, int(binary.BigEndian.Uint16(b[i:i+2])))
+		}
+		if b[2]&64 == 0 {
+			for i := 9; i < 14; i++ {
+				row[i] = -1
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }

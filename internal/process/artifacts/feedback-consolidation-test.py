@@ -221,3 +221,47 @@ old_key=dict(fact,name='Fact Customer 9 | demand | skills: anforderung')
 try:r18_dataset([old_key],[committed])
 except ValueError as error:assert 'format_mismatch' in str(error)
 else:raise AssertionError('old fulltopic factkey accepted')
+
+# P7 packed numerical transport: exact width, unavailable distinction, strict flags.
+metric=[9,256,2,2,1,32768,32768,20480,4,1,1,1,0,1]
+assert len(p5_metric_encode(metric))==28
+assert p5_metric_decode(p5_metric_encode(metric))==metric
+unavailable=[9,1,0,2,0,100,200,50,4,None,None,None,None,None]
+assert p5_metric_decode(p5_metric_encode(unavailable))==unavailable
+for bad in [dict(index=1,value=257),dict(index=5,value=65536),dict(index=9,value=2),dict(index=3,value=3)]:
+ row=metric.copy();row[bad['index']]=bad['value']
+ try:p5_metric_encode(row)
+ except ValueError:pass
+ else:raise AssertionError('invalid metric accepted')
+for metric_token in ['private sentinel', 'A'*27, '!'*28]:
+ try:p5_metric_decode(metric_token)
+ except ValueError:pass
+ else:raise AssertionError('invalid packed input accepted')
+row=[9,1,2,1,0,10,20,0,4,None,None,None,None,None]
+mapping={'c0':[0,1],'c1':[1,2],'c2':[2,3],'c3':[3]}
+value={'checks':[{'basis':['c0']}],'omitted':[{'handle':'c1','reason':'too-vague'},{'handle':'c2','reason':'covered-elsewhere'},{'handle':'c3','reason':'single-job'}]}
+p5_measurement_accept(row,value,mapping)
+assert row[9:]==[2,1,1,0,0],row
+state={'measurementN':1,'packedStages':''}
+first=unavailable.copy();first[3]=1
+p5_measurement_store(state,first)
+p5_measurement_store(state,[9,1,0,2,1,101,201,51,4,4,0,0,0,0])
+assert len(state['packedStages'])==28
+try:p5_measurement_store(state,[9,2,0,1,1,1,1,1,1,1,0,0,0,0])
+except ValueError:pass
+else:raise AssertionError('metric preflight bound ignored')
+envelope={'measurements':{'version':2,'complete':False,'chunkBytes':20480,'packedStages':''}}
+assert len(p5_encoded(envelope))<=128
+print('P7 exact21B/28base64 codec, unavailable/priority/repair/stage-bound/envelope tests pass')
+
+# Distinct scopes with the same structural row must not erase the prior scope.
+scopes_state={'measurementN':2,'packedStages':''}
+for _ in range(2):p5_measurement_store(scopes_state,[9,1,0,1,1,1,1,1,1,1,0,0,0,0])
+assert len(scopes_state['packedStages'])==56
+
+for report_status,expected in [('UNKNOWN','unknown'),('COMPLETED','partial')]:
+ sample={'report':{'ok':True,'value':{'status':report_status}},'state':{'scopes':[{'row':9,'outcome':'contract-failure','failedStageKind':'single','failedStageOrdinal':1}],'calls':2,'rejectedRule1':0,'rejectedRule2':0,'packedStages':p5_metric_encode(unavailable)}}
+ receipt=p5_receipt(sample)['value']
+ assert receipt['status']==expected and receipt['measurements']['complete'] is True
+ assert receipt['scopes'][0]['failedStageKind']=='single' and receipt['scopes'][0]['failedStageOrdinal']==1
+assert len(p5_metric_encode([9,256,2,2,1,1,1,0,1,1,0,0,0,0])*256)==7168
