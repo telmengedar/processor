@@ -23,7 +23,8 @@ func (c *Client) ResolveScopedIdentity(ctx context.Context, root int64, nodeType
 	if root <= 0 || strings.TrimSpace(nodeType) == "" || !utf8.ValidString(nodeType) || strings.TrimSpace(key) == "" || !utf8.ValidString(key) || strings.ContainsAny(key, "%_\x00\r\n") || strings.Contains(key, " — ") {
 		return loop.Anchor{}, false, fmt.Errorf("invalid scoped identity")
 	}
-	q := url.Values{"rootNodeId": {strconv.FormatInt(root, 10)}, "type": {nodeType}, "name": {key, key + " — %"}, "count": {"500"}, "fields": {nodeFields}, "sort": {"id"}}
+	pattern := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(key)
+	q := url.Values{"rootNodeId": {strconv.FormatInt(root, 10)}, "type": {nodeType}, "name": {pattern, pattern + " — %"}, "count": {"500"}, "fields": {nodeFields}, "sort": {"id"}}
 	var match loop.Anchor
 	seenIDs := map[int64]bool{}
 	cursor := 0

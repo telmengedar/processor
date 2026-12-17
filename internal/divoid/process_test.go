@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/telmengedar/processor/internal/process"
@@ -221,5 +222,44 @@ func TestScopedIdentityLookupUniqueOnLaterPage(t *testing.T) {
 	node, found, err := NewClient(srv.URL, "", srv.Client(), nil).ResolveScopedIdentity(context.Background(), 7, "category", key)
 	if calls != 2 || !found || err != nil || node.ID != 2 || node.Name != key {
 		t.Fatalf("%+v %v %v calls=%d", node, found, err, calls)
+	}
+}
+
+func TestScopedIdentityPreservesAllowedBackslashKey(t *testing.T) {
+	for _, key := range []string{`a\b`, `a\`, `a\\b`} {
+		t.Run(key, func(t *testing.T) {
+			name := key + " — label"
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Fatalf("unexpected mutation: %s", r.Method)
+				}
+				result := []map[string]any{}
+				for _, pattern := range r.URL.Query()["name"] {
+					prefix := strings.HasSuffix(pattern, "%")
+					if prefix {
+						pattern = strings.TrimSuffix(pattern, "%")
+					}
+					runes := []rune(pattern)
+					literal := []rune{}
+					for i := 0; i < len(runes); i++ {
+						if runes[i] == '\\' && i+1 < len(runes) {
+							i++
+						}
+						literal = append(literal, runes[i])
+					}
+					decoded := string(literal)
+					if name == decoded || prefix && strings.HasPrefix(name, decoded) {
+						result = []map[string]any{{"id": int64(101), "rootNodeId": int64(7), "type": "entity", "name": name, "content": "existing"}}
+						break
+					}
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"result": result, "total": len(result)})
+			}))
+			defer srv.Close()
+			node, found, err := NewClient(srv.URL, "", srv.Client(), nil).ResolveScopedIdentity(context.Background(), 7, "entity", key)
+			if err != nil || !found || node.ID != 101 {
+				t.Fatalf("literal identity missed: found=%v err=%v id=%d", found, err, node.ID)
+			}
+		})
 	}
 }

@@ -810,3 +810,48 @@ func TestGraphApplyDuplicateKeyUnknown(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestGraphApplyRecoveredCreatePreservesOriginalCause(t *testing.T) {
+	f, c := newApplyFixture(t)
+	f.dropCreate = true
+	f.corrupt = "embedding"
+	r := c.ApplyGraph(context.Background(), process.GraphWriteScope{Root: 7, Types: []string{"entity"}}, applyPlan())
+	if len(f.writes) != 1 || len(f.nodes) != 2 || r.Status != "UNKNOWN" {
+		t.Fatalf("scenario not reached: %+v writes=%v", r, f.writes)
+	}
+	if !strings.Contains(r.Error, "500") || !strings.Contains(r.Error, `key="a"`) || !strings.Contains(r.Error, "create") || len(r.Operations) != 1 || !strings.Contains(r.Operations[0].Outcome, "500") {
+		t.Fatalf("create error cause discarded after unique recovery: %+v", r)
+	}
+}
+func TestGraphApplyDeletionAcknowledgedButStillPresentCannotFinalize(t *testing.T) {
+	f, c := newApplyFixture(t)
+	scope := process.GraphWriteScope{Root: 7, Types: []string{"entity"}}
+	first := c.ApplyGraph(context.Background(), scope, applyPlan())
+	if first.Status != "COMPLETED" {
+		t.Fatal(first)
+	}
+	base := c.httpClient.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	attempted := false
+	c.httpClient.Transport = applyTransport(func(r *http.Request) (*http.Response, error) {
+		if attempted && r.Method == http.MethodGet && r.URL.Path == "/api/nodes" && r.URL.Query().Get("id") == "101" {
+			data, _ := json.Marshal(map[string]any{"result": []any{f.nodes[101]}})
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(data))), Request: r}, nil
+		}
+		if r.Method == http.MethodDelete && r.URL.Path == "/api/nodes/101" {
+			attempted = true
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
+		}
+		return base.RoundTrip(r)
+	})
+	p := process.GraphPlan{Nodes: []process.GraphNode{{Ref: "b", Type: "entity", Key: "b", Name: "b", Content: "b body"}}, Lookups: []process.GraphLookup{{Ref: "a", Type: "entity", Key: "a"}}, DeleteNodes: []process.GraphDeletion{{Ref: "a", IfNoOutgoingContext: "derived-from"}}, Markers: []process.GraphMarker{{Ref: "b", Content: "FINAL"}}}
+	r := c.ApplyGraph(context.Background(), scope, p)
+	if !attempted || f.nodes[101] == nil {
+		t.Fatalf("scenario not reached: %+v", r)
+	}
+	if r.Status != "FAILED" || f.nodes[102]["content"] == "FINAL" {
+		t.Fatalf("remaining node accepted after deletion ack: %+v marker=%v", r, f.nodes[102]["content"])
+	}
+}

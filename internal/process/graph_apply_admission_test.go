@@ -89,8 +89,16 @@ func TestGraphApplyJudgementAdmissionDenied(t *testing.T) {
 	step := b.Nodes[2].Body.(process.Step)
 	step.Kind = "judgement"
 	b.Nodes[2].Body = step
+	b.Nodes = append(b.Nodes, process.DraftNode{Symbol: "prompt", Type: "process-prompt-template", Name: "prompt", Body: "Synthetic prompt"})
+	b.Edges = append(b.Edges, process.DraftEdge{From: "prompt", To: "apply", Role: "prompt"})
 	err := process.Validate(context.Background(), b)
 	if err == nil || !strings.Contains(err.Error(), "deterministic action only") {
 		t.Fatalf("wrong refusal: %v", err)
+	}
+	tool := b.Nodes[1].Body.(map[string]any)
+	tool["builtin"] = "select"
+	delete(tool, "graphWrite")
+	if err := process.Validate(context.Background(), b); err != nil {
+		t.Fatalf("judgement fixture has another admission failure: %v", err)
 	}
 }

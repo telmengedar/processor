@@ -119,7 +119,11 @@ func (c *Client) ApplyGraph(ctx context.Context, scope process.GraphWriteScope, 
 			a.nodes[n.Ref] = current
 			a.report.Resolved[n.Ref] = id
 			if !a.verifyNode(ctx, n.Ref, n.Name, "", n.SkipEmbedding) {
-				a.unknown(n.Ref, "create readback mismatch")
+				message := "create readback mismatch"
+				if err != nil {
+					message += " after create: " + err.Error()
+				}
+				a.unknown(n.Ref, message)
 				return a.report
 			}
 			a.report.NodesCreated++
