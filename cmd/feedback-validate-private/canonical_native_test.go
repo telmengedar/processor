@@ -8,6 +8,7 @@ import (
 	"github.com/telmengedar/processor/internal/process"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +51,7 @@ func TestCanonicalFixtureHost(t *testing.T) {
 	}
 	canonicalSlots(t)
 	for _, phase := range []string{"after-customer", "guidance"} {
-		program := source + "\n" + phaseExecute(phase) + "\nimport sys\ndata=json.load(sys.stdin)\nc={k:{'ok':True,'value':v} for k,v in data.items()}\nc['private']={'customerId':11,'question':{'customerId':11},'reply':guidance_answer([{'row':9,'key':'Insight Customer 11'}],{'ok':True,'value':{'nodes':[n for n in data['insights']['nodes'] if p5_key(n)=='Insight Customer 11']}})}\n"
+		program := source + "\n" + phaseExecute(phase) + "\nimport sys\ndata=json.load(sys.stdin)\nc={k:{'ok':True,'value':v} for k,v in data.items()}\nc['private']={'customerId':11,'question':{'customerId':11},'guidance':json.loads(" + strconv.Quote(string(actualLargeHelperGuidance)) + ")}\n"
 		if phase == "guidance" {
 			program += "c.pop('universe')\n"
 		}
@@ -110,10 +111,14 @@ func TestInstalledCanonicalMaxWorkload(t *testing.T) {
 			}
 			// The actual production phase wrapper consumes complete legitimately issued
 			// slots. No test substitute for selection, basis checks or traversal.
-			reply := map[string]any{"found": true, "insightId": slots[8].result.Nodes[0].ID, "scope": map[string]any{"row": 9, "label": "Insight Customer 11"}, "text": "PUBLIC SYNTHETIC", "consolidatedAt": "2026-12-17T00:00:00Z", "skipped": []any{}}
+			var guidance guidanceInput
+			if json.Unmarshal(actualLargeHelperGuidance, &guidance) != nil || !guidance.valid() {
+				t.Fatal("actual large helper wire")
+			}
+
 			question := map[string]any{"customerId": 11, "city": strings.Repeat("p", (1<<20)-1024)}
 			start := time.Now()
-			raw, e := runBridge(context.Background(), selected, source+"\n"+phaseExecute(phase), map[string]any{"customerId": 11, "question": question, "reply": reply})
+			raw, e := runBridge(context.Background(), selected, source+"\n"+phaseExecute(phase), map[string]any{"customerId": 11, "question": question, "guidance": guidance})
 			t.Logf("phase=%s elapsed=%s", phase, time.Since(start))
 			if e != nil {
 				t.Fatalf("canonical unchanged-limit admission: %v", e)
@@ -140,9 +145,14 @@ func TestInstalledCanonicalMaxWorkload(t *testing.T) {
 					broken[i].result.Nodes = nodes
 				}
 			}
-			if _, e := runBridge(context.Background(), broken, source+"\n"+phaseExecute(phase), map[string]any{"customerId": 11, "question": question, "reply": reply}); e == nil {
+			if _, e := runBridge(context.Background(), broken, source+"\n"+phaseExecute(phase), map[string]any{"customerId": 11, "question": question, "guidance": guidance}); e == nil {
 				t.Fatal("invalid canonical basis accepted")
 			}
 		})
 	}
 }
+
+// Actual helper projectDomain output from authored large-fixture guidance_answer.
+//
+//go:embed helper_guidance_v2_large_test.json
+var actualLargeHelperGuidance []byte

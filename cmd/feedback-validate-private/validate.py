@@ -47,25 +47,25 @@ def private_basis(scope, fields, pages, edge_keys, expected_keys, fact_customers
     return {'checked':True, 'matches':True, 'foreignCustomerCount':0, 'duplicateCount':0}
 
 
-def private_guidance(scopes, nodes, reply):
-    # Authored codec validates exact key identity, marker skip order and first
-    # valid materialised row. The returned body/label never leaves private RAM.
-    if not isinstance(reply,dict) or type(reply.get('found')) is not bool:
+def private_guidance_summary(scopes, nodes, actual):
+    if not isinstance(actual,dict) or type(actual.get('found')) is not bool:
         raise ValueError('guidance_mismatch')
-    required={'found','skipped'} | ({'scope','text','consolidatedAt','insightId'} if reply['found'] else set())
-    if set(reply)!=required or not isinstance(reply['skipped'],list):
+    required={'found','skippedRows','skippedCount','skippedContractFailureByRow'} | ({'scopeRow','insightId'} if actual['found'] else set())
+    rows=actual.get('skippedRows')
+    if set(actual)!=required or not isinstance(rows,list) or len(rows)>9 or any(type(row) is not int or not 1<=row<=9 for row in rows) or len(set(rows))!=len(rows):
         raise ValueError('guidance_mismatch')
-    for skipped in reply['skipped']:
-        if not isinstance(skipped,dict) or set(skipped)!={'row','reason'} or type(skipped['row']) is not int or skipped['reason']!='contract-failure':
-            raise ValueError('guidance_mismatch')
-    if reply['found']:
-        if type(reply['insightId']) is not int or reply['insightId']<=0 or not isinstance(reply['text'],str) or not isinstance(reply['consolidatedAt'],str) or not isinstance(reply['scope'],dict) or set(reply['scope'])!={'row','label'} or type(reply['scope']['row']) is not int or not isinstance(reply['scope']['label'],str):
-            raise ValueError('guidance_mismatch')
+    histogram={'row'+str(i):rows.count(i) for i in range(1,10)}
+    counts=actual['skippedContractFailureByRow']
+    if type(actual['skippedCount']) is not int or actual['skippedCount']!=len(rows) or not isinstance(counts,dict) or set(counts)!=set(histogram) or any(type(v) is not int for v in counts.values()) or counts!=histogram:
+        raise ValueError('guidance_mismatch')
+    if actual['found'] and (type(actual['scopeRow']) is not int or not 1<=actual['scopeRow']<=9 or actual['scopeRow'] in rows or type(actual['insightId']) is not int or not 1<=actual['insightId']<=9007199254740991):
+        raise ValueError('guidance_mismatch')
     private_set([node['id'] for node in nodes])
     expected=guidance_answer(scopes, {'ok':True,'value':{'nodes':nodes}})
-    if reply.get('found') is not expected['found'] or reply.get('skipped') != expected['skipped']:
+    expected_rows=[entry['row'] for entry in expected['skipped']]
+    if actual['found'] is not expected['found'] or rows!=expected_rows or any(entry['reason']!='contract-failure' for entry in expected['skipped']):
         raise ValueError('guidance_mismatch')
-    if expected['found'] and (reply.get('insightId') != expected['insightId'] or reply['scope']['row']!=expected['scope']['row']):
+    if expected['found'] and (actual['insightId']!=expected['insightId'] or actual['scopeRow']!=expected['scope']['row']):
         raise ValueError('guidance_mismatch')
     return expected
 
@@ -211,7 +211,7 @@ def private_customer(dataset, original_jobs, guidance_replies, basis_by_insight,
     for job,reply in zip(original_jobs,guidance_replies):
         entries=scope_entries(customer,job,reference)
         candidates=[old[entry['key']] for entry in entries if entry['key'] in old]
-        expected=private_guidance(entries,candidates,reply)
+        expected=private_guidance_summary(entries,candidates,reply)
         if not expected['found']:
             continue
         insight=next(node for node in candidates if node['id']==expected['insightId'])

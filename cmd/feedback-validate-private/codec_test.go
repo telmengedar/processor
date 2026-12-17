@@ -94,7 +94,7 @@ def empty():return {'ok':True,'value':{'nodes':[],'count':0}}
 def checkpoint():
  c={name:empty() for name in ('reference','customerFacts','jobFacts','campaignFacts','factFeedback','jobFactFeedback','campaignFactFeedback','jobs','insights','basis','universe')}
  c['reference']={'ok':True,'value':{'count':1,'nodes':[{'id':1,'type':'location-reference','name':'Location reference','content':compact({'referenceVersion':'public','areas':[],'stateAliases':{}})}]}}
- c['private']={'customerId':11,'question':{'customerId':11},'reply':{'found':False,'skipped':[]}}
+ c['private']={'customerId':11,'question':{'customerId':11},'guidance':{'found':False,'skippedRows':[],'skippedCount':0,'skippedContractFailureByRow':{'row'+str(i):0 for i in range(1,10)}}}
  return c
 `
 	for _, phase := range []string{"after-customer", "guidance"} {

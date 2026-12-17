@@ -1,3 +1,9 @@
+def safe_guidance(answer):
+    rows=[entry['row'] for entry in answer['skipped']]
+    result={'found':answer['found'],'skippedRows':rows,'skippedCount':len(rows),'skippedContractFailureByRow':{'row'+str(i):rows.count(i) for i in range(1,10)}}
+    if answer['found']:result.update(scopeRow=answer['scope']['row'],insightId=answer['insightId'])
+    return result
+
 import json
 
 def rejects(code, f):
@@ -23,10 +29,10 @@ scopes=[{'row':1,'key':'fine'},{'row':9,'key':'coarse'}]
 marker={'id':1,'name':'fine','type':'insight','content':content('marker',{'extractOutcome':'contract-failure'})}
 valid={'id':2,'name':'coarse','type':'insight','content':content('safe sentinel',{'extractOutcome':'valid','consolidatedAt':'now'})}
 reply={'found':True,'scope':{'row':9,'label':'coarse'},'text':'safe sentinel','consolidatedAt':'now','insightId':2,'skipped':[{'row':1,'reason':'contract-failure'}]}
-assert private_guidance(scopes,[marker,valid],reply)['insightId']==2
-rejects('guidance_mismatch',lambda:private_guidance(scopes,[marker,valid],dict(reply,insightId=1)))
-assert not private_guidance(scopes,[],{'found':False,'skipped':[]})['found']
-assert not private_guidance(scopes,[marker],{'found':False,'skipped':reply['skipped']})['found']
+assert private_guidance_summary(scopes,[marker,valid],safe_guidance(reply))['insightId']==2
+rejects('guidance_mismatch',lambda:private_guidance_summary(scopes,[marker,valid],dict(safe_guidance(reply),insightId=1)))
+assert not private_guidance_summary(scopes,[],safe_guidance({'found':False,'skipped':[]}))['found']
+assert not private_guidance_summary(scopes,[marker],safe_guidance({'found':False,'skipped':reply['skipped']}))['found']
 assert private_inventory(11,[],[])['complete']
 row={'id':2,'name':scope['key'],'type':'insight','content':content('sentinel',dict(fields,scopeShape=9,customerId=11,customerLabelSource='fallback',extractOutcome='valid'))}
 assert private_inventory(11,[row],[scope])['fallbackLabelCustomer']
@@ -53,3 +59,12 @@ snapshot={'snapshotAt':'2026-12-17T00:00:00Z','application':{'applicationId':1,'
 classification=private_before_ingest(snapshot,[],{})
 assert classification=={'complete':True,'units':{'rating':{'lexicalClass':'newText','oldTextAvailable':False}}}
 rejects('invalid_question',lambda:private_question({'customerId':11,'unknown':'sentinel'}))
+
+second=dict(marker,id=3,name='middle')
+chain=[{'row':1,'key':'fine'},{'row':2,'key':'middle'},{'row':9,'key':'coarse'}]
+actual=safe_guidance(guidance_answer(chain,{'ok':True,'value':{'nodes':[marker,second,valid]}}))
+assert private_guidance_summary(chain,[marker,second,valid],actual)['found']
+rejects('guidance_mismatch',lambda:private_guidance_summary(chain,[marker,second,valid],dict(actual,skippedRows=[2,1])))
+for patch in [{'skippedRows':[1,1]},{'skippedRows':[0,2]},{'skippedRows':['1',2]},{'skippedCount':1},{'insightId':99},{'scopeRow':8},{'text':'PRIVATE SENTINEL'},{'skippedContractFailureByRow':{}}]:
+    rejects('guidance_mismatch',lambda patch=patch:private_guidance_summary(chain,[marker,second,valid],dict(actual,**patch)))
+rejects('guidance_mismatch',lambda:private_guidance_summary(chain,[marker,second,valid],reply))

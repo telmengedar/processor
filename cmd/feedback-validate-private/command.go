@@ -27,7 +27,7 @@ type privateInput struct {
 	CustomerID int64          `json:"customerId,omitempty"`
 	Snapshot   map[string]any `json:"snapshot,omitempty"`
 	Question   map[string]any `json:"question,omitempty"`
-	Reply      map[string]any `json:"reply,omitempty"`
+	Guidance   *guidanceInput `json:"guidance,omitempty"`
 }
 type readClient interface {
 	process.Graph
@@ -143,16 +143,16 @@ func validOptions(o options) bool {
 	return false
 }
 func phaseInput(phase string, r privateInput) bool {
-	if r.Version != 1 {
+	if (phase == "guidance" && r.Version != 2) || (phase != "guidance" && r.Version != 1) {
 		return false
 	}
 	switch phase {
 	case "before-customer", "after-customer":
-		return r.CustomerID > 0 && r.Snapshot == nil && r.Question == nil && r.Reply == nil
+		return r.CustomerID > 0 && r.Snapshot == nil && r.Question == nil && r.Guidance == nil
 	case "before-ingest":
-		return r.CustomerID == 0 && r.Snapshot != nil && r.Question == nil && r.Reply == nil
+		return r.CustomerID == 0 && r.Snapshot != nil && r.Question == nil && r.Guidance == nil
 	case "guidance":
-		return r.CustomerID == 0 && r.Snapshot == nil && r.Question != nil && r.Reply != nil
+		return r.CustomerID == 0 && r.Snapshot == nil && r.Question != nil && r.Guidance != nil && r.Guidance.valid()
 	}
 	return false
 }

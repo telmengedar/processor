@@ -61,7 +61,7 @@ func exactPhaseKeys(raw []byte, phase string) bool {
 		allowed = []string{"version", "snapshot"}
 	}
 	if phase == "guidance" {
-		allowed = []string{"version", "question", "reply"}
+		allowed = []string{"version", "question", "guidance"}
 	}
 	if len(fields) != len(allowed) {
 		return false

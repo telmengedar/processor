@@ -1,5 +1,5 @@
 """Generate PUBLIC synthetic test artifact only; never used by command/runtime."""
-import pathlib,json
+import pathlib,json,sys
 base=pathlib.Path('internal/process/artifacts')
 ns={}
 for name in ['feedback-common.py','feedback-scopes.py','feedback-ingest.py','feedback-workflow.py','feedback-consolidation.py','feedback-guidance.py']:
@@ -40,4 +40,7 @@ for index,scope in enumerate(scopes):
  insights.append(node)
  for part,text in enumerate(texts,1):pages.append(row(30000+len(pages),'insight-basis',p5_basis_key(scope['key'],part),text))
 data['insights']=listing(insights);data['basis']=listing(pages)
-print(json.dumps(data,separators=(',',':'),ensure_ascii=False))
+if '--guidance-answer' in sys.argv:
+ print(json.dumps({'answer':guidance_answer([{'row':9,'key':'Insight Customer 11'}],{'ok':True,'value':{'nodes':[node for node in insights if p5_key(node)=='Insight Customer 11']}})},separators=(',',':'),ensure_ascii=False))
+else:
+ print(json.dumps(data,separators=(',',':'),ensure_ascii=False))

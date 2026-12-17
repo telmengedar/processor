@@ -103,7 +103,7 @@ func validatePhase(ctx context.Context, g readClient, o options, in privateInput
 		}{true, o.customerOrdinal, metrics, len(specs) + 2, len(specs) + 2}, nil
 	}
 	terminal := source + "\n" + phaseExecute(o.phase)
-	raw, err := runBridge(ctx, slots, terminal, map[string]any{"customerId": customer, "snapshot": in.Snapshot, "question": in.Question, "reply": in.Reply})
+	raw, err := runBridge(ctx, slots, terminal, map[string]any{"customerId": customer, "snapshot": in.Snapshot, "question": in.Question, "guidance": in.Guidance})
 	if err != nil {
 		return nil, err
 	}
@@ -174,10 +174,10 @@ def traversal(c): return None
 `
 	}
 	return common + ` private_inventory(private['customerId'],list(old.values()),scopes)
- question=private_question(private['question']);reply=private['reply']
+ question=private_question(private['question']);guidance=private['guidance']
  entries=scope_entries(private['customerId'],question,reference)
  candidates=[old[entry['key']] for entry in entries if entry['key'] in old]
- expected=private_guidance(entries,candidates,reply)
+ expected=private_guidance_summary(entries,candidates,guidance)
  matches={'checked':True,'matches':True,'foreignCustomerCount':0,'duplicateCount':0}
  row=0
  if expected['found']:
