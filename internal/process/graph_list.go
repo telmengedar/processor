@@ -8,11 +8,14 @@ import (
 )
 
 type GraphReadScope struct {
-	Root     int64 `json:"root"`
-	MaxNodes int   `json:"maxNodes"`
+	Root        int64 `json:"root"`
+	MaxNodes    int   `json:"maxNodes"`
+	ResultBytes *int  `json:"resultBytes,omitempty"`
 }
 
-func (s GraphReadScope) Validate() bool { return s.Root > 0 && s.MaxNodes > 0 }
+func (s GraphReadScope) Validate() bool {
+	return s.Root > 0 && s.MaxNodes > 0 && (s.ResultBytes == nil || *s.ResultBytes > 0)
+}
 
 type GraphListQuery struct {
 	Type         string  `json:"type"`
@@ -52,6 +55,13 @@ func (e *Engine) graphList(ctx context.Context, tool Tool, args map[string]any, 
 	if tool.GraphRead == nil || !tool.GraphRead.Validate() || len(args) != 1 {
 		return refuse("scope", "graphList requires authored scope and only query")
 	}
+	ceiling := e.GraphListResultBytesCeiling
+	if ceiling == 0 {
+		ceiling = DefaultGraphListResultBytesCeiling
+	}
+	if ceiling < 0 || tool.GraphRead.ResultBytes != nil && *tool.GraphRead.ResultBytes > ceiling {
+		return refuse("scope", "authored graphList result budget exceeds host ceiling")
+	}
 	raw, err := json.Marshal(args["query"])
 	var q GraphListQuery
 	if err != nil || string(raw) == "null" || decode(string(raw), &q) != nil || !q.Validate() {
@@ -65,9 +75,20 @@ func (e *Engine) graphList(ctx context.Context, tool Tool, args map[string]any, 
 	if err != nil {
 		return map[string]any{"ok": false, "error": asError(err, "graph_unavailable")}
 	}
+	rawResult, err := json.Marshal(result)
+	if err != nil {
+		return refuse("tool_output_bound", "graph listing cannot be encoded")
+	}
+	budget := r.limit()
+	if tool.GraphRead.ResultBytes != nil {
+		budget = *tool.GraphRead.ResultBytes
+	}
+	if len(rawResult) > budget {
+		return refuse("tool_output_bound", "complete graph listing exceeds result budget")
+	}
 	value := jsonValue(result)
-	if transportBytes(value) > r.limit() {
-		return refuse("tool_output_bound", "complete graph listing exceeds transport budget")
+	if tool.GraphRead.ResultBytes != nil {
+		value = &graphListPayload{data: value, origin: &graphListOrigin{budget: budget}}
 	}
 	return map[string]any{"ok": true, "value": value}
 }
@@ -88,5 +109,22 @@ func (q *GraphListQuery) UnmarshalJSON(data []byte) error {
 		}
 	}
 	*q = GraphListQuery(value)
+	return nil
+}
+
+func (s *GraphReadScope) UnmarshalJSON(data []byte) error {
+	type scope GraphReadScope
+	var value scope
+	if err := decode(string(data), &value); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if string(fields["resultBytes"]) == "null" || value.ResultBytes != nil && *value.ResultBytes <= 0 {
+		return failure("invalid_definition", "resultBytes must be a positive integer when present")
+	}
+	*s = GraphReadScope(value)
 	return nil
 }

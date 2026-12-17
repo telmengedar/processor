@@ -128,7 +128,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 		} else if !skipNative {
 			switch step.Kind {
 			case "action":
-				args, ok := input.(map[string]any)
+				args, ok := materializeGraphListPayload(input).(map[string]any)
 				if !ok {
 					err = failure("tool_input", "action input must be an object")
 					break
@@ -358,6 +358,9 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					err = failure("invalid_output", "output does not satisfy process declaration")
 					break
 				}
+				if err = validateGraphListReturn(output); err != nil {
+					break
+				}
 				response.Output = output
 				response.Status = "completed"
 			}
@@ -466,6 +469,9 @@ func (e *Engine) arguments(ctx context.Context, decls map[string]Declaration, ar
 	}
 	for key, decl := range decls {
 		v, ok := args[key]
+		if payload, issued := v.(*graphListPayload); issued {
+			v = payload.data
+		}
 		if !ok {
 			return failure("invalid_arguments", "required argument missing")
 		}

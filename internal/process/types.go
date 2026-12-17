@@ -273,13 +273,15 @@ func failure(code, message string) *Error {
 }
 
 type Engine struct {
-	ControlCapture *ControlCapture
-	caller         *callerTask
-	scope          *taskScope
-	Operator       *Operator
-	Graph          Graph
-	Model          completion.Model
-	Python         Python
+	// GraphListResultBytesCeiling bounds authored listing result bytes; zero uses 1 MiB.
+	GraphListResultBytesCeiling int
+	ControlCapture              *ControlCapture
+	caller                      *callerTask
+	scope                       *taskScope
+	Operator                    *Operator
+	Graph                       Graph
+	Model                       completion.Model
+	Python                      Python
 	// ContextBytes overrides the byte ceiling on a v2 judgement's rendered messages with the transport, and on the transport itself; zero leaves MaxContextBytes.
 	ContextBytes int
 	// RunBound is the deadline a deployment sets on one run; zero leaves the run without one.

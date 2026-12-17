@@ -162,6 +162,8 @@ func copyTransport(value any, receipts *[]*receiptHandle) (any, error) {
 			return nil, failure("capability_revoked", "consumed tool capability cannot be forwarded")
 		}
 		return x, nil
+	case *graphListPayload:
+		return x, nil
 	case *graphApplyReceipt:
 		return x, nil
 	case *receiptHandle:
@@ -256,7 +258,11 @@ func (r *transportRuntime) advance(exports any, args map[string]any, value any) 
 		}
 		data["receipts"] = items
 	}
-	if transportBytes(data) > r.limit() {
+	size, sizeErr := deterministicExportBytes(data)
+	if sizeErr != nil {
+		return failure("transport_bound", sizeErr.Error())
+	}
+	if size > r.limit() {
 		return failure("transport_bound", "outgoing transport exceeds byte bound")
 	}
 	r.data = data
@@ -275,7 +281,14 @@ func v2Path(value any, path string) (any, error) {
 	if path == "" {
 		return value, nil
 	}
-	for _, key := range strings.Split(path, ".") {
+	for index, key := range strings.Split(path, ".") {
+		if payload, ok := value.(*graphListPayload); ok {
+			selected, err := v2Path(payload.data, strings.Join(strings.Split(path, ".")[index:], "."))
+			if err != nil {
+				return nil, err
+			}
+			return &graphListPayload{data: selected, origin: payload.origin}, nil
+		}
 		if !pathKey.MatchString(key) {
 			return nil, fmt.Errorf("invalid binding path")
 		}

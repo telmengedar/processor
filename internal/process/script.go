@@ -194,7 +194,9 @@ func (e *Engine) exception(ctx context.Context, s *Snapshot, request Request, tr
 		if !ok {
 			err = failure("invalid_output", "exception output must be an object")
 		} else if err = e.arguments(ctx, s.Definition.Outputs, object, true); err == nil {
-			response.Output = object
+			if err = validateGraphListReturn(object); err == nil {
+				response.Output = object
+			}
 		}
 	}
 	if err != nil {
