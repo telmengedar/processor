@@ -3,9 +3,11 @@ package divoid
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/telmengedar/processor/internal/process"
@@ -156,5 +158,90 @@ func TestGraphListIncompleteEdgesFailWithoutRows(t *testing.T) {
 				t.Fatalf("partial edges %+v %v", result, err)
 			}
 		})
+	}
+}
+
+func TestGraphListEdgesBelongToEachListedRow(t *testing.T) {
+	requests := []string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Query().Has("id") {
+			t.Errorf("unexpected body/mutation request: %s %s", r.Method, r.URL)
+		}
+		if r.URL.Path == "/api/nodes/links" {
+			id := r.URL.Query().Get("ids")
+			requests = append(requests, id)
+			switch id {
+			case "1":
+				_, _ = w.Write([]byte(`{"result":[]}`))
+			case "2":
+				_, _ = w.Write([]byte(`{"result":[{"sourceId":2,"targetId":901,"linkType":"Unidirectional","context":"second-row"}]}`))
+			case "3":
+				_, _ = w.Write([]byte(`{"result":[{"sourceId":902,"targetId":3,"linkType":"Bidirectional","context":"third-row"}]}`))
+			default:
+				t.Errorf("wrong row requested: %s", id)
+			}
+			return
+		}
+		_, _ = w.Write([]byte(`{"result":[{"id":1,"rootNodeId":7,"type":"fact","name":"first","content":""},{"id":2,"rootNodeId":7,"type":"fact","name":"second","content":""},{"id":3,"rootNodeId":7,"type":"fact","name":"third","content":""}],"total":3}`))
+	}))
+	defer srv.Close()
+	result, err := NewClient(srv.URL, "", srv.Client(), nil).ListGraph(context.Background(), process.GraphReadScope{Root: 7, MaxNodes: 3}, process.GraphListQuery{Type: "fact", IncludeEdges: true})
+	if err != nil || result.Count != 3 || len(result.Nodes) != 3 {
+		t.Fatalf("listing failed instead of per-row adjacency: %+v %v", result, err)
+	}
+	second, third := "second-row", "third-row"
+	expected := [][]process.GraphListEdge{{}, {{Source: 2, Target: 901, LinkType: "Unidirectional", Context: &second}}, {{Source: 902, Target: 3, LinkType: "Bidirectional", Context: &third}}}
+	for i, node := range result.Nodes {
+		if node.ID != int64(i+1) || node.Edges == nil || !reflect.DeepEqual(*node.Edges, expected[i]) {
+			t.Fatalf("row %d wrong adjacency: %+v", node.ID, node.Edges)
+		}
+	}
+	if !reflect.DeepEqual(requests, []string{"1", "2", "3"}) {
+		t.Fatalf("per-row request identities: %v", requests)
+	}
+}
+
+func TestGraphListDuplicateNativePairFailsWithoutRows(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/nodes/links" {
+			_, _ = w.Write([]byte(`{"result":[{"sourceId":1,"targetId":2,"linkType":"Unidirectional","context":"a"},{"sourceId":2,"targetId":1,"linkType":"Unidirectional","context":"a"}],"total":2}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"result":[{"id":1,"rootNodeId":7,"type":"fact","name":"f","content":""}],"total":1}`))
+	}))
+	defer srv.Close()
+	result, err := NewClient(srv.URL, "", srv.Client(), nil).ListGraph(context.Background(), process.GraphReadScope{Root: 7, MaxNodes: 1}, process.GraphListQuery{Type: "fact", IncludeEdges: true})
+	var typed *process.Error
+	if !errors.As(err, &typed) || typed.Code != "listing_incomplete" || !strings.Contains(typed.Message, "duplicate edge") || result.Nodes != nil || result.Count != 0 {
+		t.Fatalf("duplicate pair accepted or wrong failure: %+v %v", result, err)
+	}
+}
+
+func TestGraphListNonadvancingCursorFailsAtSecondPage(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls > 2 {
+			t.Error("requested page after nonadvancing cursor")
+			w.WriteHeader(500)
+			return
+		}
+		if calls == 1 {
+			if r.URL.Query().Has("continue") {
+				t.Error("unexpected initial cursor")
+			}
+			_, _ = w.Write([]byte(`{"result":[{"id":1,"rootNodeId":7,"type":"fact","name":"one","content":""}],"continue":500}`))
+			return
+		}
+		if r.URL.Query().Get("continue") != "500" {
+			t.Error("second page cursor missing")
+		}
+		_, _ = w.Write([]byte(`{"result":[{"id":2,"rootNodeId":7,"type":"fact","name":"two","content":""}],"continue":500}`))
+	}))
+	defer srv.Close()
+	result, err := NewClient(srv.URL, "", srv.Client(), nil).ListGraph(context.Background(), process.GraphReadScope{Root: 7, MaxNodes: 10}, process.GraphListQuery{Type: "fact"})
+	var typed *process.Error
+	if calls != 2 || !errors.As(err, &typed) || typed.Code != "listing_incomplete" || !strings.Contains(typed.Message, "nonadvancing listing cursor") || result.Nodes != nil || result.Count != 0 {
+		t.Fatalf("wrong cursor failure boundary: calls=%d result=%+v err=%v", calls, result, err)
 	}
 }
