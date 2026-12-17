@@ -113,3 +113,29 @@ for date in ['',None,'invalid','2026-12-18T00:00:00+00:00','2026-12-18Z']:
 try:p5_date({})
 except KeyError:pass
 else:raise AssertionError('missingrequiredlatest accepted')
+
+chronology=[fixture_fact(i,statement='Ä'*470) for i in range(80)]
+chronology[0]['latestEvidenceAt']='2026-12-18T00:00:00Z'
+chronology[1]['latestEvidenceAt']='2026-12-18T00:00:00.1Z'
+chronology_scope={'key':'Insight Customer 9','jobs':[],'fingerprint':'fractional-stage-test','labels':p5_labels('Insight Customer 9','Synthetic',{}, {'areas':[]})}
+chronology_plan=p5_capacity_plan(chronology_scope,chronology)
+merge_stage=next(i for i,stage in enumerate(chronology_plan['schedule']) if stage[0]=='merge')
+shared={'category':'skills','check':'Pruefe.','strength':'must','basis':[0,1]}
+state={'stage':merge_stage,'drafts':[[shared],[dict(shared,basis=[2])]]}
+projection,_,kind,_,_=p5_stage(chronology_scope,chronology,state)
+assert kind=='merge'
+assert max(chronology[i]['latestEvidenceAt'] for i in [0,1])=='2026-12-18T00:00:00Z'
+assert projection['checks'][0]['latestEvidenceAt']=='2026-12-18T00:00:00.1Z'
+assert p5_latest(chronology[:2])=='2026-12-18T00:00:00.1Z'
+print('Fractional UTC shared-basis merge selects .1Z over whole-second Z using parsed instants')
+
+chronology_scope['fingerprint']='fractional-precision-test'
+chronology[1]['latestEvidenceAt']='2026-12-18T00:00:00.0000001Z'
+projection,_,kind,_,_=p5_stage(chronology_scope,chronology,state)
+assert projection['checks'][0]['latestEvidenceAt']=='2026-12-18T00:00:00.0000001Z'
+assert p5_evidence_instant('2026-12-18T00:00:00.1Z')==p5_evidence_instant('2026-12-18T00:00:00.10000000Z')
+assert p5_evidence_instant('2026-12-18T00:00:00.12345678Z')<p5_evidence_instant('2026-12-18T00:00:00.12345679Z')
+assert p5_evidence_instant(p5_date({'latestEvidenceAt':'2026-12-18T00:00:00,0000001Z'}))>p5_evidence_instant('2026-12-18T00:00:00Z')
+print('All accepted fractional digits compared exactly, including7/8digits and equal trailingzero representations')
+
+assert p5_evidence_instant(p5_date({'latestEvidenceAt':'2026-12-18.10Z'}))==p5_evidence_instant('2026-12-18T10:00:00Z')

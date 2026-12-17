@@ -39,6 +39,24 @@ def p5_date(fact):
     return value
 
 
+
+def p5_evidence_instant(value):
+    import re
+    instant=p5_datetime.fromisoformat(value[:-1]+'+00:00')
+    from datetime import date
+    fraction=None
+    for end in [10,8,7]:
+        try:date.fromisoformat(value[:end])
+        except ValueError:continue
+        fraction=re.search(r'[.,]([0-9]+)$',value[end+1:-1])
+        break
+    return instant.replace(microsecond=0),fraction.group(1).rstrip('0') if fraction else ''
+
+
+def p5_latest(facts):
+    return max((p5_date(fact) for fact in facts),key=p5_evidence_instant,default='')
+
+
 def p5_dataset(c):
     reference_rows = p5_rows(c.pop('reference'), 'location-reference')
     if len(reference_rows) != 1:
@@ -256,7 +274,7 @@ def p5_stage(scope, facts, state):
         for check in draft:
             h='c'+str(len(lines));mapping[h]=check['basis']
             basis=[facts[i] for i in check['basis']]
-            lines.append({**{k:v for k,v in check.items() if k!='basis'},'handle':h,'topics':sorted({f['topic'] for f in basis}),'support':p5_support(facts,check['basis']),'latestEvidenceAt':max((f['latestEvidenceAt'] for f in basis),default=''),'split-topic':any(ch['split'] and set(ch['indices'])&set(check['basis']) for ch in chunks)})
+            lines.append({**{k:v for k,v in check.items() if k!='basis'},'handle':h,'topics':sorted({f['topic'] for f in basis}),'support':p5_support(facts,check['basis']),'latestEvidenceAt':p5_latest(basis),'split-topic':any(ch['split'] and set(ch['indices'])&set(check['basis']) for ch in chunks)})
     return {'scope':scope['labels']['judgement'],'checks':lines},mapping,kind,'merge '+str(n),len(schedule)
 
 
@@ -695,7 +713,7 @@ def p5_draft_caps(draft,facts):
     rendered=[]
     for i,check in enumerate(draft):
         basis=[facts[n] for n in check['basis']]
-        rendered.append(dict(stored[i],handle='c63',topics=sorted({f['topic'] for f in basis}),support=p5_support(facts,check['basis']),latestEvidenceAt=max((f['latestEvidenceAt'] for f in basis),default=''),**{'split-topic':False}))
+        rendered.append(dict(stored[i],handle='c63',topics=sorted({f['topic'] for f in basis}),support=p5_support(facts,check['basis']),latestEvidenceAt=p5_latest(basis),**{'split-topic':False}))
     if len(p5_encoded(stored))>4096 or len(p5_encoded(p5_encoded(rendered).decode()))>6144:raise ValueError('draft_bytes_exceeded')
 
 
