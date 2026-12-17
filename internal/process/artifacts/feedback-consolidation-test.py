@@ -72,9 +72,9 @@ for scope in scopes:
  selected=[facts[k] for k in scope['keys']]
  draft=[{'category':f['category'],'check':'Prüfe die belegte Anforderung.','strength':'must','basis':[i]} for i,f in enumerate(selected)]
  rendered=p5_render(scope,selected,draft,{},reference,'2026-12-17T00:00:00Z')
- plans.append(p5_plan(scope,selected,None,rendered))
-assert sum(len(p['nodes']) for p in plans)==2
-assert sum(len(p['ensureEdges']) for p in plans)==9
+ plans.append(p5_scope_plans(scope,selected,facts,None,draft,{},reference,'2026-12-17T00:00:00Z')[0])
+assert sum(len(p['nodes']) for p in plans)==4
+assert sum(len(p['ensureEdges']) for p in plans)==11
 assert [parse_fields(p['markers'][0]['content'])['inputCount'] for p in plans]==[4,3]
 # E3 materialisation is independent of valid versus failed stage outcome.
 fc=fixture_fact(900101,'Scannerbedienung')
@@ -84,7 +84,7 @@ facts[fc['key']]=fc
 new_scopes,r1,r2=p5_scopes(90001,reference,jobs,facts,256,'Beispiel Personal GmbH')
 assert [len(s['keys']) for s in new_scopes]==[5,4] and r1==8 and r2==7
 assert all(a['fingerprint']!=b['fingerprint'] for a,b in zip(scopes,new_scopes))
-print('E exact scope/inputCounts/rejections/labels and plan delta +2nodes/+9edges pass; E3 inputs5/4; graph totals45/68 not independently executed here')
+print('REV11 E exact scope/inputCounts/rejections/labels and plan delta +4nodes/+11edges pass; E3 inputs5/4; fullgraph47/70 owned by main harness')
 # Plan-only discriminator, independent of pending REV11 rendered basis change.
 large=[fixture_fact(i,statement='Eine Anforderung.') for i in range(400)]
 scope={'key':'Insight Customer 9','jobs':list(range(400)),'fingerprint':'0'*64,'labels':p5_labels('Insight Customer 9','Synthetic customer',{}, {'areas':[]})}
@@ -114,3 +114,45 @@ p5_apply(c,True)
 assert len(c['plan']['deleteNodes'])==1 and c['plan']['deleteNodes'][0]['ifNoOutgoingContext']=='derived-from'
 assert c['plan']['replaceEdges'][0]['target'] is None
 print('whole-run repair reservation and obsolete marker guarded cleanup pass')
+# REV11 bounded writes and E-P: use the exact E domain input prepared above.
+facts.pop('Fact Job 900101 | demand | skills: scannerbedienung')
+escopes,_,_=p5_scopes(90001,reference,jobs,facts,256,'Beispiel Personal GmbH')
+for escope in escopes:
+ selected=[facts[k] for k in escope['keys']]
+ draft=[{'category':f['category'],'check':'Prüfe die belegte Anforderung.','strength':'must','basis':[i]} for i,f in enumerate(selected)]
+ pages=p5_basis_pages(escope,selected,draft,{},'2026-12-17T00:00:00Z',256)
+ plans=p5_scope_plans(escope,selected,facts,None,draft,{},reference,'2026-12-17T00:00:00Z',plan_bytes=2048,page_bytes=256)
+ assert all(len(compact(plan).encode())<=2048 for plan in plans)
+ assert all(len(page.encode())<=256 for page in pages)
+ assert 'pending' in plans[0]['nodes'][0]['content']
+ assert plans[-1].get('markers')
+ if escope['key']=='Insight Customer 90001':assert len(pages)==2,len(pages)
+ print('E-P '+escope['key']+' pages='+str(len(pages))+' plans='+str(len(plans))+' bytes='+str([len(compact(p).encode()) for p in plans]))
+
+large=[fixture_fact(900000000+i,topic='scannerbedienung') for i in range(400)]
+scope={'key':'Insight Customer 9','jobs':list(range(400)),'fingerprint':'0'*64,'labels':p5_labels('Insight Customer 9','Synthetic customer',{}, {'areas':[]})}
+draft=[{'category':'skills','check':'Prüfe.','strength':'must','basis':list(range(400))}]
+bounded=p5_scope_plans(scope,large,{f['key']:f for f in large},None,draft,{}, {'referenceVersion':'test'},'2026-12-17T00:00:00Z')
+assert len(bounded)>1 and all(len(compact(plan).encode())<=24576 for plan in bounded)
+print('REV11 400fact bounded plans='+str(len(bounded))+' bytes='+str([len(compact(plan).encode()) for plan in bounded]))
+# Maximum-page Unicode/quote discriminator. Bound BOTH compact plan and the
+# native wrapper's ASCII-escaped physical stdout, never assume a UTF8 ratio.
+large=[fixture_fact(900000000+i,topic='Ä'*30+'"\\') for i in range(400)]
+draft=[{'category':'skills','check':'Prüfe.','strength':'must','basis':[0]}]
+history={str(i):{'reason':'Ä'*30+'"\\','stage':'merge 2','merged':True} for i in range(1,400)}
+bounded=p5_scope_plans(scope,large,{f['key']:f for f in large},None,draft,history,{'referenceVersion':'test'},'2026-12-17T00:00:00Z')
+pages=p5_basis_pages(scope,large,draft,history,'2026-12-17T00:00:00Z')
+assert max(len(p.encode()) for p in pages)>12000
+assert all(p5_plan_stdout_bytes(p)<=65536 and len(compact(p).encode())<=24576 for p in bounded)
+print('Unicode basis maxPage='+str(max(len(p.encode()) for p in pages))+' maxPlan='+str(max(len(compact(p).encode()) for p in bounded))+' maxNativeStdout='+str(max(p5_plan_stdout_bytes(p) for p in bounded)))
+for escope in escopes:
+ selected=[facts[k] for k in escope['keys']]
+ draft=[{'category':f['category'],'check':'Prüfe.','strength':'must','basis':[i]} for i,f in enumerate(selected)]
+ text='\n'.join(p5_basis_pages(escope,selected,draft,{},'2026-12-17T00:00:00Z'))
+ expected={f['key']:p5_ordered_checks(draft).index(next(check for check in draft if i in check['basis']))+1 for i,f in enumerate(selected)}
+ for key,number in expected.items():assert key+' → checks '+str(number) in text
+ assert 'omitted:' not in text
+print('E exact basis sorted keys/check numbers verified against rendered category/strength order')
+try:p5_basis_pages(scope,large,[],{},'2026-12-17T00:00:00Z')
+except RuntimeError as error:assert str(error)=='basis coverage code defect'
+else:raise AssertionError('code coverage defect misclassified')

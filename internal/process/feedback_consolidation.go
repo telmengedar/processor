@@ -37,6 +37,8 @@ func FeedbackConsolidation() Blueprint {
 		m["customerId"] = bind("argument", "customerId")
 
 		m["maxJudgements"] = maxJudgements
+		m["maxVisits"] = 4096
+		m["maxDispatches"] = 1024
 		m["state"] = carried("state")
 		return m
 	}
@@ -44,7 +46,7 @@ func FeedbackConsolidation() Blueprint {
 		add(key, "process-step", Step{Version: 2, Key: key, Kind: kind, Input: in, Exports: exports})
 	}
 	add("reader", "process-tool", map[string]any{"version": 2, "name": "read_feedback", "description": "Complete bounded mechanical read", "builtin": "graphList", "schema": Schema{Type: "object", AdditionalProperties: true}, "graphRead": map[string]any{"root": root, "maxNodes": 5000, "resultBytes": 1048576}})
-	add("writer", "process-tool", map[string]any{"version": 2, "name": "write_insights", "description": "Settle one complete scope", "builtin": "graphApply", "schema": Schema{Type: "object", AdditionalProperties: true}, "graphWrite": map[string]any{"root": root, "types": []string{"insight", "customer", "fact"}}})
+	add("writer", "process-tool", map[string]any{"version": 2, "name": "write_insights", "description": "Settle one complete scope", "builtin": "graphApply", "schema": Schema{Type: "object", AdditionalProperties: true}, "graphWrite": map[string]any{"root": root, "types": []string{"insight", "insight-basis", "customer", "fact"}}})
 	add("customer_reader", "process-tool", map[string]any{"version": 2, "name": "read_customer", "description": "Exact customer identity", "builtin": "graphList", "schema": Schema{Type: "object", AdditionalProperties: true}, "graphRead": map[string]any{"root": root, "maxNodes": 1, "resultBytes": 32768}})
 	step("customer", "action", map[string]any{"customerId": bind("argument", "customerId")}, map[string]any{"customer": bind("result", "")})
 	add("customer_code", "process-step-code", "import json\ndef execute(c):\n i=c.pop('customerId')\n c['query']={'type':'customer','path':'[type:customer,name:'+json.dumps('Customer '+str(i))+'|'+json.dumps('Customer '+str(i)+' — %')+']'}\n return {'mode':'continue'}")
@@ -153,34 +155,66 @@ func FeedbackConsolidation() Blueprint {
 	for _, cleanup := range []bool{false, true} {
 		key := "settle"
 		apply := "apply"
-		flag := "False"
+
 		if cleanup {
 			key = "cleanup"
 			apply = "cleanup_apply"
-			flag = "True"
+
 			named("next", key, "cleanup")
 		}
 		out := passthrough()
 		out["state"] = carried("state")
 		out["pending"] = bind("result", "")
 		step(key, "code", input(), out)
-		code(key, "p5_summary(c, "+flag+")")
+		if cleanup {
+			code(key, "p5_cleanup_prepare(c)")
+		} else {
+			code(key, "p5_write_prepare(c)")
+		}
 		out = passthrough()
 		out["state"] = carried("pending")
 		out["report"] = bind("result", "")
-		step(apply, "action", input(), out)
-		code(apply, "p5_apply(c, "+flag+")")
+		applyInput := input()
+		applyInput["state"] = carried("pending")
+		step(apply, "action", applyInput, out)
+		if cleanup {
+			code(apply, "p5_write_apply(c)")
+		} else {
+			code(apply, "p5_write_apply(c)")
+		}
 		b.Edges = append(b.Edges, DraftEdge{From: "writer", To: apply, Role: "tool"})
 		edge(key, apply)
 		if cleanup {
-			edge(apply, "finish")
+			edge(apply, "write_confirm")
 		} else {
-			edge(apply, "applied")
+			edge(apply, "write_confirm")
 		}
 	}
+	writeOut := passthrough()
+	writeOut["state"] = bind("local", "state")
+	writeOut["report"] = carried("report")
+	step("write_confirm", "code", map[string]any{"state": carried("state"), "report": carried("report")}, writeOut)
+	code("write_confirm", "p5_write_confirm(c)")
+	named("write_confirm", "write_again", "more")
+	named("write_confirm", "write_done", "done")
+	named("write_confirm", "finish", "cleanup_done")
+	named("write_confirm", "unknown", "unknown")
+	add("unknown", "process-step", Step{Version: 2, Key: "unknown", Kind: "return", Output: map[string]any{"receipt": map[string]any{"status": "unknown", "llmCalls": carried("state.calls"), "scopes": carried("state.scopes")}}})
+	again := passthrough()
+	again["state"] = carried("state")
+	again["pending"] = carried("state")
+	step("write_again", "code", map[string]any{}, again)
+	code("write_again", "{'mode':'result','value':None}")
+	edge("write_again", "apply")
+	doneOut := passthrough()
+	doneOut["state"] = bind("result", "")
+	step("write_done", "code", input(), doneOut)
+	code("write_done", "p5_summary(c)")
+	edge("write_done", "next")
 	step("applied", "code", map[string]any{"report": carried("report")}, func() map[string]any { m := passthrough(); m["state"] = carried("state"); return m }())
 	code("applied", "p5_require_applied(c)")
 	edge("applied", "next")
+	named("applied", "unknown", "unknown")
 	step("finish", "code", map[string]any{"state": carried("state"), "report": carried("report")}, map[string]any{"receipt": bind("result", "")})
 	code("finish", "p5_receipt(c)")
 	edge("finish", "done")

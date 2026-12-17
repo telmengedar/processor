@@ -2,7 +2,7 @@
 from collections import defaultdict, Counter
 from datetime import datetime, timezone
 
-CONSOLIDATION_VERSION = 'feedback-consolidate/3'
+CONSOLIDATION_VERSION = 'feedback-consolidate/4'
 CHUNK_BYTES = 20480
 MIN_JOBS = 2
 CATEGORIES = ['experience','languages','certificates','education','location','tasks','skills','other']
@@ -168,6 +168,7 @@ def p5_strict(raw, handles):
             covered.add(h)
     for omission in value['omitted']:
         shape(omission,['factKey','reason']); text(omission['reason']);text(omission['factKey'])
+        if len(omission['reason'].encode())>64:raise ValueError('omission_reason_bytes_exceeded')
         if omission['factKey'] not in handles: raise ValueError('foreign omission')
         covered.add(omission['factKey'])
     if covered != set(handles): raise ValueError('incomplete coverage')
@@ -190,12 +191,12 @@ def p5_render(scope, facts, draft, history, reference, at, failed_stage=None):
     if failed_stage:
         return content(sentence+'\nFür diesen Geltungsbereich liegt keine gültige Auswertung vor.',fields)
     covered={i for check in draft for i in check['basis']}
-    if covered | {int(i) for i in history} != set(range(len(facts))): raise ValueError('original fact coverage lost')
+    if covered | {int(i) for i in history} != set(range(len(facts))): raise RuntimeError('original fact coverage lost')
     lines=[sentence]
-    for check in sorted(draft,key=lambda x:(CATEGORIES.index(x['category']),['must','plus','accepted'].index(x['strength']))):
+    for number,check in enumerate(p5_ordered_checks(draft),1):
         evidence={e for i in check['basis'] for e in facts[i].get('evidence',[])}
-        lines.append('- '+check['category']+': '+check['check']+(' ('+check['condition']+')' if 'condition' in check else '')+' [Support '+str(len(evidence))+'] [Basis '+', '.join(facts[i]['key'] for i in check['basis'])+']')
-    counts=Counter(reason for i,reason in history.items() if int(i) not in covered)
+        lines.append(str(number)+'. '+check['category']+': '+check['check']+(' ('+check['condition']+')' if 'condition' in check else '')+' [Support '+str(len(evidence))+']')
+    counts=Counter(p5_omission(reason)[0] for i,reason in history.items() if int(i) not in covered)
     lines.extend(str(n)+' nicht übernommen: '+reason for reason,n in sorted(counts.items()))
     rendered=content('\n'.join(lines),fields)
     if len(rendered.encode())>5120: raise ValueError('rendered_content_bytes_exceeded')
@@ -234,14 +235,26 @@ def p5_load(c):
 
 def p5_prepare(c):
     reference,facts,old,scopes,r1,r2=p5_load(c)
-    total=0
+    total=0;applies=0;visits=16
     for scope in scopes:
         previous=parse_fields(old[scope['key']]['content']) if scope['key'] in old else {}
         if previous.get('inputFingerprint')!=scope['fingerprint']:
-            total+=2*p5_nominal(len(p5_partition([facts[k] for k in scope['keys']])))
+            selected=[facts[k] for k in scope['keys']]
+            stages=p5_nominal(len(p5_partition(selected)))
+            total+=2*stages
+            reserve_history={}
+            reserve_draft=[{'category':'other','check':'Prüfe.','strength':'must','basis':list(range(len(selected)))}]
+            reserved=p5_scope_plans(scope,selected,facts,old.get(scope['key']),reserve_draft,reserve_history,reference,'2000-01-01T00:00:00.000000+00:00',plan_bytes=c.get('planBytes',PLAN_BYTES),page_bytes=c.get('basisPageBytes',BASIS_PAGE_BYTES))
+            reserved_count=len(reserved)+min(MAX_BASIS_PAGES,len(selected))
+            applies+=reserved_count;visits+=6*stages+5+3*reserved_count
+        elif previous.get('customerLabel')!=scope['labels']['customer'] or previous.get('customerLabelSource')!=scope['labels']['customerLabelSource']:
+            applies+=1;visits+=5
     if total>c['maxJudgements']: raise ValueError('maxJudgements preflight')
+    cleanup_count=len(p5_cleanup_plans(old,{s['key'] for s in scopes},c.get('planBytes',PLAN_BYTES)))
+    visits+=3*cleanup_count;applies+=cleanup_count
+    if visits>c.get('maxVisits',4096) or applies+7+total>c.get('maxDispatches',1024):raise ValueError('write visit preflight')
     c.clear()
-    return {'mode':'result','value':{'cursor':0,'calls':0,'scopes':[],'rejectedRule1':r1,'rejectedRule2':r2,'stage':0,'drafts':[],'history':{},'repair':False,'chunkCalls':0,'mergeCalls':0,'fallbackLabels':0,'at':datetime.now(timezone.utc).isoformat()}}
+    return {'mode':'result','value':{'cursor':0,'calls':0,'scopes':[],'rejectedRule1':r1,'rejectedRule2':r2,'stage':0,'drafts':[],'history':{},'repair':False,'chunkCalls':0,'mergeCalls':0,'fallbackLabels':0,'at':datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}}
 
 
 def p5_stage(scope, facts, state):
@@ -283,7 +296,11 @@ def p5_check(c):
     try:
         value=p5_strict(raw,mapping)
         history=dict(state['history']);draft=p5_expand(value,mapping,history,kind=='merge')
-        if state['stage']==count-1:p5_render(scope,facts,draft,history,reference,state['at'])
+        for i,reason in list(history.items()):
+            if state['history'].get(i)!=reason:history[i]={'reason':reason.removeprefix('merged away: ') if kind=='merge' else reason,'stage':label,'merged':kind=='merge'}
+        if state['stage']==count-1:
+            p5_render(scope,facts,draft,history,reference,state['at'])
+            p5_basis_pages(scope,facts,draft,history,state['at'],c.get('basisPageBytes',BASIS_PAGE_BYTES))
     except (ValueError,TypeError,KeyError,UnicodeError) as error:
         if not state['repair']:
             state['repair']=True;state['previous']=raw;state['errors']=[str(error)];route='repair'
@@ -310,6 +327,7 @@ def p5_apply(c, cleanup=False):
             plan['lookups'].append({'ref':ref,'type':'insight','key':key})
             plan['replaceEdges'].append({'source':ref,'context':'derived-from','target':None})
             plan['deleteNodes'].append({'ref':ref,'ifNoOutgoingContext':'derived-from'})
+            p5_drop_basis(plan,key,1,parse_fields(old[key]['content']).get('basisPages',0))
             state['scopes'].append({'key':key,'outcome':'deleted'})
     else:
         scope=scopes[state['cursor']];facts=[all_facts[k] for k in scope['keys']]
@@ -378,7 +396,9 @@ def p5_receipt(c):
 
 def p5_require_applied(c):
     report=c.pop('report')
-    if not report.get('ok') or report['value']['status']!='COMPLETED':raise ValueError('scope apply not completed; caller hold on UNKNOWN')
+    if report.get('value',{}).get('status')=='UNKNOWN':
+        c.clear();c['route']='unknown';return {'mode':'result','value':None}
+    if not report.get('ok') or report['value']['status']!='COMPLETED':raise ValueError('confirmed scope apply failure')
     c.clear();return {'mode':'result','value':None}
 
 
@@ -467,3 +487,193 @@ def p5_compact_plan(plan):
         if not rows:continue
         result[key]=[{field:aliases[value] if field in ['ref','source','target'] and value is not None else value for field,value in row.items()} for row in rows]
     return result
+
+# REV11 write protocol. Plans are rebuilt from native bindings, never retained.
+PLAN_BYTES=24576
+BASIS_PAGE_BYTES=12288
+MAX_BASIS_PAGES=16
+
+
+def p5_ordered_checks(draft):
+    return sorted(draft,key=lambda x:(CATEGORIES.index(x['category']),['must','plus','accepted'].index(x['strength'])))
+
+
+def p5_basis_pages(scope,facts,draft,history,at,page_bytes=BASIS_PAGE_BYTES):
+    checks=p5_ordered_checks(draft)
+    roles=defaultdict(list)
+    for number,check in enumerate(checks,1):
+        for index in check['basis']:
+            if not isinstance(index,int) or index<0 or index>=len(facts):raise RuntimeError('basis coverage code defect')
+            roles[index].append(number)
+    lines=[]
+    for i,fact in enumerate(facts):
+        if i in roles:role='checks '+', '.join(map(str,sorted(set(roles[i]))))
+        elif str(i) in history:
+            reason,stage,merged=p5_omission(history[str(i)])
+            # Reasons are exact authored output; oversized reasons are repaired,
+            # never shortened by code.
+            if len(reason.encode())>64:raise ValueError('omission_reason_bytes_exceeded')
+            role='omitted: '+('merged away: ' if merged else '')+reason+' ('+stage+')'
+        else:raise RuntimeError('basis coverage code defect')
+        lines.append(fact['key']+' → '+role)
+    if len({f['key'] for f in facts})!=len(lines):raise RuntimeError('basis coverage code defect')
+    pages=[];current=[]
+    def header(n):return scope['key']+'\n'+scope['fingerprint']+'\n'+at+'\n'+str(n)+'\n'
+    for line in lines:
+        text=header(len(pages)+1)+'\n'.join(current+[line])
+        if len(text.encode())>page_bytes:
+            if not current:raise ValueError('basis line exceeds page bound')
+            pages.append(header(len(pages)+1)+'\n'.join(current));current=[]
+        if len((header(len(pages)+1)+line).encode())>page_bytes:raise ValueError('basis line exceeds page bound')
+        current.append(line)
+    if current:pages.append(header(len(pages)+1)+'\n'.join(current))
+    if len(pages)>MAX_BASIS_PAGES:raise ValueError('basis page ceiling')
+    return pages
+
+
+def p5_basis_key(scope_key,part):
+    return 'Insight basis '+scope_key[len('Insight '):]+' | part '+str(part)
+
+
+def p5_drop_basis(plan,scope_key,start,end):
+    for part in range(start,end+1):
+        ref='b'+str(len(plan.get('nodes',[]))+len(plan.get('lookups',[])))
+        key=p5_basis_key(scope_key,part)
+        plan.setdefault('nodes',[]).append({'ref':ref,'type':'insight-basis','key':key,'name':key,'content':'','skipEmbedding':True})
+        plan.setdefault('replaceEdges',[]).append({'source':ref,'context':'basis-of','target':None})
+        plan.setdefault('deleteNodes',[]).append({'ref':ref,'ifNoOutgoingContext':'basis-of'})
+
+
+def p5_pending(scope,old,page_count):
+    prior=parse_fields(old['content']) if old else {}
+    prior.update(inputFingerprint='pending',basisPages=max(prior.get('basisPages',0),page_count))
+    title=old['content'].split('\nFields\n',1)[0] if old else scope['labels']['sentence']
+    return content(title,prior)
+
+
+def p5_scope_plans(scope,facts,all_facts,old,draft,history,reference,at,failed=None,plan_bytes=PLAN_BYTES,page_bytes=BASIS_PAGE_BYTES):
+    pages=[] if failed else p5_basis_pages(scope,facts,draft,history,at,page_bytes)
+    rendered=p5_render(scope,facts,draft,history,reference,at,failed)
+    fields=parse_fields(rendered);fields['basisPages']=len(pages)
+    rendered=content(rendered.split('\nFields\n',1)[0],fields)
+    if len(rendered.encode())>5120:raise ValueError('rendered_content_bytes_exceeded')
+    plan=p5_plan(scope,facts,old,rendered,bool(failed))
+    plan['nodes'][0]['content']=p5_pending(scope,old,len(pages))
+    if failed:plan['replaceEdges'].append({'source':'i','context':'derived-from','target':None})
+    else:
+        for i,key in enumerate(sorted(set(all_facts)-{f['key'] for f in facts})):
+            ref='remove'+str(i);plan['lookups'].append({'ref':ref,'type':'fact','key':key})
+            plan['removeEdges'].append({'source':'i','target':ref,'context':'derived-from','linkType':'Unidirectional'})
+    for part,text in enumerate(pages,1):
+        ref='basis'+str(part);key=p5_basis_key(scope['key'],part)
+        plan['nodes'].append({'ref':ref,'type':'insight-basis','key':key,'name':key,'content':text,'skipEmbedding':True})
+        plan['ensureEdges'].append({'source':ref,'target':'i','context':'basis-of','linkType':'Unidirectional'})
+    old_count=parse_fields(old['content']).get('basisPages',0) if old else 0
+    p5_drop_basis(plan,scope['key'],len(pages)+1,old_count)
+    def bounded(p):
+        compacted=p5_compact_plan(p)
+        return compacted if len(compact(compacted).encode())<=plan_bytes and p5_plan_stdout_bytes(compacted)<=65536 else None
+    small=bounded(plan)
+    if small:return [small]
+    # First pending upsert preserves the prior visible checklist and records the
+    # largest page allocation before creating any new page.
+    plans=[{'nodes':[plan['nodes'][0]],'lookups':[plan['lookups'][0]],'ensureEdges':[plan['ensureEdges'][0]]}]
+    identities={n['ref']:{'ref':n['ref'],'type':n['type'],'key':n['key']} for n in plan['nodes']+plan['lookups']}
+    edge_plan={}
+    def add_operation(key,row):
+        nonlocal edge_plan
+        candidate={k:list(v) for k,v in edge_plan.items()};candidate.setdefault(key,[]).append(row)
+        refs={r[f] for k,rows in candidate.items() if k!='lookups' for r in rows for f in ['source','target'] if f in r and r[f] is not None}
+        candidate['lookups']=[identities[r] for r in sorted(refs)]
+        if bounded(candidate) is None:
+            if not edge_plan:raise ValueError('single edge operation exceeds planBytes')
+            plans.append(edge_plan);edge_plan={};add_operation(key,row)
+        else:edge_plan=candidate
+    for key in ['ensureEdges','removeEdges','replaceEdges']:
+        for row in plan[key]:
+            if key=='ensureEdges' and (row['context']=='basis-of' or row['context']=='applies-to'):continue
+            if row.get('context')=='basis-of':continue
+            add_operation(key,row)
+    if edge_plan:plans.append(edge_plan)
+    for node in plan['nodes'][1:1+len(pages)]:
+        plans.append({'nodes':[node],'lookups':[identities['i']],'ensureEdges':[{'source':node['ref'],'target':'i','context':'basis-of','linkType':'Unidirectional'}]})
+    if old_count>len(pages):
+        for part in range(len(pages)+1,old_count+1):
+            deletion={};p5_drop_basis(deletion,scope['key'],part,part);plans.append(deletion)
+    final_node=dict(plan['nodes'][0]);plans.append({'nodes':[final_node],'markers':plan['markers']})
+    result=[]
+    for item in plans:
+        p=bounded(item)
+        if p is None:raise ValueError('planBytes exceeded')
+        result.append(p)
+    return result
+
+
+def p5_write_plans(c):
+    reference,all_facts,old,scopes,_,_=p5_load(c)
+    state=c.pop('state')
+    if state.get('cleanup'):return state,p5_cleanup_plans(old,{s['key'] for s in scopes},c.get('planBytes',PLAN_BYTES))
+    scope=scopes[state['cursor']];facts=[all_facts[k] for k in scope['keys']]
+    return state,p5_scope_plans(scope,facts,all_facts,old.get(scope['key']),state['drafts'][0] if not state.get('failedStage') else [],state['history'],reference,state['at'],state.get('failedStage'),c.get('planBytes',PLAN_BYTES),c.get('basisPageBytes',BASIS_PAGE_BYTES))
+
+
+def p5_write_prepare(c):
+    state,plans=p5_write_plans(c)
+    state.update(writeIndex=0,writeCount=len(plans))
+    c.clear();return {'mode':'result','value':state}
+
+
+def p5_write_apply(c):
+    state,plans=p5_write_plans(c)
+    if len(plans)!=state['writeCount']:raise ValueError('write plan drift')
+    plan=plans[state['writeIndex']]
+    c.clear()
+    if not plan:return {'mode':'result','value':{'ok':True,'value':{'status':'COMPLETED'}}}
+    c['plan']=plan;return {'mode':'continue'}
+
+
+def p5_write_confirm(c):
+    report=c.pop('report');state=c.pop('state')
+    if report.get('value',{}).get('status')=='UNKNOWN':
+        c.clear();c.update(state=state,route='unknown');return {'mode':'result','value':None}
+    if not report.get('ok') or report['value']['status']!='COMPLETED':raise ValueError('confirmed failed write; scope pending; caller bounded resend')
+    state['writeIndex']+=1
+    route='more' if state['writeIndex']<state['writeCount'] else 'cleanup_done' if state.get('cleanup') else 'done'
+    c.clear();c.update(state=state,route=route)
+    return {'mode':'result','value':None}
+
+
+def p5_omission(record):
+    if isinstance(record,dict):return record['reason'],record['stage'],record.get('merged',False)
+    return record,'single',False
+
+
+def p5_cleanup_plans(old,active,plan_bytes=PLAN_BYTES):
+    plans=[]
+    for key in sorted(set(old)-set(active)):
+        count=parse_fields(old[key]['content']).get('basisPages',0)
+        plan={'lookups':[{'ref':'i','type':'insight','key':key}],'replaceEdges':[{'source':'i','context':'derived-from','target':None}]}
+        p5_drop_basis(plan,key,1,count)
+        plan['deleteNodes']=plan.get('deleteNodes',[])+[{'ref':'i','ifNoOutgoingContext':'derived-from'}]
+        if len(compact(p5_compact_plan(plan)).encode())<=plan_bytes and p5_plan_stdout_bytes(p5_compact_plan(plan))<=65536:plans.append(plan)
+        else:
+            plans.append({'lookups':[{'ref':'i','type':'insight','key':key}],'replaceEdges':[{'source':'i','context':'derived-from','target':None}]})
+            for part in range(1,count+1):
+                page={};p5_drop_basis(page,key,part,part);plans.append(page)
+            plans.append({'lookups':[{'ref':'i','type':'insight','key':key}],'deleteNodes':[{'ref':'i','ifNoOutgoingContext':'derived-from'}]})
+    result=[p5_compact_plan(p) for p in plans]
+    if any(len(compact(p).encode())>plan_bytes or p5_plan_stdout_bytes(p)>65536 for p in result):raise ValueError('cleanup plan bound')
+    return result or [{}]
+
+
+def p5_cleanup_prepare(c):
+    reference,facts,old,scopes,_,_=p5_load(c);state=c.pop('state')
+    active={s['key'] for s in scopes}
+    plans=p5_cleanup_plans(old,active,c.get('planBytes',PLAN_BYTES))
+    state['scopes'] += [{'key':key,'outcome':'deleted'} for key in sorted(set(old)-active)]
+    state.update(cleanup=True,writeIndex=0,writeCount=len(plans))
+    c.clear();return {'mode':'result','value':state}
+
+
+def p5_plan_stdout_bytes(plan):
+    return len(json.dumps({'context':{'plan':plan},'result':{'mode':'continue'}},allow_nan=False,separators=(',',':')).encode())+18

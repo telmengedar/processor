@@ -8,7 +8,7 @@ Rules:
 - A customer rule may be general only with its original restrictions retained. Generalise job facts only where the same rule is supported by at least two distinct jobs in this scope. support counts feedback, not jobs. Keep single-job rules conditional on the supplied job title; campaign rules remain conditional on their campaign name. Never infer all-job applicability from the scope header.
 - Retain both demand and acceptance on the same topic. Mark the one with newer evidence as current, retaining the earlier one. Do not invent dates or resolve a conflict without supporting evidence. Preserve distinct conditions.
 - Each basis is a nonempty list of exact supplied f handles. Handles are opaque citations; never invent or renumber them. No fact keys are available. Cite only facts supporting the check.
-- Every supplied f handle must occur in a basis or in omitted with a specific nonblank reason. The property is named factKey even though its value is an f handle. A fact may support several checks. Do not silently drop facts or hide contradictions as omissions.
+- Every supplied f handle must occur in a basis or in omitted with a specific nonblank reason of at most 64 UTF-8 bytes. The property is named factKey even though its value is an f handle. A fact may support several checks. Do not silently drop facts or hide contradictions as omissions.
 - split-topic marks a topic with facts in other chunks. Do not infer anything about unseen facts or claim the chunk is the whole topic. Preserve its rules and conditions for later merge.
 - Code owns scope sentences, ordering, support markers, handle expansion, omission counts, graph edges and rendering. Write concise text without removing evidence or citations to meet a size limit.
 
