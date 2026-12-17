@@ -105,7 +105,8 @@
       "description": "Read one memory node by id.",
       "effectful": false,
       "forbidden": [
-        "memory"
+        "memory",
+        "graphWrite"
       ],
       "name": "read_node",
       "needsCaller": false,
@@ -120,7 +121,8 @@
       "description": "Recall relevant memory for a query.",
       "effectful": false,
       "forbidden": [
-        "memory"
+        "memory",
+        "graphWrite"
       ],
       "name": "recall",
       "needsCaller": false,
@@ -135,7 +137,8 @@
       "description": "Select explicitly supplied data.",
       "effectful": false,
       "forbidden": [
-        "memory"
+        "memory",
+        "graphWrite"
       ],
       "name": "select",
       "needsCaller": false,
@@ -150,7 +153,8 @@
       "description": "Execute the preceding judgement's validated tool selection.",
       "effectful": false,
       "forbidden": [
-        "memory"
+        "memory",
+        "graphWrite"
       ],
       "name": "execute_selected_tool",
       "needsCaller": false,
@@ -165,7 +169,8 @@
       "description": "Recall relevant memory within a retained byte bound.",
       "effectful": false,
       "forbidden": [
-        "memory"
+        "memory",
+        "graphWrite"
       ],
       "name": "recall_bounded",
       "needsCaller": false,
@@ -176,9 +181,27 @@
       ]
     },
     {
+      "description": "Apply a scoped deterministic graph plan with confirmed readback.",
+      "effectful": true,
+      "forbidden": [
+        "memory"
+      ],
+      "name": "graphApply",
+      "needsCaller": false,
+      "operatorOnly": false,
+      "required": [
+        "graphWrite"
+      ],
+      "versions": [
+        2
+      ]
+    },
+    {
       "description": "Write a memory node under the authored root and anchor.",
       "effectful": true,
-      "forbidden": [],
+      "forbidden": [
+        "graphWrite"
+      ],
       "name": "memorize",
       "needsCaller": false,
       "operatorOnly": false,
@@ -193,7 +216,8 @@
       "description": "Ask the authenticated caller to clarify a task.",
       "effectful": false,
       "forbidden": [
-        "memory"
+        "memory",
+        "graphWrite"
       ],
       "name": "ask",
       "needsCaller": true,
@@ -220,7 +244,8 @@
       "description": "Discover reusable processes inside the operator scope.",
       "effectful": false,
       "forbidden": [
-        "memory"
+        "memory",
+        "graphWrite"
       ],
       "name": "find_process",
       "needsCaller": false,
@@ -234,7 +259,8 @@
       "description": "Publish a proposed process inside the operator scope.",
       "effectful": false,
       "forbidden": [
-        "memory"
+        "memory",
+        "graphWrite"
       ],
       "name": "publish_process",
       "needsCaller": false,
@@ -248,7 +274,8 @@
       "description": "Run a pinned process inside the operator scope.",
       "effectful": false,
       "forbidden": [
-        "memory"
+        "memory",
+        "graphWrite"
       ],
       "name": "call_process",
       "needsCaller": false,
@@ -368,6 +395,11 @@
         "description": "The native tool this tool runs.",
         "field": "builtin",
         "shape": "builtin-name"
+      },
+      {
+        "description": "Where graphApply writes: declared root and allowed node types.",
+        "field": "graphWrite",
+        "shape": "graph-write-target"
       },
       {
         "description": "Where a memorize tool writes: root, anchor, node type and optional access.",
