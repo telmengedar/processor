@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/telmengedar/processor/internal/process"
@@ -100,8 +101,13 @@ func TestGraphListRequestedEdges(t *testing.T) {
 				t.Fatalf("%+v %v", result, err)
 			}
 			if include {
-				if edgeCalls != 2 || result.Nodes[0].Edges == nil || len(*result.Nodes[0].Edges) != 2 || (*result.Nodes[0].Edges)[0].Context != nil || (*result.Nodes[0].Edges)[1].Source != 998 {
-					t.Fatalf("%+v", result)
+				context := "about"
+				expected := []process.GraphListEdge{
+					{Source: 1, Target: 999, LinkType: "None", Context: nil},
+					{Source: 998, Target: 1, LinkType: "Unidirectional", Context: &context},
+				}
+				if edgeCalls != 2 || result.Nodes[0].Edges == nil || !reflect.DeepEqual(*result.Nodes[0].Edges, expected) {
+					t.Fatalf("incident metadata differs: got %+v, want %+v", result.Nodes[0].Edges, expected)
 				}
 			} else if edgeCalls != 0 || result.Nodes[0].Edges != nil {
 				t.Fatal("unrequested adjacency")
