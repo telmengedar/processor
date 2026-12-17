@@ -33,6 +33,7 @@ type domainScopeOutcomes struct {
 }
 
 type domainGuidance struct {
+	SkippedRows                 *[]uint64         `json:"skippedRows,omitempty"`
 	Found                       bool              `json:"found"`
 	ScopeRow                    *uint64           `json:"scopeRow,omitempty"`
 	InsightID                   *uint64           `json:"insightId,omitempty"`
@@ -400,16 +401,17 @@ func projectGuidance(d *domainResult, output map[string]any) (*domainResult, boo
 		return d, false, false
 	}
 	invalid := func() (*domainResult, bool, bool) {
-		return &domainResult{SchemaVersion: 1, Profile: d.Profile, State: "unsupported"}, false, false
+		return &domainResult{SchemaVersion: d.SchemaVersion, Profile: d.Profile, State: "unsupported"}, false, false
 	}
 	found, ok := a["found"].(bool)
 	if !ok {
 		return invalid()
 	}
 	skipped, ok := domainArray(a["skipped"])
-	if !ok {
+	if !ok || d.Profile == "guidance-v2" && len(skipped) > 9 {
 		return invalid()
 	}
+	ordered := make([]uint64, 0, len(skipped))
 	rows := map[string]uint64{"row1": 0, "row2": 0, "row3": 0, "row4": 0, "row5": 0, "row6": 0, "row7": 0, "row8": 0, "row9": 0}
 	for _, v := range skipped {
 		m, ok := v.(map[string]any)
@@ -423,9 +425,20 @@ func projectGuidance(d *domainResult, output map[string]any) (*domainResult, boo
 		if _, ok := domainEnum(m["reason"], "contract-failure"); !ok {
 			return invalid()
 		}
+		if d.Profile == "guidance-v2" {
+			if rows[row] != 0 {
+				return invalid()
+			}
+			n, _ := domainInteger(m["row"])
+			ordered = append(ordered, n)
+		}
 		rows[row]++
 	}
 	g := &domainGuidance{Found: found, SkippedCount: uint64(len(skipped)), SkippedContractFailureByRow: rows}
+	if d.Profile == "guidance-v2" {
+		g.SkippedRows = &ordered
+		g.SkippedCount = uint64(len(ordered))
+	}
 	if found {
 		scope, ok := a["scope"].(map[string]any)
 		if !ok {
@@ -438,6 +451,12 @@ func projectGuidance(d *domainResult, output map[string]any) (*domainResult, boo
 		id, ok := domainNumber(a, "insightId")
 		if !ok || *id == 0 {
 			return invalid()
+		}
+		if d.Profile == "guidance-v2" {
+			key, _ := domainRow(*row)
+			if rows[key] != 0 {
+				return invalid()
+			}
 		}
 		g.ScopeRow = row
 		g.InsightID = id
@@ -553,6 +572,9 @@ func encodeDomainStages(stages []domainStage) string {
 	return base64.StdEncoding.EncodeToString(raw)
 }
 func projectDomain(profile string, output map[string]any) (*domainResult, bool, bool) {
+	if profile == "guidance-v2" {
+		return projectGuidance(&domainResult{SchemaVersion: 2, Profile: profile, State: "unsupported"}, output)
+	}
 	base := profile
 	if profile == "ingest-v2" {
 		base = "ingest-v1"

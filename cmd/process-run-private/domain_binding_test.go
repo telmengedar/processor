@@ -15,10 +15,10 @@ import (
 func publishedBindingOptions() []options {
 	root := "2f8e70edb9e2771e0d9dd51b56f51d49e88debadb34135423e19376db534f5c6"
 	return []options{
-		{processID: 155579, processHash: "1a985934f467b1bdeb4e6d91751f9f7781a495f94ad987ac524bc8414ca0813f", rootID: 155578, rootHash: root, domainProfile: "setup-v1", domainSchema: "6f1a92648702336ccf8354b10a92a3ae5ba3c194c621eda7a543cf270f575920", deadline: time.Second, calls: 1},
-		{processID: 155585, processHash: "0dea214da9efee433c3bbbdcf6e7d3d3c7233f0ea6cc86bbfd2396c0798817b0", rootID: 155578, rootHash: root, domainProfile: "ingest-v2", domainSchema: "6f1a92648702336ccf8354b10a92a3ae5ba3c194c621eda7a543cf270f575920", deadline: time.Second, calls: 1},
-		{processID: 155621, processHash: "09803bea3eba8b5244544f46442ee5da6f4ec0ac1a37489e0b3ea7285ebf6c18", rootID: 155578, rootHash: root, domainProfile: "consolidation-v2", domainSchema: "6f1a92648702336ccf8354b10a92a3ae5ba3c194c621eda7a543cf270f575920", deadline: time.Second, calls: 1},
-		{processID: 155677, processHash: "61ec05760582746a41298de452a66f178e560c52d232f82c286326d3699b480e", rootID: 155578, rootHash: root, domainProfile: "guidance-v1", domainSchema: "6f1a92648702336ccf8354b10a92a3ae5ba3c194c621eda7a543cf270f575920", deadline: time.Second, calls: 1},
+		{processID: 155579, processHash: "1a985934f467b1bdeb4e6d91751f9f7781a495f94ad987ac524bc8414ca0813f", rootID: 155578, rootHash: root, domainProfile: "setup-v1", domainSchema: "6fc48f20ec568535523c81ae1a1356282ae6f687f315249da4c3148ea06c911d", deadline: time.Second, calls: 1},
+		{processID: 155585, processHash: "0dea214da9efee433c3bbbdcf6e7d3d3c7233f0ea6cc86bbfd2396c0798817b0", rootID: 155578, rootHash: root, domainProfile: "ingest-v2", domainSchema: "6fc48f20ec568535523c81ae1a1356282ae6f687f315249da4c3148ea06c911d", deadline: time.Second, calls: 1},
+		{processID: 155621, processHash: "09803bea3eba8b5244544f46442ee5da6f4ec0ac1a37489e0b3ea7285ebf6c18", rootID: 155578, rootHash: root, domainProfile: "consolidation-v2", domainSchema: "6fc48f20ec568535523c81ae1a1356282ae6f687f315249da4c3148ea06c911d", deadline: time.Second, calls: 1},
+		{processID: 155677, processHash: "61ec05760582746a41298de452a66f178e560c52d232f82c286326d3699b480e", rootID: 155578, rootHash: root, domainProfile: "guidance-v2", domainSchema: "6fc48f20ec568535523c81ae1a1356282ae6f687f315249da4c3148ea06c911d", deadline: time.Second, calls: 1},
 	}
 }
 func publishedBindingArgs(o options) []string {

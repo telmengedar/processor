@@ -25,7 +25,7 @@ var compiledDomainBindings = []domainBinding{
 	{155579, "1a985934f467b1bdeb4e6d91751f9f7781a495f94ad987ac524bc8414ca0813f", 155578, "2f8e70edb9e2771e0d9dd51b56f51d49e88debadb34135423e19376db534f5c6", "setup-v1"},
 	{155585, "0dea214da9efee433c3bbbdcf6e7d3d3c7233f0ea6cc86bbfd2396c0798817b0", 155578, "2f8e70edb9e2771e0d9dd51b56f51d49e88debadb34135423e19376db534f5c6", "ingest-v2"},
 	{155621, "09803bea3eba8b5244544f46442ee5da6f4ec0ac1a37489e0b3ea7285ebf6c18", 155578, "2f8e70edb9e2771e0d9dd51b56f51d49e88debadb34135423e19376db534f5c6", "consolidation-v2"},
-	{155677, "61ec05760582746a41298de452a66f178e560c52d232f82c286326d3699b480e", 155578, "2f8e70edb9e2771e0d9dd51b56f51d49e88debadb34135423e19376db534f5c6", "guidance-v1"},
+	{155677, "61ec05760582746a41298de452a66f178e560c52d232f82c286326d3699b480e", 155578, "2f8e70edb9e2771e0d9dd51b56f51d49e88debadb34135423e19376db534f5c6", "guidance-v2"},
 }
 
 func domainSchemaHash() string {
@@ -43,7 +43,7 @@ func validDomainBinding(o options, bindings []domainBinding) bool {
 	if o.domainProfile == "" || o.domainSchema != domainSchemaHash() {
 		return false
 	}
-	if _, ok := domainEnum(o.domainProfile, "setup-v1", "ingest-v1", "consolidation-v1", "guidance-v1", "ingest-v2", "consolidation-v2"); !ok {
+	if _, ok := domainEnum(o.domainProfile, "setup-v1", "ingest-v1", "consolidation-v1", "guidance-v1", "ingest-v2", "consolidation-v2", "guidance-v2"); !ok {
 		return false
 	}
 	seen := make(map[domainBinding]bool, len(bindings))
@@ -53,7 +53,7 @@ func validDomainBinding(o options, bindings []domainBinding) bool {
 		if !pin.valid() {
 			return false
 		}
-		if _, ok := domainEnum(b.profile, "setup-v1", "ingest-v1", "consolidation-v1", "guidance-v1", "ingest-v2", "consolidation-v2"); !ok {
+		if _, ok := domainEnum(b.profile, "setup-v1", "ingest-v1", "consolidation-v1", "guidance-v1", "ingest-v2", "consolidation-v2", "guidance-v2"); !ok {
 			return false
 		}
 		key := b
