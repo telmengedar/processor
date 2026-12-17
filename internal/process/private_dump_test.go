@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -84,8 +85,21 @@ print('protected',flush=True)
 }
 
 func TestPrivatePythonCannotReenableOrExec(t *testing.T) {
-	p := sandboxPython(t)
-	p.RequireNonDumpable = true
+	t.Run("HostRuntime", func(t *testing.T) { p := sandboxPython(t); p.RequireNonDumpable = true; privatePythonDenials(t, p) })
+	t.Run("InstalledRuntime", func(t *testing.T) {
+		for _, path := range []string{"/opt/processor-python/bin/python3", "/opt/processor-python/libraries.json"} {
+			if _, err := os.Stat(path); os.IsNotExist(err) {
+				t.Skip("matched /opt runtime absent; denial not qualified")
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+		privatePythonDenials(t, Python{RequireNonDumpable: true})
+	})
+}
+
+func privatePythonDenials(t *testing.T, p Python) {
+	t.Helper()
 	source := `import ctypes,os,errno
 def execute(c):
     libc=ctypes.CDLL(None,use_errno=True)
@@ -102,5 +116,30 @@ def execute(c):
 	value, _ := json.Marshal(reply.Result["value"])
 	if string(value) != "[true,true,true,true]" {
 		t.Fatalf("sandbox protection: %s", value)
+	}
+}
+
+func TestPrivatePythonLaunchProtectsBeforeRead(t *testing.T) {
+	p := sandboxPython(t)
+	executable := p.scriptExecutable
+	shim := filepath.Join(t.TempDir(), "python-stdin-guard")
+	program := "#!" + executable + `
+import sys,ctypes,json
+original=json.load
+def checked(stream,*args,**kwargs):
+    if ctypes.CDLL(None).prctl(3,0,0,0,0)!=0:
+        raise RuntimeError('unprotected input')
+    return original(stream,*args,**kwargs)
+json.load=checked
+exec(sys.argv[3])
+`
+	if err := os.WriteFile(shim, []byte(program), 0700); err != nil {
+		t.Fatal(err)
+	}
+	p.scriptExecutable = shim
+	p.RequireNonDumpable = true
+	reply, err := p.script(context.Background(), "def execute(c): return {'mode':'result','value':True}", "execute", map[string]any{})
+	if err != nil || reply.Result["value"] != true {
+		t.Fatalf("actual script input protection: %v", err)
 	}
 }
