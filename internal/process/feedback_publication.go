@@ -18,6 +18,15 @@ type FeedbackMemoryRoot struct {
 	SHA256 string
 }
 
+type FeedbackPublicationFailure struct {
+	Cause               error
+	CreatedNodes        []int64
+	UncertainAllocation bool
+}
+
+func (e *FeedbackPublicationFailure) Error() string { return e.Cause.Error() }
+func (e *FeedbackPublicationFailure) Unwrap() error { return e.Cause }
+
 func ImportFeedback(ctx context.Context, publisher FeedbackPublisher, blueprint Blueprint, root FeedbackMemoryRoot) (Publication, error) {
 	if root.ID <= 0 || len(root.SHA256) != 64 {
 		return Publication{}, fmt.Errorf("feedback publication requires an explicit pinned memory root")
@@ -52,10 +61,10 @@ func ImportFeedback(ctx context.Context, publisher FeedbackPublisher, blueprint 
 	adapter := &feedbackRootPublisher{FeedbackPublisher: publisher, root: node}
 	publication, err := Import(ctx, adapter, blueprint)
 	if err != nil {
-		return Publication{}, err
+		return publication, adapter.failure(err)
 	}
 	if err := adapter.verify(ctx); err != nil {
-		return Publication{}, err
+		return publication, adapter.failure(err)
 	}
 	return publication, nil
 }
@@ -64,6 +73,8 @@ type feedbackRootPublisher struct {
 	FeedbackPublisher
 	root      loop.Anchor
 	allocated bool
+	created   []int64
+	uncertain bool
 }
 
 func (p *feedbackRootPublisher) verify(ctx context.Context) error {
@@ -88,7 +99,14 @@ func (p *feedbackRootPublisher) CreateProcessNode(ctx context.Context, kind, nam
 		p.allocated = true
 		return p.root.ID, nil
 	}
-	return p.FeedbackPublisher.CreateProcessNode(ctx, kind, name)
+	id, err := p.FeedbackPublisher.CreateProcessNode(ctx, kind, name)
+	if id > 0 {
+		p.created = append(p.created, id)
+	}
+	if err != nil {
+		p.uncertain = true
+	}
+	return id, err
 }
 
 func (p *feedbackRootPublisher) SetProcessContent(ctx context.Context, id int64, body string) error {
@@ -106,4 +124,8 @@ func (p *feedbackRootPublisher) SetProcessTextContent(ctx context.Context, id in
 		return p.verify(ctx)
 	}
 	return p.FeedbackPublisher.SetProcessTextContent(ctx, id, body)
+}
+
+func (p *feedbackRootPublisher) failure(cause error) error {
+	return &FeedbackPublicationFailure{Cause: cause, CreatedNodes: append([]int64(nil), p.created...), UncertainAllocation: p.uncertain}
 }

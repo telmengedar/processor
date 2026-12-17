@@ -398,5 +398,11 @@
       "target": "Criterion category languages",
       "linkType": "Unidirectional"
     }
-  ]
+  ],
+  "statements": {
+    "Fact Customer 90001 | demand | certificates: staplerschein": "Beispiel Personal GmbH verlangt für alle Lagerjobs zwingend einen gültigen Staplerschein.",
+    "Fact Job 900101 | demand | location: pendeldistanz": "Für den Job „Lagermitarbeiter Staplerfahrer (m/w/d)\" bei Beispiel Personal GmbH darf die Anfahrt höchstens 30 km betragen, weil im Schichtbetrieb gearbeitet wird.",
+    "Fact Job 900102 | demand | tasks: schichtbereitschaft": "Für den Job „Kommissionierer (m/w/d)\" bei Beispiel Personal GmbH ist Schichtbereitschaft Pflicht.",
+    "Fact Job 900103 | demand | languages: deutschkenntnisse": "Für den Job „Produktionshelfer (m/w/d)\" bei Beispiel Personal GmbH sind Deutschkenntnisse auf B1-Niveau Pflicht."
+  }
 }

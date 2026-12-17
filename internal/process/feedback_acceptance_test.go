@@ -3,6 +3,7 @@ package process_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -350,9 +351,13 @@ func assertFeedbackFixtureA(t *testing.T, f *feedbackHTTP, data map[int64]map[st
 	if !reflect.DeepEqual(actual, expected) {
 		t.Fatalf("edge set actual=%v expected=%v", actual, expected)
 	}
-	for _, key := range []string{"Fact Customer 90001 | demand | certificates: staplerschein", "Fact Job 900101 | demand | location: pendeldistanz"} {
+	statements := map[string]string{
+		"Fact Customer 90001 | demand | certificates: staplerschein": "Beispiel Personal GmbH verlangt für alle Lagerjobs zwingend einen gültigen Staplerschein.",
+		"Fact Job 900101 | demand | location: pendeldistanz":         "Für den Job „Lagermitarbeiter Staplerfahrer (m/w/d)\" bei Beispiel Personal GmbH darf die Anfahrt höchstens 30 km betragen, weil im Schichtbetrieb gearbeitet wird.",
+	}
+	for key, statement := range statements {
 		fields := feedbackFields(t, keys[key])
-		if fields["support"] != float64(1) || !reflect.DeepEqual(fields["evidence"], []any{"Feedback rating 9000101@2026-12-10T08:15:00Z"}) {
+		if fields["statement"] != statement || fields["support"] != float64(1) || !reflect.DeepEqual(fields["evidence"], []any{"Feedback rating 9000101@2026-12-10T08:15:00Z"}) {
 			t.Fatal(fields)
 		}
 	}
@@ -504,8 +509,9 @@ func TestFeedbackFixtureExportPreservesPinnedSharedRoot(t *testing.T) {
 func assertFeedbackFinalFixture(t *testing.T, f *feedbackHTTP, data map[int64]map[string]any, keys map[string]map[string]any) {
 	t.Helper()
 	var expected struct {
-		Names []string                                             `json:"names"`
-		Edges []struct{ Source, Context, Target, LinkType string } `json:"edges"`
+		Statements map[string]string                                    `json:"statements"`
+		Names      []string                                             `json:"names"`
+		Edges      []struct{ Source, Context, Target, LinkType string } `json:"edges"`
 	}
 	raw, err := os.ReadFile("testdata/feedback/expected-final.json")
 	if err != nil {
@@ -563,7 +569,7 @@ func assertFeedbackFinalFixture(t *testing.T, f *feedbackHTTP, data map[int64]ma
 		if n["type"] == "fact" {
 			fields := feedbackFields(t, n)
 			evidence := fields["evidence"].([]any)
-			if fields["support"] != float64(len(evidence)) || len(evidence) != evidenceJobs[key] {
+			if fields["statement"] != expected.Statements[key] || fields["support"] != float64(len(evidence)) || len(evidence) != evidenceJobs[key] {
 				t.Fatalf("support disagreement %s", key)
 			}
 		}
@@ -589,7 +595,7 @@ func TestFeedbackPublicationRefusesRootDriftWithoutRootWrites(t *testing.T) {
 	}))
 	defer srv.Close()
 	client := divoid.NewClient(srv.URL, "synthetic", srv.Client(), nil)
-	_, err := process.ImportFeedback(ctx, client, process.FeedbackStructuralFixture(), process.FeedbackMemoryRoot{ID: 7, SHA256: process.Hash("Feedback memory (mamgo)")})
+	publication, err := process.ImportFeedback(ctx, client, process.FeedbackStructuralFixture(), process.FeedbackMemoryRoot{ID: 7, SHA256: process.Hash("Feedback memory (mamgo)")})
 	if err == nil || !strings.Contains(err.Error(), "changed during publication") || reads != 3 {
 		t.Fatalf("drift err=%v reads=%d", err, reads)
 	}
@@ -598,7 +604,43 @@ func TestFeedbackPublicationRefusesRootDriftWithoutRootWrites(t *testing.T) {
 			t.Fatal("root mutated", write)
 		}
 	}
+	var failure *process.FeedbackPublicationFailure
+	if !errors.As(err, &failure) || failure.UncertainAllocation || len(failure.CreatedNodes) != len(f.nodes)-1 || publication.ProcessID <= 0 {
+		t.Fatalf("missing allocation ledger publication=%+v failure=%+v", publication, failure)
+	}
+	for _, id := range failure.CreatedNodes {
+		if id == 7 || f.nodes[id] == nil {
+			t.Fatalf("unsafe known allocation %d", id)
+		}
+	}
 	if f.nodes[7]["content"] != "changed externally" {
 		t.Fatal("external change overwritten")
+	}
+}
+
+func TestFeedbackPublicationAmbiguousCreateKeepsReconciliationSignal(t *testing.T) {
+	ctx := context.Background()
+	f := &feedbackHTTP{nodes: map[int64]map[string]any{7: {"id": int64(7), "type": "memory-root", "name": "Feedback memory (mamgo)", "content": "Feedback memory (mamgo)"}}, edges: map[[2]int64]process.Edge{}, next: 7}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/nodes" {
+			var n map[string]any
+			json.NewDecoder(r.Body).Decode(&n)
+			f.next++
+			n["id"] = f.next
+			f.nodes[f.next] = n
+			w.WriteHeader(500)
+			return
+		}
+		f.serve(w, r)
+	}))
+	defer srv.Close()
+	client := divoid.NewClient(srv.URL, "synthetic", srv.Client(), nil)
+	publication, err := process.ImportFeedback(ctx, client, process.FeedbackStructuralFixture(), process.FeedbackMemoryRoot{ID: 7, SHA256: process.Hash("Feedback memory (mamgo)")})
+	var failure *process.FeedbackPublicationFailure
+	if !errors.As(err, &failure) || !failure.UncertainAllocation || len(failure.CreatedNodes) != 0 || publication.ProcessID != 0 || len(f.nodes) != 2 {
+		t.Fatalf("ambiguous create publication=%+v failure=%+v nodes=%d", publication, failure, len(f.nodes))
+	}
+	if !strings.Contains(err.Error(), "500") {
+		t.Fatal("cause lost", err)
 	}
 }
