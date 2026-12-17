@@ -44,6 +44,15 @@ jobs:
         shell: bash
         run: bash .github/scripts/ci-runner-probe.sh
 
+      - name: Serial predecessor and stalled target diagnostic
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          publicPattern=$(< .github/scripts/ci-prefix-pattern.txt)
+          go test -json -count=1 -timeout=45s -run "$publicPattern" ./internal/process \
+            2>&1 | tee "$RUNNER_TEMP/go-prefix.jsonl"
+
       - name: Go unit tests
         shell: bash
         run: >-
