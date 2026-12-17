@@ -39,10 +39,15 @@ jobs:
       - name: Require python3
         run: python3 --version
 
+      - name: Runner profile and bounded sandbox probe (diagnostic)
+        continue-on-error: true
+        shell: bash
+        run: bash .github/scripts/ci-runner-probe.sh
+
       - name: Go unit tests
         shell: bash
         run: >-
-          go test -v -count=1
+          go test -json -count=1
           -skip '^(TestSIGTERMDrainsAnInFlightRunInsteadOfDroppingIt|TestPositiveExperienceRejectsUncertainOrForeignEvidence)$'
           ./... 2>&1 | tee "$RUNNER_TEMP/go-test.log"
 
@@ -50,15 +55,8 @@ jobs:
         if: always()
         shell: bash
         run: |
-          {
-            echo "### Go tests taking 1 s or more (runner)"
-            echo
-            echo '```'
-            grep -E '^ *--- (PASS|FAIL): ' "$RUNNER_TEMP/go-test.log" \
-              | sed -E 's/^ *--- (PASS|FAIL): (.*) \(([0-9.]+)s\)$/\3 \1 \2/' \
-              | awk '$1 >= 1' | sort -rn || true
-            echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 .github/scripts/go-test-report.py "$RUNNER_TEMP/go-test.log" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: UI JS tests
         run: node --test internal/server/ui/jstest/*.test.mjs
