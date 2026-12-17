@@ -220,6 +220,10 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 				if d.Version != 2 {
 					return nil, refuse("bounded recall requires v2", "")
 				}
+			case "graphApply":
+				if d.Version != 2 || tool.GraphWrite == nil || tool.GraphWrite.Validate() != nil || tool.Memory != nil {
+					return nil, refuse("graphApply requires v2 authored graph scope", "graphWrite")
+				}
 			case "memorize":
 				if d.Version != 2 || tool.Memory == nil {
 					return nil, refuse("memorize requires v2 authored placement", "memory")

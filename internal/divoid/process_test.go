@@ -3,6 +3,7 @@ package divoid
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -69,5 +70,156 @@ func TestProcessLinkPublicationSendsDirectedMetadataAndBareTarget(t *testing.T) 
 	err := NewClient(srv.URL, "", srv.Client(), nil).LinkProcessNodes(context.Background(), process.Edge{Source: 81, Target: 82, LinkType: "Unidirectional", Context: `{"kind":"process-transition","default":true}`})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestScopedIdentityLookupRootTypeAndDelimiter(t *testing.T) {
+	for _, name := range []string{"Job category 1", "Job category 1 — label — suffix"} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if r.Method != http.MethodGet || r.URL.Query().Get("rootNodeId") != "7" || r.URL.Query().Get("type") != "category" || r.URL.Query().Has("name") {
+					t.Errorf("unsafe query: %s %s", r.Method, r.URL)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"result": []map[string]any{
+					{"id": 1, "rootNodeId": 7, "type": "category", "name": "Job category 17 — collision"},
+					{"id": 2, "rootNodeId": 7, "type": "category", "name": name, "content": "body"},
+				}})
+			}))
+			defer srv.Close()
+			node, found, err := NewClient(srv.URL, "", srv.Client(), nil).ResolveScopedIdentity(context.Background(), 7, "category", "Job category 1")
+			if err != nil || !found || node.ID != 2 || node.RootNodeID != 7 || node.Type != "category" || node.Name != name || node.Content != "body" || calls != 1 {
+				t.Fatalf("%+v %v %v calls=%d", node, found, err, calls)
+			}
+		})
+	}
+}
+
+func TestScopedIdentityLookupDuplicateAcrossPages(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			_, _ = w.Write([]byte(`{"result":[{"id":1,"rootNodeId":7,"type":"category","name":"key"}],"continue":500}`))
+			return
+		}
+		if r.URL.Query().Get("continue") != "500" {
+			t.Error("missing cursor")
+		}
+		_, _ = w.Write([]byte(`{"result":[{"id":2,"rootNodeId":7,"type":"category","name":"key — renamed"}]}`))
+	}))
+	defer srv.Close()
+	node, found, err := NewClient(srv.URL, "", srv.Client(), nil).ResolveScopedIdentity(context.Background(), 7, "category", "key")
+	if calls != 2 || found || node.ID != 0 || !errors.Is(err, ErrScopedIdentityAmbiguous) {
+		t.Fatalf("%+v %v %v calls=%d", node, found, err, calls)
+	}
+}
+
+func TestScopedIdentityLookupPaginationFailure(t *testing.T) {
+	for _, mode := range []string{"error", "repeat", "backward", "missing", "null", "total", "foreignRoot", "foreignType", "duplicateRow"} {
+		t.Run(mode, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if calls == 1 {
+					_, _ = w.Write([]byte(`{"result":[{"id":1,"rootNodeId":7,"type":"category","name":"key"}],"continue":500}`))
+					return
+				}
+				switch mode {
+				case "error":
+					w.WriteHeader(500)
+				case "repeat":
+					_, _ = w.Write([]byte(`{"result":[{"id":2,"rootNodeId":7,"type":"category","name":"other"}],"continue":500}`))
+				case "backward":
+					_, _ = w.Write([]byte(`{"result":[],"continue":1}`))
+				case "missing":
+					_, _ = w.Write([]byte(`{}`))
+				case "null":
+					_, _ = w.Write([]byte(`{"result":null}`))
+				case "total":
+					_, _ = w.Write([]byte(`{"result":[],"total":3}`))
+				case "foreignRoot":
+					_, _ = w.Write([]byte(`{"result":[{"id":2,"rootNodeId":8,"type":"category","name":"other"}]}`))
+				case "foreignType":
+					_, _ = w.Write([]byte(`{"result":[{"id":2,"rootNodeId":7,"type":"other","name":"other"}]}`))
+				case "duplicateRow":
+					_, _ = w.Write([]byte(`{"result":[{"id":1,"rootNodeId":7,"type":"category","name":"key"}]}`))
+				}
+			}))
+			defer srv.Close()
+			node, found, err := NewClient(srv.URL, "", srv.Client(), nil).ResolveScopedIdentity(context.Background(), 7, "category", "key")
+			if calls != 2 || err == nil || found || node.ID != 0 {
+				t.Fatalf("%+v %v %v calls=%d", node, found, err, calls)
+			}
+		})
+	}
+}
+
+func TestScopedIdentityLookupRejectsInvalidKey(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls++; t.Error("invalid identity reached HTTP") }))
+	defer srv.Close()
+	client := NewClient(srv.URL, "", srv.Client(), nil)
+	for _, key := range []string{"", " ", "key%", "key_", "key — label", "key\x00", "key\n", string([]byte{255})} {
+		_, found, err := client.ResolveScopedIdentity(context.Background(), 7, "category", key)
+		if err == nil || found {
+			t.Fatalf("invalid key accepted: %q", key)
+		}
+	}
+	for _, root := range []int64{0, -1} {
+		if _, _, err := client.ResolveScopedIdentity(context.Background(), root, "category", "key"); err == nil {
+			t.Error("invalid root accepted")
+		}
+	}
+	if _, _, err := client.ResolveScopedIdentity(context.Background(), 7, "", "key"); err == nil {
+		t.Error("empty type accepted")
+	}
+	if calls != 0 {
+		t.Fatal(calls)
+	}
+}
+
+func TestScopedIdentityLookupIsReadOnly(t *testing.T) {
+	for _, name := range []string{"key&rootNodeId=8?\\ #+", "absent"} {
+		t.Run(name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if r.Method != http.MethodGet || r.URL.Path != "/api/nodes" || len(r.URL.Query()["rootNodeId"]) != 1 || r.URL.Query().Get("rootNodeId") != "7" || r.URL.Query().Get("type") != "category&other=1" || r.URL.Query().Has("name") {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				}
+				_, _ = w.Write([]byte(`{"result":[],"total":0}`))
+			}))
+			defer srv.Close()
+			_, found, err := NewClient(srv.URL, "", srv.Client(), nil).ResolveScopedIdentity(context.Background(), 7, "category&other=1", name)
+			if calls != 1 || found || err != nil {
+				t.Fatalf("found=%v err=%v calls=%d", found, err, calls)
+			}
+		})
+	}
+}
+
+func TestScopedIdentityLookupUniqueOnLaterPage(t *testing.T) {
+	calls := 0
+	key := "key&rootNodeId=8?\\ #+"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Method != http.MethodGet || r.URL.Query().Get("rootNodeId") != "7" || r.URL.Query().Get("type") != "category" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+		}
+		if calls == 1 {
+			_, _ = w.Write([]byte(`{"result":[{"id":1,"rootNodeId":7,"type":"category","name":"other"}],"total":2,"continue":500}`))
+			return
+		}
+		if r.URL.Query().Get("continue") != "500" {
+			t.Error("missing cursor")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": []map[string]any{{"id": 2, "rootNodeId": 7, "type": "category", "name": key}}, "total": 2})
+	}))
+	defer srv.Close()
+	node, found, err := NewClient(srv.URL, "", srv.Client(), nil).ResolveScopedIdentity(context.Background(), 7, "category", key)
+	if calls != 2 || !found || err != nil || node.ID != 2 || node.Name != key {
+		t.Fatalf("%+v %v %v calls=%d", node, found, err, calls)
 	}
 }

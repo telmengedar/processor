@@ -125,7 +125,7 @@ func (o *Operator) admit(ctx context.Context, b Blueprint) (Blueprint, []string,
 			if decode(string(raw), &tool) != nil || tool.Python != "" {
 				return b, nil, failure("invalid_proposal", "generated tool implementation forbidden")
 			}
-			if tool.Builtin == "memorize" || tool.Memory != nil {
+			if tool.Builtin == "memorize" || tool.Memory != nil || tool.Builtin == "graphApply" || tool.GraphWrite != nil {
 				return b, nil, failure("needs_authority", "critical writes require a qualified authority route")
 			}
 			allowed := false

@@ -166,6 +166,10 @@ func builtinBlueprint(version int, builtin process.BuiltinTool) process.Blueprin
 		schema = *builtin.Schema
 	}
 	tool := map[string]any{"version": version, "name": "pick", "description": "d", "schema": schema, "builtin": builtin.Name}
+	if builtin.Name == "graphApply" && version == 2 {
+		tool["graphWrite"] = map[string]any{"root": ref("root"), "types": []string{"fixture"}}
+		b.Nodes = append(b.Nodes, process.DraftNode{Symbol: "root", Type: "knowledge", Name: "root", Body: "r"})
+	}
 	if builtin.Name == "memorize" && version == 2 {
 		tool["memory"] = map[string]any{"root": ref("root"), "anchor": ref("anchor"), "type": "fixture"}
 		b.Nodes = append(b.Nodes, process.DraftNode{Symbol: "root", Type: "knowledge", Name: "root", Body: "r"}, process.DraftNode{Symbol: "anchor", Type: "knowledge", Name: "anchor", Body: "a"})
@@ -219,6 +223,9 @@ func TestBuiltinFlagsMatchWhatTheEngineDoes(t *testing.T) {
 			g := &countingGraph{memGraph: newMemGraph()}
 			b := builtinBlueprint(2, builtin)
 			body(&b, "s")["input"] = map[string]any{"text": bind("argument", "text")}
+			if builtin.Name == "graphApply" {
+				body(&b, "s")["input"] = map[string]any{"plan": map[string]any{}}
+			}
 			p, err := process.Import(context.Background(), g, b)
 			if err != nil {
 				t.Fatalf("scenario broken: %v", err)
@@ -485,4 +492,9 @@ func TestEveryEngineLimitConstantIsInTheCatalogue(t *testing.T) {
 	if !slices.Equal(declared, names) {
 		t.Fatalf("the engine declares %v, the catalogue test covers %v", declared, names)
 	}
+}
+
+func (g *countingGraph) ApplyGraph(context.Context, process.GraphWriteScope, process.GraphPlan) process.GraphApplyReport {
+	g.writes++
+	return process.GraphApplyReport{Status: "FAILED"}
 }

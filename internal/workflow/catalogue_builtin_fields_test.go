@@ -27,6 +27,9 @@ func builtinWithMemory(builtin process.BuiltinTool, state memoryState) process.B
 	if nodeIndex(b, "root") < 0 {
 		b.Nodes = append(b.Nodes, process.DraftNode{Symbol: "root", Type: "knowledge", Name: "root", Body: "r"}, process.DraftNode{Symbol: "anchor", Type: "knowledge", Name: "anchor", Body: "a"})
 	}
+	if nodeIndex(b, "anchor") < 0 {
+		b.Nodes = append(b.Nodes, process.DraftNode{Symbol: "anchor", Type: "knowledge", Name: "anchor", Body: "a"})
+	}
 	state.apply(b.Nodes[0].Body.(map[string]any))
 	return b
 }
