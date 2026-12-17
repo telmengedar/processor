@@ -254,14 +254,21 @@ def p5_prepare(c):
     reference,facts,old,scopes,r1,r2=p5_load(c)
     for key in set(old)-{scope['key'] for scope in scopes}:p5_stored_row(old[key])
     total=0;applies=0;visits=16
-    receipt_bound=[{'key':scope['key'],'row':scope['row'],'outcome':'contract-failure','failedStage':'merge 256','created':False,'chunks':256,'merges':256} for scope in scopes]
+    changed=[scope for scope in scopes if (parse_fields(old[scope['key']]['content']) if scope['key'] in old else {}).get('inputFingerprint')!=scope['fingerprint']]
+    try:
+        planned_measurements=p5_measurement_plan(changed,facts,c.get('contextBytes',32768))
+    except ValueError:
+        c.clear();c['route']='capacity';return {'mode':'result','value':{'status':'failed','reason':'capacity','scope':'measurements','llmCalls':0}}
+    measurement_reserve=128+28*planned_measurements
+    if len(p5_encoded({'measurements':{'version':2,'complete':False,'chunkBytes':CHUNK_BYTES,'packedStages':''}}))>128:raise ValueError('measurement envelope')
+    receipt_bound=[{'key':scope['key'],'row':scope['row'],'outcome':'contract-failure','failedStage':'merge 256','failedStageKind':'merge','failedStageOrdinal':256,'created':False,'chunks':256,'merges':256} for scope in scopes]
     if len(p5_encoded(receipt_bound))+512>1024:
         c.clear();c['route']='capacity';return {'mode':'result','value':{'status':'failed','reason':'capacity','scope':'run-control','llmCalls':0}}
     for scope in scopes:
         previous=parse_fields(old[scope['key']]['content']) if scope['key'] in old else {}
         if previous.get('inputFingerprint')!=scope['fingerprint']:
             selected=[facts[k] for k in scope['keys']]
-            try:capacity=p5_capacity_plan(scope,selected,c.get('contextBytes',32768))
+            try:capacity=p5_capacity_plan(scope,selected,c.get('contextBytes',32768),measurement_reserve)
             except ValueError as error:
                 if str(error).startswith('capacity:'):
                     c.clear();c['route']='capacity';return {'mode':'result','value':{'status':'failed','reason':'capacity','scope':scope['key'],'llmCalls':0}}
@@ -281,11 +288,11 @@ def p5_prepare(c):
     if visits>c.get('maxVisits',4096) or applies+10+total>c.get('maxDispatches',1024):raise ValueError('write visit preflight')
     bound=c.get('contextBytes',32768)
     c.clear()
-    return {'mode':'result','value':{'plannedJudgements':total,'plannedApplies':applies,'plannedVisits':visits,'cursor':0,'calls':0,'scopes':[],'rejectedRule1':r1,'rejectedRule2':r2,'stage':0,'drafts':[],'history':{},'repair':False,'bound':bound,'chunkCalls':0,'mergeCalls':0,'fallbackLabels':0,'at':p5_datetime.now(p5_timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}}
+    return {'mode':'result','value':{'measurementReserve':measurement_reserve,'measurementN':planned_measurements,'packedStages':'','plannedJudgements':total,'plannedApplies':applies,'plannedVisits':visits,'cursor':0,'calls':0,'scopes':[],'rejectedRule1':r1,'rejectedRule2':r2,'stage':0,'drafts':[],'history':{},'repair':False,'bound':bound,'chunkCalls':0,'mergeCalls':0,'fallbackLabels':0,'at':p5_datetime.now(p5_timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}}
 
 
 def p5_stage(scope, facts, state):
-    plan=p5_capacity_plan(scope,facts,state.get('bound',32768))
+    plan=p5_capacity_plan(scope,facts,state.get('bound',32768),state.get('measurementReserve',0))
     chunks=plan['chunks'];g=plan['g']
     index=state['stage']
     # Interleave chunks and rolling merges; carry plus at most three new drafts.
@@ -320,6 +327,7 @@ def p5_check(c):
     state=c.pop('state');scope=scopes[state['cursor']];facts=[all_facts[k] for k in scope['keys']]
     raw=c.pop('reply')['reply'];p5_unpack(state,scope,facts)
     projection,mapping,kind,label,count=p5_stage(scope,facts,state)
+    measurement=p5_measurement_begin(state,scope,projection,mapping,kind,label)
     state['calls']+=1
     counter='mergeCalls' if kind=='merge' else 'chunkCalls'
     state[counter]=state.get(counter,0)+1
@@ -336,13 +344,15 @@ def p5_check(c):
         if not state['repair']:
             state['repair']=True;state['errors']=[str(error)[:200]];route='repair'
         else:
-            state['failedStage']=label;route='apply'
+            state['failedStage']=label;state['failedStageKind']=label if label=='single' else kind;state['failedStageOrdinal']=state['stage']+1;route='apply'
     else:
+        p5_measurement_accept(measurement,value,mapping)
         state['history']=history
         if kind=='merge':state['drafts']=[draft]
         else:state['drafts'].append(draft)
         state['stage']+=1;state['repair']=False;state.pop('previous',None);state.pop('errors',None)
         route='apply' if state['stage']==count else 'judge'
+    p5_measurement_store(state,measurement)
     p5_pack(state,scope,facts)
     c.clear();c.update(state=state,route=route)
     return {'mode':'result','value':None}
@@ -353,7 +363,7 @@ def p5_route(c):
     state=c.pop('state')
     while state['cursor']<len(scopes) and scopes[state['cursor']]['key'] in old and p5_unchanged(scopes[state['cursor']],old[scopes[state['cursor']]['key']]):
         state['scopes'].append({'key':scopes[state['cursor']]['key'],'row':scopes[state['cursor']]['row'],'outcome':'unchanged'});state['cursor']+=1
-    route='cleanup' if state['cursor']==len(scopes) else p5_capacity_plan(scopes[state['cursor']],[all_facts[k] for k in scopes[state['cursor']]['keys']],state.get('bound',32768))['schedule'][state['stage']][0]
+    route='cleanup' if state['cursor']==len(scopes) else p5_capacity_plan(scopes[state['cursor']],[all_facts[k] for k in scopes[state['cursor']]['keys']],state.get('bound',32768),state.get('measurementReserve',0))['schedule'][state['stage']][0]
     if route!='cleanup':
         scope=scopes[state['cursor']]
         if scope['key'] in old and parse_fields(old[scope['key']]['content']).get('inputFingerprint')==scope['fingerprint']:
@@ -373,11 +383,12 @@ def p5_summary(c):
     reference,all_facts,old,scopes,_,_=p5_load(c)
     state=c.pop('state')
     scope=scopes[state['cursor']];failed=state.get('failedStage')
-    state['scopes'].append({'key':scope['key'],'row':scope['row'],'outcome':'contract-failure' if failed else 'updated','failedStage':failed,'created':scope['key'] not in old,'chunks':state.get('chunkCalls',0),'merges':state.get('mergeCalls',0)})
+    state['scopes'].append({'key':scope['key'],'row':scope['row'],'outcome':'contract-failure' if failed else 'updated','failedStage':failed,'failedStageKind':state.get('failedStageKind','none'),'failedStageOrdinal':state.get('failedStageOrdinal',0),'created':scope['key'] not in old,'chunks':state.get('chunkCalls',0),'merges':state.get('mergeCalls',0)})
     if scope['labels']['customerLabelSource']=='fallback':state['fallbackLabels']=state.get('fallbackLabels',0)+1
     state.update(cursor=state['cursor']+1,stage=0,drafts=[],history={},repair=False,chunkCalls=0,mergeCalls=0)
     state.pop('record',None)
     state.pop('failedStage',None)
+    state.pop('failedStageKind',None);state.pop('failedStageOrdinal',None)
     c.clear();return {'mode':'result','value':state}
 
 
@@ -385,7 +396,9 @@ def p5_receipt(c):
     report=c.pop('report');state=c.pop('state')
     status='completed' if report['ok'] and report['value']['status']=='COMPLETED' else 'unknown' if report.get('value',{}).get('status')=='UNKNOWN' else 'failed'
     if status=='completed' and any(s['outcome']=='contract-failure' for s in state['scopes']):status='partial'
-    c.clear();return {'mode':'result','value':dict(status=status,plannedJudgements=state.get('plannedJudgements',0),plannedApplies=state.get('plannedApplies',0),plannedVisits=state.get('plannedVisits',0),llmCalls=state['calls'],scopes=state['scopes'],rejectedRule1=state['rejectedRule1'],rejectedRule2=state['rejectedRule2'],fallbackLabels=state.get('fallbackLabels',0),extractsCreated=sum(bool(s.get('created')) for s in state['scopes']),extractsUpdated=sum(s['outcome'] in ['updated','contract-failure','relabelled'] and not s.get('created',False) for s in state['scopes']),extractsUnchanged=sum(s['outcome']=='unchanged' for s in state['scopes']),extractsDeleted=sum(s['outcome']=='deleted' for s in state['scopes']))}
+    for outcome in state['scopes']:
+        outcome.setdefault('failedStageKind','none');outcome.setdefault('failedStageOrdinal',0)
+    c.clear();return {'mode':'result','value':dict(measurements={'version':2,'complete':True,'chunkBytes':CHUNK_BYTES,'packedStages':state.get('packedStages','')},status=status,plannedJudgements=state.get('plannedJudgements',0),plannedApplies=state.get('plannedApplies',0),plannedVisits=state.get('plannedVisits',0),llmCalls=state['calls'],scopes=state['scopes'],rejectedRule1=state['rejectedRule1'],rejectedRule2=state['rejectedRule2'],fallbackLabels=state.get('fallbackLabels',0),extractsCreated=sum(bool(s.get('created')) for s in state['scopes']),extractsUpdated=sum(s['outcome'] in ['updated','contract-failure','relabelled'] and not s.get('created',False) for s in state['scopes']),extractsUnchanged=sum(s['outcome']=='unchanged' for s in state['scopes']),extractsDeleted=sum(s['outcome']=='deleted' for s in state['scopes']))}
 
 
 def p5_require_applied(c):
@@ -690,11 +703,11 @@ def p5_messages(template,projection,schema,original=None):
     return len(p5_encoded([{'role':'system','content':template},{'role':'user','content':p5_encoded(data).decode()}]))
 
 
-def p5_capacity_build(scope,facts,bound=32768):
+def p5_capacity_build(scope,facts,bound=32768,reserve=0):
     contract=P5_CONTRACT
     n=len(facts)
     for g in [3,2,1]:
-        retained=1024+4*n+(g+1)*4096
+        retained=1024+reserve+4*n+(g+1)*4096
         merge=p5_messages(contract['merge'],{'scope':scope['labels']['judgement'],'checks':[]},contract['mergeSchema'])+(g+1)*6144+1024+retained
         repair_merge=p5_messages(contract['merge'],{'scope':scope['labels']['judgement'],'checks':[]},contract['mergeSchema'],contract['merge'])+(g+1)*6144+1024+retained
         if max(merge,repair_merge)>bound-1024:continue
@@ -750,7 +763,7 @@ def p5_unmask(value):
 
 
 def p5_pack(state,scope,facts):
-    plan=p5_capacity_plan(scope,facts,state.get('bound',32768))
+    plan=p5_capacity_plan(scope,facts,state.get('bound',32768),state.get('measurementReserve',0))
     records=['.AAA']*len(facts)
     for draft in state['drafts']:
         for number,check in enumerate(draft):
@@ -771,7 +784,7 @@ def p5_pack(state,scope,facts):
 
 def p5_unpack(state,scope,facts):
     if 'record' not in state:return
-    plan=p5_capacity_plan(scope,facts,state.get('bound',32768))
+    plan=p5_capacity_plan(scope,facts,state.get('bound',32768),state.get('measurementReserve',0))
     schedule=plan['schedule'];completed=schedule[:state['stage']]
     groups=[]
     for kind,i,_ in completed:
@@ -793,9 +806,9 @@ def p5_unpack(state,scope,facts):
 
 _P5_INVOCATION_PLANS={}
 
-def p5_capacity_plan(scope,facts,bound=32768):
-    key=(scope['key'],scope['fingerprint'],bound)
-    if key not in _P5_INVOCATION_PLANS:_P5_INVOCATION_PLANS[key]=p5_capacity_build(scope,facts,bound)
+def p5_capacity_plan(scope,facts,bound=32768,reserve=0):
+    key=(scope['key'],scope['fingerprint'],bound,reserve)
+    if key not in _P5_INVOCATION_PLANS:_P5_INVOCATION_PLANS[key]=p5_capacity_build(scope,facts,bound,reserve)
     return _P5_INVOCATION_PLANS[key]
 
 
@@ -807,3 +820,77 @@ def p5_stored_row(insight):
     row=parse_fields(insight['content']).get('scopeShape')
     if type(row) is not int or not 1<=row<=9:raise ValueError('format_mismatch: insight structural row')
     return row
+
+
+# Fixed-width numerical measurement transport; no raw judgement history retained.
+def p5_metric_encode(row):
+    import base64,struct
+    if len(row)!=14 or any(type(v) is not int or v<0 or v>65535 for v in row[:9]):raise ValueError('measurement bounds')
+    r,o,k,a,v=row[:5]
+    available=row[9] is not None
+    if not 1<=r<=9 or not 1<=o<=256 or k not in [0,1,2] or a not in [1,2] or v>a or (k==0 and o!=1):raise ValueError('measurement flags')
+    outcomes=row[9:]
+    if available:
+        if v<1 or any(type(x) is not int or not 0<=x<=65535 for x in outcomes) or sum(outcomes)!=row[8]:raise ValueError('measurement coverage')
+    elif v!=0 or outcomes!=[None]*5:raise ValueError('measurement unavailable')
+    flags=k|(a<<2)|(v<<4)|(64 if available else 0)
+    return base64.b64encode(struct.pack('>BBB9H',r,o-1,flags,*row[5:9],*(outcomes if available else [0]*5))).decode()
+
+
+def p5_metric_decode(token):
+    import base64,struct
+    if not isinstance(token,str) or len(token)!=28:raise ValueError('measurement record')
+    try:raw=base64.b64decode(token,validate=True)
+    except Exception:raise ValueError('measurement base64')
+    if len(raw)!=21 or base64.b64encode(raw).decode()!=token:raise ValueError('measurement canonical')
+    r,o,f,*values=struct.unpack('>BBB9H',raw)
+    if f&128:raise ValueError('measurement reserved')
+    row=[r,o+1,f&3,(f>>2)&3,(f>>4)&3,*values[:4],*(values[4:] if f&64 else [None]*5)]
+    if not f&64 and any(values[4:]):raise ValueError('measurement unavailable encoding')
+    if p5_metric_encode(row)!=token:raise ValueError('measurement canonical flags')
+    return row
+
+
+def p5_measurement_plan(scopes,facts,bound):
+    def count(reserve):return sum(len(p5_capacity_plan(scope,[facts[k] for k in scope['keys']],bound,reserve)['schedule']) for scope in scopes)
+    n=count(0)
+    for _ in range(257):
+        if n>256:raise ValueError('measurement stages')
+        next_n=max(n,count(128+28*n))
+        if n==next_n:return n
+        n=next_n
+    raise ValueError('measurement fixed point')
+
+
+def p5_measurement_begin(state,scope,projection,mapping,kind,label):
+    packed=state.get('packedStages','')
+    ordinal=state['stage']+1
+    previous=p5_metric_decode(packed[-28:]) if state['repair'] else None
+    template=P5_CONTRACT[kind];schema=P5_CONTRACT[kind+'Schema']
+    projection_bytes=len(p5_encoded(projection))
+    messages=p5_messages(template,projection,schema,template if state['repair'] else None)
+    if state['repair']:
+        # Actual repair note is bounded and generated in the same code hook.
+        note={'input':projection,'outputSchema':schema,'validationErrors':state.get('errors',[])}
+        messages=len(p5_encoded([{'role':'system','content':template},{'role':'user','content':p5_encoded(note).decode()}]))
+    return [scope['row'],ordinal,0 if label=='single' else 1 if kind=='chunk' else 2,(previous[3] if previous else 0)+1,0,max(projection_bytes,previous[5] if previous else 0),max(messages,previous[6] if previous else 0),len(compact(projection['facts']).encode()) if kind=='chunk' else 0,len({i for indices in mapping.values() for i in indices}),None,None,None,None,None]
+
+
+def p5_measurement_accept(row,value,mapping):
+    kept={i for check in value['checks'] for handle in check['basis'] for i in mapping[handle]}
+    assigned=set(kept);counts=[]
+    for reason in P5_REASONS:
+        candidates={i for omitted in value['omitted'] if omitted['reason']==reason for i in mapping[omitted['handle']]}-assigned
+        counts.append(len(candidates));assigned.update(candidates)
+    row[4]=1;row[9:]=[len(kept),*counts]
+
+
+def p5_measurement_store(state,row):
+    packed=state.get('packedStages','')
+    # Repair updates exactly the last record for this logical stage.
+    if row[3]>1:
+        if not packed or p5_metric_decode(packed[-28:])[:2]!=row[:2]:raise ValueError('measurement repair record')
+        packed=packed[:-28]
+    packed+=p5_metric_encode(row)
+    if len(packed)//28>state.get('measurementN',256) or len(packed)>28*256:raise ValueError('measurement stage bound')
+    state['packedStages']=packed
