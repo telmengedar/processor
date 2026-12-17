@@ -18,7 +18,7 @@ func TestDomainFrozenProducerResponses(t *testing.T) {
 			t.Fatal("producer envelope")
 		}
 		d, available, hold := projectDomain(tc.profile, map[string]any{"receipt": response.Value})
-		if available != (tc.profile == "ingest-v2") || d.Measurements == nil || !d.Measurements.Complete {
+		if !available || d.Measurements == nil || !d.Measurements.Complete {
 			t.Fatal("producer measurement rejected")
 		}
 		if tc.profile == "ingest-v2" {

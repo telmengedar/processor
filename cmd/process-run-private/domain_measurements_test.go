@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"github.com/telmengedar/processor/internal/boot"
+	"github.com/telmengedar/processor/internal/loop"
+	"github.com/telmengedar/processor/internal/process"
 	"strings"
 	"testing"
 )
@@ -198,5 +203,151 @@ func TestDomainFailureMetadataUnavailable(t *testing.T) {
 	d, ok, hold := projectDomain("consolidation-v2", map[string]any{"receipt": response.Value})
 	if ok || !hold || d.State != "partial" || d.FailedStages != nil || d.Measurements == nil {
 		t.Fatal("missing failure metadata fabricated zero/failure acceptance")
+	}
+}
+
+func TestDomainStageTerminalProgression(t *testing.T) {
+	stage := func(kind, flags, ordinal byte) []byte {
+		b := make([]byte, 21)
+		b[0] = 9
+		b[1] = ordinal - 1
+		b[2] = kind | flags
+		return b
+	}
+	for _, first := range [][]byte{stage(0, 4|16|64, 1), stage(1, 4, 1)} {
+		raw := append(append([]byte(nil), first...), stage(2, 4|16|64, 2)...)
+		if _, ok := decodeDomainStages(base64.StdEncoding.EncodeToString(raw)); ok {
+			t.Fatal("terminal same-group advancement accepted")
+		}
+		raw = append(append([]byte(nil), first...), stage(0, 4|16|64, 1)...)
+		if rows, ok := decodeDomainStages(base64.StdEncoding.EncodeToString(raw)); !ok || len(rows) != 2 {
+			t.Fatal("legal same-row reset refused")
+		}
+	}
+}
+
+func TestDomainUnknownCompleteDataAndContradictoryFailure(t *testing.T) {
+	var response struct {
+		Value map[string]any `json:"value"`
+	}
+	if err := json.Unmarshal([]byte(frozenConsolidationResponse), &response); err != nil {
+		t.Fatal(err)
+	}
+	d, ok, hold := projectDomain("consolidation-v2", map[string]any{"receipt": response.Value})
+	if !ok || !hold || !d.Measurements.Complete {
+		t.Fatal("complete UNKNOWN measurement unavailable")
+	}
+	delete(response.Value, "plannedVisits")
+	if _, ok, hold := projectDomain("consolidation-v2", map[string]any{"receipt": response.Value}); ok || !hold {
+		t.Fatal("absent core metric defaulted")
+	}
+	response.Value["plannedVisits"] = 0
+	response.Value["status"] = "completed"
+	scope := response.Value["scopes"].([]any)[0].(map[string]any)
+	scope["failedStageKind"] = "none"
+	scope["failedStageOrdinal"] = 0
+	d, ok, _ = projectDomain("consolidation-v2", map[string]any{"receipt": response.Value})
+	if ok || d.FailedStages != nil {
+		t.Fatal("contract failure became no failures")
+	}
+}
+
+type domainResolvedGraph struct{ *fakeGraph }
+
+func (g domainResolvedGraph) ApplyGraph(_ context.Context, _ process.GraphWriteScope, _ process.GraphPlan) process.GraphApplyReport {
+	g.writes++
+	resolved := map[string]int64{}
+	for i := 0; i < 256; i++ {
+		resolved[fmt.Sprint(i)] = 9223372036854775807 - int64(i)
+	}
+	return process.GraphApplyReport{Status: "UNKNOWN", NodesCreated: 7, Resolved: resolved}
+}
+
+func TestDomainV2ExecuteAdmissionAndWholeReceiptBound(t *testing.T) {
+	for _, profile := range []string{"ingest-v2", "consolidation-v2"} {
+		g, o := fixture(t)
+		var output map[string]any
+		if profile == "ingest-v2" {
+			var response struct {
+				Value map[string]any `json:"value"`
+			}
+			if err := json.Unmarshal([]byte(frozenIngestResponse), &response); err != nil {
+				t.Fatal(err)
+			}
+			output = map[string]any{"receipt": response.Value}
+		} else {
+			output = consolidationDomainFixture()
+			r := output["receipt"].(map[string]any)
+			scopes := make([]any, 256)
+			for i := range scopes {
+				scopes[i] = map[string]any{"row": 9, "outcome": "contract-failure", "chunks": 0, "merges": 0, "created": false, "failedStageKind": "merge", "failedStageOrdinal": 256}
+			}
+			raw := make([]byte, 21)
+			raw[0] = 9
+			raw[2] = 8
+			r["scopes"] = scopes
+			r["measurements"] = map[string]any{"version": 2, "complete": true, "chunkBytes": 20480, "packedStages": strings.Repeat(base64.StdEncoding.EncodeToString(raw), 256)}
+		}
+		encode := func(v any) string {
+			b, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b)
+		}
+		step := g.nodes[2]
+		step.Content = encode(process.Step{Version: 2, Kind: "return", Key: "end", Output: output})
+		g.nodes[2] = step
+		var def process.Definition
+		json.Unmarshal([]byte(g.nodes[1].Content), &def)
+		def.Outputs = map[string]process.Declaration{"receipt": {Type: "object"}}
+		def.Members[0].SHA256 = process.Hash(step.Content)
+		if profile == "consolidation-v2" {
+			plan := process.GraphPlan{Nodes: []process.GraphNode{{Ref: "feedback", Type: "feedback", Key: "normalized", Name: "normalized", Content: "AUTHORIZED_NORMALIZED", SkipEmbedding: true}}}
+			g.nodes[4] = loop.Anchor{ID: 4, Type: "process-tool", Content: encode(process.Tool{Version: 2, Name: "write", Description: "write", Builtin: "graphApply", Schema: process.Schema{Type: "object", AdditionalProperties: true}, GraphWrite: &process.GraphWriteScope{Root: 3, Types: []string{"feedback"}}})}
+			g.nodes[5] = loop.Anchor{ID: 5, Type: "process-step", Content: encode(process.Step{Version: 2, Kind: "action", Key: "write", Input: map[string]any{"plan": plan}})}
+			edge := process.Edge{Source: 5, Target: 2, LinkType: "Unidirectional", Context: `{"kind":"process-transition","default":true}`}
+			ref := process.Edge{Source: 4, Target: 5, LinkType: "Unidirectional", Context: `{"kind":"process-reference","role":"tool"}`}
+			g.edges = map[int64][]process.Edge{5: {edge, ref}, 2: {edge}}
+			def.Entry = 5
+			def.Members = append(def.Members, process.Member{ID: 4, SHA256: process.Hash(g.nodes[4].Content)}, process.Member{ID: 5, SHA256: process.Hash(g.nodes[5].Content)})
+			def.TransitionsSHA256 = process.TransitionHash([]process.Edge{edge, ref})
+			projected, ok, _ := projectDomain(profile, output)
+			if !ok {
+				t.Fatal("large native fixture invalid")
+			}
+			ids := make([]int64, 256)
+			for i := range ids {
+				ids[i] = 9223372036854775807 - int64(i)
+			}
+			pre, _ := json.Marshal(receipt{Domain: projected, ResolvedIDs: ids})
+			if len(pre) <= 16<<10 {
+				t.Fatal("fixture did not exceed whole bound")
+			}
+		}
+		node := g.nodes[1]
+		node.Content = encode(def)
+		g.nodes[1] = node
+		o.processHash = process.Hash(node.Content)
+		o.domainProfile = profile
+		o.domainSchema = domainSchemaHash()
+		saved := compiledDomainBindings
+		compiledDomainBindings = []domainBinding{{o.processID, o.processHash, o.rootID, o.rootHash, profile}}
+		model := &fakeModel{}
+		r := execute(context.Background(), o, process.Request{ProcessID: 1, Arguments: map[string]any{"snapshot": "PRIVATE"}}, domainResolvedGraph{g}, model, boot.LimitsConfig{})
+		compiledDomainBindings = saved
+		if r.NativeStatus != "completed" || r.Domain == nil || g.processReads != 2 || model.calls != 0 {
+			t.Fatal("v2 actual native consumer did not run")
+		}
+		if profile == "ingest-v2" {
+			if !r.DomainMeasurementsAvailable || r.Domain.Measurements == nil {
+				t.Fatal("approved v2 binding not consumed")
+			}
+		} else {
+			body, err := json.Marshal(r)
+			if err != nil || len(body) > 16<<10 || r.DomainMeasurementsAvailable || r.Domain.State != "unsupported" || !r.Hold || r.NodesCreated != 7 || r.Applies != 1 || g.writes != 1 || len(r.ResolvedIDs) != 256 {
+				t.Fatalf("actual execute whole bound/effects violated size%d status%s", len(body), r.Domain.State)
+			}
+		}
 	}
 }

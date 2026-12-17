@@ -527,7 +527,7 @@ func decodeDomainStages(token string) ([]domainStage, bool) {
 			}
 		} else {
 			prev := stages[len(stages)-1]
-			if s.Ordinal != 1 && (s.Row != prev.Row || s.Ordinal != prev.Ordinal+1) {
+			if s.Ordinal != 1 && (s.Row != prev.Row || s.Ordinal != prev.Ordinal+1 || prev.Kind == 0 || !prev.Available) {
 				return nil, false
 			}
 		}
@@ -729,7 +729,7 @@ func projectDomain(profile string, output map[string]any) (*domainResult, bool, 
 				return unsupported()
 			}
 			if kind == "none" {
-				if ordinal != 0 {
+				if ordinal != 0 || scope["outcome"] == "contract-failure" {
 					return unsupported()
 				}
 				continue
@@ -760,6 +760,13 @@ func projectDomain(profile string, output map[string]any) (*domainResult, bool, 
 		metrics.PackedStages = &packed
 	}
 	d.Measurements = metrics
+	if profile == "consolidation-v2" && d.ReceiptStatus == "unknown" && d.Counters != nil {
+		c := d.Counters
+		baseAvailable = c.PlannedJudgements != nil && c.PlannedApplies != nil && c.PlannedVisits != nil && c.RejectedRule1 != nil && c.RejectedRule2 != nil && c.FallbackLabels != nil && c.ExtractsCreated != nil && c.ExtractsUpdated != nil && c.ExtractsUnchanged != nil && c.ExtractsDeleted != nil
+	}
+	if baseAvailable && complete && metadataComplete {
+		d.State = "complete"
+	}
 	if !complete || !metadataComplete {
 		d.State = "partial"
 	}
