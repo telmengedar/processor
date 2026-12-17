@@ -311,7 +311,7 @@ func TestFeedbackEditedTerminalFailureReplayAndVersionBump(t *testing.T) {
 		t.Fatal(receipt, calls)
 	}
 	feedback := feedbackFields(t, fixture.node("Feedback rating 9000101"))
-	if feedback["text"] != "Kein Staplerschein vorhanden." || feedback["factOutcome"] != "contract-failure" || feedback["derivedFingerprint"] == oldFingerprint || feedback["extractionVersion"] != "feedback-extract/3" {
+	if feedback["text"] != "Kein Staplerschein vorhanden." || feedback["factOutcome"] != "contract-failure" || feedback["derivedFingerprint"] == oldFingerprint || feedback["extractionVersion"] != "feedback-extract/4" {
 		t.Fatal(feedback)
 	}
 	fact := feedbackFields(t, fixture.node("Fact Customer 90001 | demand | certificates: staplerschein"))
@@ -343,7 +343,7 @@ func TestFeedbackEditedTerminalFailureReplayAndVersionBump(t *testing.T) {
 	for i := range blueprint.Nodes {
 		node := &blueprint.Nodes[i]
 		if node.Type == "process-step-code" {
-			node.Body = strings.ReplaceAll(node.Body.(string), "EXTRACTION_VERSION = 'feedback-extract/3'", "EXTRACTION_VERSION = 'feedback-extract/4'")
+			node.Body = strings.ReplaceAll(node.Body.(string), "EXTRACTION_VERSION = 'feedback-extract/4'", "EXTRACTION_VERSION = 'feedback-extract/5'")
 		}
 	}
 	publication, err := process.ImportFeedback(context.Background(), fixture.client, blueprint, process.FeedbackMemoryRoot{ID: fixture.root, SHA256: process.Hash("Feedback memory (mamgo)")})
@@ -525,22 +525,27 @@ func TestFeedbackKnownWriteInterruptionResendConverges(t *testing.T) {
 }
 
 func TestFeedbackFractionalSnapshotStaleGuard(t *testing.T) {
-	fixture := newExtractionFixture(t)
-	call := feedbackCalls(t)[0]
-	newer := cloneFeedback(t, call.Snapshot)
-	newer["snapshotAt"] = "2026-12-17T10:00:00.500Z"
-	first, calls := fixture.run(t, newer, extractionText(t, call.Extracted["rating"]))
-	requireFeedbackReceipt(t, first, "completed")
-	if calls != 1 {
-		t.Fatal(calls)
-	}
-	older := cloneFeedback(t, call.Snapshot)
-	older["application"].(map[string]any)["status"] = map[string]any{"value": 4, "label": "Interview"}
-	before := len(fixture.store.writes)
-	response, staleCalls := fixture.run(t, older)
-	requireFeedbackReceipt(t, response, "stale")
-	if staleCalls != 0 || len(fixture.store.writes) != before || feedbackFields(t, fixture.node("Application 9000101"))["snapshotAt"] != "2026-12-17T10:00:00.500Z" {
-		t.Fatal("fractional stale snapshot changed graph")
+	for _, fraction := range []string{".500", ".0000001"} {
+		t.Run(fraction, func(t *testing.T) {
+			fixture := newExtractionFixture(t)
+			call := feedbackCalls(t)[0]
+			newer := cloneFeedback(t, call.Snapshot)
+			stamp := "2026-12-17T10:00:00" + fraction + "Z"
+			newer["snapshotAt"] = stamp
+			first, calls := fixture.run(t, newer, extractionText(t, call.Extracted["rating"]))
+			requireFeedbackReceipt(t, first, "completed")
+			if calls != 1 {
+				t.Fatal(calls)
+			}
+			older := cloneFeedback(t, call.Snapshot)
+			older["application"].(map[string]any)["status"] = map[string]any{"value": 4, "label": "Interview"}
+			before := len(fixture.store.writes)
+			response, staleCalls := fixture.run(t, older)
+			requireFeedbackReceipt(t, response, "stale")
+			if staleCalls != 0 || len(fixture.store.writes) != before || feedbackFields(t, fixture.node("Application 9000101"))["snapshotAt"] != stamp {
+				t.Fatal("fractional stale snapshot changed graph")
+			}
+		})
 	}
 }
 

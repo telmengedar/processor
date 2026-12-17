@@ -191,7 +191,7 @@ func (f *feedbackHTTP) pathIDs(path string) map[int64]bool {
 	if path == "" {
 		return nil
 	}
-	segments := strings.Split(path, "/")
+	segments := regexp.MustCompile(`\[(?:[^"\]]|"(?:\\.|[^"\\])*")*\]`).FindAllString(path, -1)
 	selected := map[int64]bool{}
 	for index, segment := range segments {
 		types := regexp.MustCompile(`type:([^,\]]+)`).FindStringSubmatch(segment)
@@ -633,7 +633,7 @@ func assertFeedbackFinalFixture(t *testing.T, f *feedbackHTTP, data map[int64]ma
 	actual := []string{}
 	embedded := map[string]bool{"customer": true, "job": true, "feedback": true, "fact": true, "topic": true}
 	required := map[string][]string{
-		"customer": {"customerId", "name"}, "campaign": {"campaignId", "name", "customerId"}, "job": {"jobId", "title", "language", "mgoCategory", "seniority", "expertise", "latitude", "longitude", "city", "state", "country", "postalCode", "targetProfile"}, "job-category": {"value", "label"}, "seniority": {"value", "label"}, "location": {"country", "state", "city"}, "region": {"country", "state"}, "applicant": {"applicantId"}, "application": {"applicationId", "created", "snapshotAt"}, "suitability-band": {"value", "label"}, "outcome": {"value", "label"}, "feedback": {"kind", "rating", "text", "derivedFingerprint", "extractionVersion", "factOutcome", "evidenceAt"}, "criterion-category": {"name", "description"}, "topic": {"category", "subject"}, "fact": {"statement", "polarity", "scope", "category", "topic", "support", "evidence", "extractionVersion"},
+		"customer": {"customerId", "name"}, "campaign": {"campaignId", "name", "customerId"}, "job": {"jobId", "title", "language", "mgoCategory", "seniority", "expertise", "latitude", "longitude", "city", "state", "country", "postalCode", "targetProfileFingerprint", "targetProfileCounts"}, "job-category": {"value", "label"}, "seniority": {"value", "label"}, "location": {"country", "state", "city"}, "region": {"country", "state"}, "applicant": {"applicantId"}, "application": {"applicationId", "created", "snapshotAt"}, "suitability-band": {"value", "label"}, "outcome": {"value", "label"}, "feedback": {"kind", "rating", "text", "derivedFingerprint", "extractionVersion", "factOutcome", "evidenceAt"}, "criterion-category": {"name", "description"}, "topic": {"category", "subject"}, "fact": {"statement", "polarity", "scope", "category", "topic", "support", "evidence", "evidenceListed", "latestEvidenceAt", "extractionVersion"},
 	}
 	for _, n := range data {
 		names = append(names, n["name"].(string))

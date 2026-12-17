@@ -2,6 +2,7 @@ package process
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 )
 
@@ -15,8 +16,8 @@ func FeedbackIngest() Blueprint {
 	nodes := []DraftNode{}
 	for _, node := range blueprint.Nodes {
 		if !excluded[node.Symbol] {
-			if node.Symbol == "start_code" {
-				node.Body = strings.Replace(node.Body.(string), "def execute(c): return initial(c)", "def execute(c): return initial(c, False)", 1)
+			if node.Symbol == "feedback_code" {
+				node.Body = strings.Replace(node.Body.(string), "lambda c: initial(c)", "lambda c: initial(c, False)", 1)
 			}
 			nodes = append(nodes, node)
 		}
@@ -69,8 +70,10 @@ func feedbackBlueprint(seed string) Blueprint {
 		}
 	}
 	encoded, _ := json.Marshal(categories)
-	source := exampleText("artifacts/feedback-common.py") + "\nCATEGORY_DESCRIPTIONS = " + string(encoded) + "\n" + exampleText("artifacts/feedback-ingest.py") + "\n" + exampleText("artifacts/feedback-workflow.py")
-	instructions := strings.Split(exampleText("artifacts/feedback-extract.md"), "OUTPUT_SCHEMA_JSON:")[0]
+	promptBytes, _ := json.Marshal(exampleText("artifacts/feedback-extract.md"))
+	schemaBytes, _ := json.Marshal(schema)
+	source := "import json\nINGEST_MAX_VISITS = " + strconv.Itoa(blueprint.MaxVisits) + "\nINGEST_MAX_DISPATCHES = " + strconv.Itoa(blueprint.MaxDispatches) + "\nEXTRACT_PROMPT = " + string(promptBytes) + "\nEXTRACT_SCHEMA = json.loads(" + strconv.Quote(string(schemaBytes)) + ")\n" + exampleText("artifacts/feedback-common.py") + "\nCATEGORY_DESCRIPTIONS = " + string(encoded) + "\n" + exampleText("artifacts/feedback-ingest.py") + "\n" + exampleText("artifacts/feedback-workflow.py")
+	handlers := map[string]string{}
 	for i := range blueprint.Nodes {
 		node := &blueprint.Nodes[i]
 		switch node.Type {
@@ -89,7 +92,7 @@ func feedbackBlueprint(seed string) Blueprint {
 			if entry == "setup" {
 				node.Body = exampleText("artifacts/feedback-common.py") + "\ndef execute(c):\n r=c.pop('reference')\n return {'mode':'result','value':{'nodes':[{'ref':'reference','type':'location-reference','key':'Location reference','name':'Location reference','content':compact(r),'skipEmbedding':True}]}}"
 			} else {
-				node.Body = source + "\ndef execute(c): return " + entry + "\ndef traversal(c): return c.get('route')"
+				handlers[node.Symbol] = entry
 			}
 		case "process-step":
 			body := node.Body.(map[string]any)
@@ -102,12 +105,37 @@ func feedbackBlueprint(seed string) Blueprint {
 					switch item["value"] {
 					case "feedback:outputSchema":
 						item["value"] = schema
-					case "feedback:instructions":
-						item["value"] = instructions
 					}
 				}
 			}
 		}
 	}
+	shared := source + "\n_FEEDBACK_OPERATIONS = {\n"
+	nodes := []DraftNode{}
+	for _, node := range blueprint.Nodes {
+		if entry, ok := handlers[node.Symbol]; ok {
+			key, _ := json.Marshal(node.Symbol)
+			shared += string(key) + ": lambda c: " + entry + ",\n"
+			continue
+		}
+		nodes = append(nodes, node)
+	}
+	shared += "}\ndef execute(c):\n op=c.pop('feedbackOperation')\n if not isinstance(op,str) or op not in _FEEDBACK_OPERATIONS: raise ValueError('unknown feedback operation')\n return _FEEDBACK_OPERATIONS[op](c)\ndef traversal(c): return c.get('route')"
+	for i := range blueprint.Edges {
+		edge := &blueprint.Edges[i]
+		if _, ok := handlers[edge.From]; edge.Role == "code" && ok {
+			operation := edge.From
+			edge.From = "feedback_code"
+			for j := range nodes {
+				if nodes[j].Symbol == edge.To {
+					body := nodes[j].Body.(map[string]any)
+					input := body["input"].(map[string]any)
+					input["feedbackOperation"] = operation
+				}
+			}
+		}
+	}
+	blueprint.Nodes = append(nodes, DraftNode{Symbol: "feedback_code", Type: "process-step-code", Name: "feedback_code", Body: shared})
+
 	return blueprint
 }

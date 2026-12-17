@@ -2,9 +2,9 @@
   "version": 2,
   "name": "Feedback ingest",
   "entry": "start",
-  "maxVisits": 64,
+  "maxVisits": 2048,
   "maxJudgements": 6,
-  "maxDispatches": 8,
+  "maxDispatches": 512,
   "inputs": {
     "snapshot": {
       "type": "object"
@@ -163,7 +163,8 @@
             "feedback",
             "topic",
             "fact",
-            "insight"
+            "insight",
+            "feedback-text"
           ]
         }
       }
@@ -574,6 +575,10 @@
           "state": {
             "source": "local",
             "path": "state"
+          },
+          "query": {
+            "source": "local",
+            "path": "query"
           }
         }
       }
@@ -727,6 +732,10 @@
           "raw": {
             "source": "transport",
             "path": "raw"
+          },
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
           }
         },
         "exports": {
@@ -737,10 +746,6 @@
           "validationErrors": {
             "source": "local",
             "path": "validationErrors"
-          },
-          "previousOutputJson": {
-            "source": "local",
-            "path": "previousOutputJson"
           }
         }
       }
@@ -787,19 +792,6 @@
             "required": true
           },
           {
-            "key": "originalInstructions",
-            "value": "feedback:instructions",
-            "required": true
-          },
-          {
-            "key": "previousOutputJson",
-            "value": {
-              "source": "transport",
-              "path": "previousOutputJson"
-            },
-            "required": true
-          },
-          {
             "key": "validationErrors",
             "value": {
               "source": "transport",
@@ -826,6 +818,10 @@
           "raw": {
             "source": "transport",
             "path": "raw"
+          },
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
           }
         },
         "exports": {
@@ -836,10 +832,6 @@
           "validationErrors": {
             "source": "local",
             "path": "validationErrors"
-          },
-          "previousOutputJson": {
-            "source": "local",
-            "path": "previousOutputJson"
           }
         }
       }
@@ -940,6 +932,10 @@
           "summary": {
             "source": "transport",
             "path": "summary"
+          },
+          "state": {
+            "source": "transport",
+            "path": "state"
           }
         }
       }
@@ -1025,6 +1021,192 @@
       "type": "process-step-code",
       "name": "apply_code",
       "body": "feedback:apply_plan(c)"
+    },
+    {
+      "symbol": "apply_check",
+      "type": "process-step",
+      "name": "apply_check",
+      "body": {
+        "version": 2,
+        "key": "apply_check",
+        "kind": "code",
+        "input": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "report": {
+            "source": "transport",
+            "path": "report"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          },
+          "report": {
+            "source": "local",
+            "path": "report"
+          },
+          "summary": {
+            "source": "transport",
+            "path": "summary"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "apply_check_code",
+      "type": "process-step-code",
+      "name": "apply_check_code",
+      "body": "feedback:check_apply(c)"
+    },
+    {
+      "symbol": "apply_next",
+      "type": "process-step",
+      "name": "apply_next",
+      "body": {
+        "version": 2,
+        "key": "apply_next",
+        "kind": "code",
+        "input": {},
+        "exports": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "report": {
+            "source": "transport",
+            "path": "report"
+          },
+          "summary": {
+            "source": "transport",
+            "path": "summary"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "apply_next_code",
+      "type": "process-step-code",
+      "name": "apply_next_code",
+      "body": "feedback:{'mode': 'result', 'value': None}"
+    },
+    {
+      "symbol": "refill_reader",
+      "type": "process-tool",
+      "name": "refill_reader",
+      "body": {
+        "version": 2,
+        "name": "refill_reader",
+        "description": "Read the complete bounded supports of one exact fact.",
+        "builtin": "graphList",
+        "schema": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "graphRead": {
+          "root": {
+            "nodeRef": "data_root"
+          },
+          "maxNodes": 400,
+          "resultBytes": 1048576
+        }
+      }
+    },
+    {
+      "symbol": "refill",
+      "type": "process-step",
+      "name": "refill",
+      "body": {
+        "version": 2,
+        "key": "refill",
+        "kind": "action",
+        "input": {
+          "query": {
+            "source": "transport",
+            "path": "query"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "read": {
+            "source": "result",
+            "path": ""
+          }
+        }
+      }
+    },
+    {
+      "symbol": "refill_check",
+      "type": "process-step",
+      "name": "refill_check",
+      "body": {
+        "version": 2,
+        "key": "refill_check",
+        "kind": "code",
+        "input": {
+          "snapshot": {
+            "source": "argument",
+            "path": "snapshot"
+          },
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "read": {
+            "source": "transport",
+            "path": "read"
+          }
+        },
+        "exports": {
+          "state": {
+            "source": "local",
+            "path": "state"
+          },
+          "query": {
+            "source": "local",
+            "path": "query"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "refill_check_code",
+      "type": "process-step-code",
+      "name": "refill_check_code",
+      "body": "feedback:read_refill(c)"
+    },
+    {
+      "symbol": "refill_next",
+      "type": "process-step",
+      "name": "refill_next",
+      "body": {
+        "version": 2,
+        "key": "refill_next",
+        "kind": "code",
+        "input": {},
+        "exports": {
+          "state": {
+            "source": "transport",
+            "path": "state"
+          },
+          "query": {
+            "source": "transport",
+            "path": "query"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "refill_next_code",
+      "type": "process-step-code",
+      "name": "refill_next_code",
+      "body": "feedback:{'mode': 'result', 'value': None}"
     }
   ],
   "edges": [
@@ -1186,7 +1368,7 @@
     {
       "from": "items",
       "to": "read_failed",
-      "name": "stale"
+      "name": "stop"
     },
     {
       "from": "topic_reader",
@@ -1305,7 +1487,7 @@
     },
     {
       "from": "apply",
-      "to": "finish",
+      "to": "apply_check",
       "default": true
     },
     {
@@ -1327,6 +1509,81 @@
       "from": "apply_code",
       "to": "apply",
       "role": "code"
+    },
+    {
+      "from": "apply_check_code",
+      "to": "apply_check",
+      "role": "code"
+    },
+    {
+      "from": "apply_check",
+      "to": "apply_next",
+      "name": "apply"
+    },
+    {
+      "from": "apply_check",
+      "to": "finish",
+      "name": "finish"
+    },
+    {
+      "from": "apply_next_code",
+      "to": "apply_next",
+      "role": "code"
+    },
+    {
+      "from": "apply_next",
+      "to": "apply",
+      "default": true
+    },
+    {
+      "from": "items",
+      "to": "refill",
+      "name": "refill"
+    },
+    {
+      "from": "refill_reader",
+      "to": "refill",
+      "role": "tool"
+    },
+    {
+      "from": "refill_check_code",
+      "to": "refill_check",
+      "role": "code"
+    },
+    {
+      "from": "refill",
+      "to": "refill_check",
+      "default": true
+    },
+    {
+      "from": "refill_check",
+      "to": "refill_next",
+      "name": "refill"
+    },
+    {
+      "from": "refill_next_code",
+      "to": "refill_next",
+      "role": "code"
+    },
+    {
+      "from": "refill_next",
+      "to": "refill",
+      "default": true
+    },
+    {
+      "from": "refill_check",
+      "to": "topics",
+      "name": "topics"
+    },
+    {
+      "from": "refill_check",
+      "to": "plan",
+      "name": "plan"
+    },
+    {
+      "from": "refill_check",
+      "to": "read_failed",
+      "name": "stop"
     }
   ]
 }

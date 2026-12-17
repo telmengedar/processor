@@ -1,6 +1,7 @@
 import datetime
 import hashlib
 import json
+import re
 import unicodedata
 
 
@@ -45,4 +46,7 @@ def parse_fields(text):
 def utc_time(value):
     if not isinstance(value, str) or not value.endswith('Z'):
         raise ValueError('timestamps must be UTC')
-    return datetime.datetime.fromisoformat(value[:-1] + '+00:00')
+    parsed = datetime.datetime.fromisoformat(value[:-1] + '+00:00')
+    parsed = parsed.replace(tzinfo=datetime.timezone.utc) if parsed.tzinfo is None else parsed.astimezone(datetime.timezone.utc)
+    fraction = re.search(r'[.,]([0-9]+)Z$', value)
+    return parsed.replace(microsecond=0), fraction.group(1).rstrip('0') if fraction else ''
