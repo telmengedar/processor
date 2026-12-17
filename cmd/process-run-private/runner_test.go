@@ -286,3 +286,35 @@ func TestOuterDeadlineBoundsUnfinishedStdin(t *testing.T) {
 		t.Fatal("stdin exceeded outer bound")
 	}
 }
+
+func TestNativeContextBoundPreservedWithoutModelCallOrRawPrompt(t *testing.T) {
+	g, o := fixture(t)
+	encode := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	prompt := "PRIVATE_PROMPT_SENTINEL" + strings.Repeat("p", 40000)
+	g.nodes[4] = loop.Anchor{ID: 4, Type: "process-prompt-template", Content: prompt}
+	g.nodes[5] = loop.Anchor{ID: 5, Type: "process-step", Content: encode(process.Step{Version: 2, Key: "judge", Kind: "judgement", Thinking: completion.NamedThinking("medium")})}
+	edge := process.Edge{Source: 5, Target: 2, LinkType: "Unidirectional", Context: `{"kind":"process-transition","default":true}`}
+	ref := process.Edge{Source: 4, Target: 5, LinkType: "Unidirectional", Context: `{"kind":"process-reference","role":"prompt"}`}
+	g.edges = map[int64][]process.Edge{5: {edge, ref}, 2: {edge}}
+	var d process.Definition
+	json.Unmarshal([]byte(g.nodes[1].Content), &d)
+	d.Entry = 5
+	d.Members = append(d.Members, process.Member{ID: 4, SHA256: process.Hash(prompt)}, process.Member{ID: 5, SHA256: process.Hash(g.nodes[5].Content)})
+	d.TransitionsSHA256 = process.TransitionHash([]process.Edge{edge, ref})
+	n := g.nodes[1]
+	n.Content = encode(d)
+	g.nodes[1] = n
+	o.processHash = process.Hash(n.Content)
+	m := &fakeModel{}
+	r := execute(context.Background(), o, process.Request{ProcessID: 1, Arguments: map[string]any{"snapshot": "PRIVATE_ARGUMENT_SENTINEL"}}, g, m, boot.LimitsConfig{})
+	if r.NativeErrorCode != "context_bound" || r.NativeStatus != "failed" || r.Outcome != "failed" || r.Hold || m.calls != 0 || r.Attempts != 0 || g.writes != 0 {
+		t.Fatalf("unexpected bounded result: %+v", r)
+	}
+	b, _ := json.Marshal(r)
+	if bytes.Contains(b, []byte("PRIVATE")) {
+		t.Fatal("raw diagnostic escaped")
+	}
+	if safeCode("PRIVATE_UNKNOWN_CODE") != "native_failure" {
+		t.Fatal("unknown diagnostic escaped")
+	}
+}
