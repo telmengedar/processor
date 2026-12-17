@@ -194,7 +194,7 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 			result := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
 			assertConsolidationCustomerReceiptRows(t, result.Output)
 			rows := consolidationMeasurementRows(t, result.Output)
-			if len(rows) != 1 || rows[0][3] != 2 || rows[0][6] != max(measuredMessages[0], measuredMessages[1]) {
+			if len(rows) != 1 || rows[0][2] != 0 || rows[0][3] != 2 || rows[0][6] != max(measuredMessages[0], measuredMessages[1]) {
 				t.Fatalf("actual stage metrics=%v messages=%v", rows, measuredMessages)
 			}
 			if terminal {
@@ -318,6 +318,7 @@ func TestFeedbackConsolidationNativeStaged(t *testing.T) {
 	}
 	probe := consolidationMeasure(t, g)
 	chunks, merges, calls := 0, 0, 0
+	expectedKinds := []int{}
 	model := completionModel(func(_ context.Context, r completion.Request) (completion.Result, error) {
 		calls++
 		var body struct {
@@ -329,8 +330,10 @@ func TestFeedbackConsolidationNativeStaged(t *testing.T) {
 		rows, ok := body.Input["facts"].([]any)
 		if ok {
 			chunks++
+			expectedKinds = append(expectedKinds, 1)
 		} else {
 			merges++
+			expectedKinds = append(expectedKinds, 2)
 			rows = body.Input["checks"].([]any)
 		}
 		handles := []string{}
@@ -342,6 +345,16 @@ func TestFeedbackConsolidationNativeStaged(t *testing.T) {
 	})
 	result := (&Engine{Graph: g, Python: p, Model: consolidationConfiguredModel{model}}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
 	assertConsolidationCustomerReceiptRows(t, result.Output)
+	metricRows := consolidationMeasurementRows(t, result.Output)
+	if len(metricRows) != len(expectedKinds) {
+		t.Fatalf("stage rows=%d requests=%d", len(metricRows), len(expectedKinds))
+	}
+	for i, row := range metricRows {
+		if row[1] != i+1 || row[2] != expectedKinds[i] || row[3] != 1 || row[4] != 1 {
+			t.Fatalf("native stage %d row=%v expected kind=%d", i+1, row, expectedKinds[i])
+		}
+	}
+
 	if result.Status != "completed" || result.Error != nil {
 		t.Fatalf("error=%v chunks=%d merges=%d calls=%d", result.Error, chunks, merges, calls)
 	}
@@ -1400,8 +1413,6 @@ reference,facts,old,scopes,_,_=p5_load(copy.deepcopy(raw))
 scope=scopes[0];selected=[facts[k] for k in scope['keys']]
 base=p5_capacity_build(scope,selected)
 assert len(base['schedule'])==71 and base['g']==1
-# Deliberately optimistic LOWER bound: zero byte metrics, one fact, no retained control,
-# and only one normal attempt. Real metric rows/control must be larger.
 rows=[[9,i+1,1 if kind=='chunk' else 2,1,1,0,0,0,1,1,0,0,0,0] for i,(kind,_,_) in enumerate(base['schedule'])]
 payload={'version':1,'complete':True,'chunkBytes':20480,'stages':rows}
 P5_TEST_CONTROL_BYTES=len(p5_encoded(payload))
@@ -1430,8 +1441,6 @@ P5_TEST_CONTROL_BYTES=optimistic
 minimum_plan=p5_capacity_build(scope,selected)
 upper_rows=[[9,i+1,2,2,2,32768,32768,20480,400,400,400,400,400,400] for i in range(len(base['schedule']))]
 upper_payload={'version':1,'complete':True,'chunkBytes':20480,'stages':upper_rows}
-# Safe field-width reservation for existing schedule only; further chunk splitting
-# cannot reduce logical-stage count. Ordinary preexisting control still costs1024.
 upper_bytes=len(p5_encoded(upper_payload))
 P5_TEST_CONTROL_BYTES=1024+upper_bytes
 try:p5_capacity_build(scope,selected)
@@ -1443,7 +1452,6 @@ while low+1<high:
  try:p5_capacity_build(scope,selected)
  except ValueError:high=mid
  else:low=mid
-# Latest packed contract: monotone source planning with total-run N reserve.
 N=len(base['schedule']);packed_passes=[];packed_status='unverified'
 for pass_index in range(257):
  P5_TEST_CONTROL_BYTES=1024+128+28*N

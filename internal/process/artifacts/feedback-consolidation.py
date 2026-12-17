@@ -822,7 +822,6 @@ def p5_stored_row(insight):
     return row
 
 
-# Fixed-width numerical measurement transport; no raw judgement history retained.
 def p5_metric_encode(row):
     import base64,struct
     if len(row)!=14 or any(type(v) is not int or v<0 or v>65535 for v in row[:9]):raise ValueError('measurement bounds')
@@ -870,7 +869,6 @@ def p5_measurement_begin(state,scope,projection,mapping,kind,label):
     projection_bytes=len(p5_encoded(projection))
     messages=p5_messages(template,projection,schema,template if state['repair'] else None)
     if state['repair']:
-        # Actual repair note is bounded and generated in the same code hook.
         note={'input':projection,'outputSchema':schema,'validationErrors':state.get('errors',[])}
         messages=len(p5_encoded([{'role':'system','content':template},{'role':'user','content':p5_encoded(note).decode()}]))
     return [scope['row'],ordinal,0 if label=='single' else 1 if kind=='chunk' else 2,(previous[3] if previous else 0)+1,0,max(projection_bytes,previous[5] if previous else 0),max(messages,previous[6] if previous else 0),len(compact(projection['facts']).encode()) if kind=='chunk' else 0,len({i for indices in mapping.values() for i in indices}),None,None,None,None,None]
@@ -887,7 +885,6 @@ def p5_measurement_accept(row,value,mapping):
 
 def p5_measurement_store(state,row):
     packed=state.get('packedStages','')
-    # Repair updates exactly the last record for this logical stage.
     if row[3]>1:
         if not packed or p5_metric_decode(packed[-28:])[:2]!=row[:2]:raise ValueError('measurement repair record')
         packed=packed[:-28]

@@ -222,7 +222,6 @@ try:r18_dataset([old_key],[committed])
 except ValueError as error:assert 'format_mismatch' in str(error)
 else:raise AssertionError('old fulltopic factkey accepted')
 
-# P7 packed numerical transport: exact width, unavailable distinction, strict flags.
 metric=[9,256,2,2,1,32768,32768,20480,4,1,1,1,0,1]
 assert len(p5_metric_encode(metric))==28
 assert p5_metric_decode(p5_metric_encode(metric))==metric
@@ -254,7 +253,6 @@ envelope={'measurements':{'version':2,'complete':False,'chunkBytes':20480,'packe
 assert len(p5_encoded(envelope))<=128
 print('P7 exact21B/28base64 codec, unavailable/priority/repair/stage-bound/envelope tests pass')
 
-# Distinct scopes with the same structural row must not erase the prior scope.
 scopes_state={'measurementN':2,'packedStages':''}
 for _ in range(2):p5_measurement_store(scopes_state,[9,1,0,1,1,1,1,1,1,1,0,0,0,0])
 assert len(scopes_state['packedStages'])==56
