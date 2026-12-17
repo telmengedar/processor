@@ -43,13 +43,11 @@ func sandboxPython(t *testing.T) Python {
 	})
 	libraries := []string{}
 	seen := map[string]bool{}
-	for _, file := range files {
-		output, _ := exec.Command("ldd", file).Output()
-		for _, word := range strings.Fields(string(output)) {
-			if strings.HasPrefix(word, "/") && !seen[word] {
-				libraries = append(libraries, word)
-				seen[word] = true
-			}
+	output, _ := exec.Command("ldd", files...).Output()
+	for _, word := range strings.Fields(string(output)) {
+		if strings.HasPrefix(word, "/") && !strings.HasSuffix(word, ":") && !seen[word] {
+			libraries = append(libraries, word)
+			seen[word] = true
 		}
 	}
 	p := Python{scriptExecutable: executable, scriptLibraries: libraries}
