@@ -22,6 +22,7 @@ func BuiltinTools() []BuiltinTool {
 		{Name: "select", Description: "Select explicitly supplied data.", Versions: []int{1, 2}},
 		{Name: "execute_selected_tool", Description: "Execute the preceding judgement's validated tool selection.", Versions: []int{1, 2}},
 		{Name: "recall_bounded", Description: "Recall relevant memory within a retained byte bound.", Versions: []int{2}},
+		{Name: "graphList", Description: "Read complete scoped graph rows within an authored maximum.", Versions: []int{2}},
 		{Name: "graphApply", Description: "Apply a scoped deterministic graph plan with confirmed readback.", Versions: []int{2}, Effectful: true, Required: []string{"graphWrite"}},
 		{Name: "memorize", Description: "Write a memory node under the authored root and anchor.", Versions: []int{2}, Effectful: true},
 		{Name: "ask", Description: "Ask the authenticated caller to clarify a task.", Versions: []int{2}, NeedsCaller: true, Schema: &ask},
@@ -30,12 +31,15 @@ func BuiltinTools() []BuiltinTool {
 		{Name: "call_process", Description: "Run a pinned process inside the operator scope.", Versions: []int{2}, OperatorOnly: true},
 	}
 	for i := range tools {
-		tools[i].Required, tools[i].Forbidden = []string{}, []string{"memory", "graphWrite"}
+		tools[i].Required, tools[i].Forbidden = []string{}, []string{"memory", "graphWrite", "graphRead"}
+		if tools[i].Name == "graphList" {
+			tools[i].Required, tools[i].Forbidden = []string{"graphRead"}, []string{"memory", "graphWrite"}
+		}
 		if tools[i].Name == "graphApply" {
-			tools[i].Required, tools[i].Forbidden = []string{"graphWrite"}, []string{"memory"}
+			tools[i].Required, tools[i].Forbidden = []string{"graphWrite"}, []string{"memory", "graphRead"}
 		}
 		if tools[i].Name == "memorize" {
-			tools[i].Required, tools[i].Forbidden = []string{"memory"}, []string{"graphWrite"}
+			tools[i].Required, tools[i].Forbidden = []string{"memory"}, []string{"graphWrite", "graphRead"}
 		}
 	}
 	return tools

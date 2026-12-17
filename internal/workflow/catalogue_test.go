@@ -166,6 +166,10 @@ func builtinBlueprint(version int, builtin process.BuiltinTool) process.Blueprin
 		schema = *builtin.Schema
 	}
 	tool := map[string]any{"version": version, "name": "pick", "description": "d", "schema": schema, "builtin": builtin.Name}
+	if builtin.Name == "graphList" && version == 2 {
+		tool["graphRead"] = map[string]any{"root": ref("root"), "maxNodes": 1000}
+		b.Nodes = append(b.Nodes, process.DraftNode{Symbol: "root", Type: "knowledge", Name: "root", Body: "r"})
+	}
 	if builtin.Name == "graphApply" && version == 2 {
 		tool["graphWrite"] = map[string]any{"root": ref("root"), "types": []string{"fixture"}}
 		b.Nodes = append(b.Nodes, process.DraftNode{Symbol: "root", Type: "knowledge", Name: "root", Body: "r"})

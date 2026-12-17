@@ -239,6 +239,8 @@ var memberFieldDecisions = map[string]string{
 	"Step.Tool":                "member",
 	"ContextItem.Node":         "member",
 	"Tool.Version":             "literal",
+	"GraphReadScope.Root":      "member",
+	"GraphReadScope.MaxNodes":  "literal",
 	"GraphWriteScope.Root":     "member",
 	"MemoryTarget.Root":        "member",
 	"MemoryTarget.Anchor":      "member",
@@ -358,6 +360,14 @@ func TestExportRewritesEveryMemberFieldTheDecisionsName(t *testing.T) {
 		t.Fatalf("memory target members were not rewritten: %v", memory)
 	}
 	covered["MemoryTarget.Root"], covered["MemoryTarget.Anchor"] = true, true
+	for _, body := range exported(graphListBlueprint()) {
+		if scope, ok := body["graphRead"].(map[string]any); ok {
+			if !isRef(scope["root"]) {
+				t.Fatal("graph read root not rewritten")
+			}
+			covered["GraphReadScope.Root"] = true
+		}
+	}
 	for _, body := range exported(graphApplyBlueprint()) {
 		if scope, ok := body["graphWrite"].(map[string]any); ok {
 			if !isRef(scope["root"]) {

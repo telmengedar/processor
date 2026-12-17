@@ -66,6 +66,9 @@ func (e *Engine) toolV2(ctx context.Context, tool Tool, args map[string]any, r *
 			return value
 		}
 	}
+	if tool.Builtin == "graphList" {
+		return e.graphList(ctx, tool, args, r)
+	}
 	if tool.Builtin == "graphApply" {
 		return e.applyGraphTool(ctx, tool, args, r)
 	}
