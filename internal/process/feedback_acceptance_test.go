@@ -569,7 +569,10 @@ func assertFeedbackFinalFixture(t *testing.T, f *feedbackHTTP, data map[int64]ma
 		if n["type"] == "fact" {
 			fields := feedbackFields(t, n)
 			evidence := fields["evidence"].([]any)
-			if fields["statement"] != expected.Statements[key] || fields["support"] != float64(len(evidence)) || len(evidence) != evidenceJobs[key] {
+			if fields["statement"] != expected.Statements[key] {
+				t.Fatalf("stored statement %s: got=%q want=%q", key, fields["statement"], expected.Statements[key])
+			}
+			if fields["support"] != float64(len(evidence)) || len(evidence) != evidenceJobs[key] {
 				t.Fatalf("support disagreement %s", key)
 			}
 		}
@@ -608,10 +611,17 @@ func TestFeedbackPublicationRefusesRootDriftWithoutRootWrites(t *testing.T) {
 	if !errors.As(err, &failure) || failure.UncertainAllocation || len(failure.CreatedNodes) != len(f.nodes)-1 || publication.ProcessID <= 0 {
 		t.Fatalf("missing allocation ledger publication=%+v failure=%+v", publication, failure)
 	}
-	for _, id := range failure.CreatedNodes {
-		if id == 7 || f.nodes[id] == nil {
-			t.Fatalf("unsafe known allocation %d", id)
+	known := append([]int64(nil), failure.CreatedNodes...)
+	actual := []int64{}
+	for id := range f.nodes {
+		if id != 7 {
+			actual = append(actual, id)
 		}
+	}
+	sort.Slice(known, func(i, j int) bool { return known[i] < known[j] })
+	sort.Slice(actual, func(i, j int) bool { return actual[i] < actual[j] })
+	if !reflect.DeepEqual(known, actual) {
+		t.Fatalf("known allocation IDs=%v actual fresh IDs=%v", known, actual)
 	}
 	if f.nodes[7]["content"] != "changed externally" {
 		t.Fatal("external change overwritten")
