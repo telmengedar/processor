@@ -13,9 +13,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  go-protocol:
+    name: Go protocol matrices
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      inventory_digest: ${{ steps.go.outputs.inventory_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Require python3
+        run: python3 --version
+
+      - name: Go unit tests
+        id: go
+        run: python3 .github/scripts/go-partition.py go-protocol
+
+      - name: Slow Go tests (>= 1 s)
+        if: always()
+        shell: bash
+        run: |
+          python3 .github/scripts/go-test-report.py "$RUNNER_TEMP/go-test.log" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+  go-rest:
+    name: Go remaining tests and UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      inventory_digest: ${{ steps.go.outputs.inventory_digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,21 +77,9 @@ jobs:
         shell: bash
         run: bash .github/scripts/ci-runner-probe.sh
 
-      - name: Serial predecessor and stalled target diagnostic
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        run: |
-          publicPattern=$(< .github/scripts/ci-prefix-pattern.txt)
-          go test -json -count=1 -timeout=45s -run "$publicPattern" ./internal/process \
-            2>&1 | tee "$RUNNER_TEMP/go-prefix.jsonl"
-
       - name: Go unit tests
-        shell: bash
-        run: >-
-          go test -json -count=1
-          -skip '^(TestSIGTERMDrainsAnInFlightRunInsteadOfDroppingIt|TestPositiveExperienceRejectsUncertainOrForeignEvidence)$'
-          ./... 2>&1 | tee "$RUNNER_TEMP/go-test.log"
+        id: go
+        run: python3 .github/scripts/go-partition.py go-rest
 
       - name: Slow Go tests (>= 1 s)
         if: always()
@@ -69,3 +90,24 @@ jobs:
 
       - name: UI JS tests
         run: node --test internal/server/ui/jstest/*.test.mjs
+
+  test:
+    name: test
+    needs: [go-protocol, go-rest]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Require successful exhaustive workers
+        env:
+          PROTOCOL_RESULT: ${{ needs.go-protocol.result }}
+          REST_RESULT: ${{ needs.go-rest.result }}
+          PROTOCOL_DIGEST: ${{ needs.go-protocol.outputs.inventory_digest }}
+          REST_DIGEST: ${{ needs.go-rest.outputs.inventory_digest }}
+        run: >-
+          python3 .github/scripts/go-partition.py aggregate
+          "$PROTOCOL_RESULT" "$REST_RESULT" "$PROTOCOL_DIGEST" "$REST_DIGEST"
