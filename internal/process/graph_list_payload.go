@@ -101,8 +101,6 @@ func materializeGraphListPayload(value any) any {
 	}
 }
 
-// retainedModelBytes applies the existing issued-origin and alias validation
-// while charging ordinary retained state and native null placeholders in full.
 func retainedModelBytes(value any) (int, error) {
 	return deterministicExportBytes(value)
 }
