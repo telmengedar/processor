@@ -10,10 +10,6 @@ import (
 	"testing"
 )
 
-type panicReader struct{}
-
-func (panicReader) Read([]byte) (int, error) { panic("private input admitted") }
-
 type fakeReadClient struct {
 	ramGraph
 	reads int
@@ -42,9 +38,42 @@ func testArgs(t *testing.T) []string {
 	return []string{"--phase", "before-customer", "--customer-ordinal", "1", "--memory-root-id", "7", "--process-id", "8", "--memory-root-sha256", process.Hash("root"), "--process-sha256", process.Hash("process"), "--code-sha256", process.Hash(s), "--deadline", "1m"}
 }
 func TestGuardBeforeInputOrConfig(t *testing.T) {
-	var output bytes.Buffer
-	if command(nil, panicReader{}, &output, func() error { return errors.New("synthetic sentinel") }, func() (readClient, error) { panic("configuration admitted") }) != 1 || strings.Contains(output.String(), "sentinel") {
-		t.Fatal("guard boundary")
+	// Both cases use otherwise valid options and input. The positive control
+	// proves that a removed guard cannot hide behind an unrelated refusal.
+	args := testArgs(t)
+	for _, protected := range []bool{false, true} {
+		name := "failed_protection"
+		if protected {
+			name = "successful_protection_control"
+		}
+		t.Run(name, func(t *testing.T) {
+			input := bytes.NewBufferString(`{"version":1,"customerId":1}`)
+			originalBytes := input.Len()
+			var output bytes.Buffer
+			guardCalls, dialCalls := 0, 0
+			g := &fakeReadClient{}
+			exit := command(args, input, &output, func() error {
+				guardCalls++
+				if !protected {
+					return errors.New("synthetic private guard sentinel")
+				}
+				return nil
+			}, func() (readClient, error) {
+				dialCalls++
+				return g, nil
+			})
+			if !protected {
+				const failure = "{\"complete\":false,\"hold\":true,\"failure\":\"dump_protection_unavailable\"}\n"
+				if guardCalls != 1 || dialCalls != 0 || input.Len() != originalBytes || g.reads != 0 || exit != 1 || output.String() != failure {
+					t.Fatalf("guard boundary: guardCalls=%d dialCalls=%d consumed=%d graphReads=%d exit=%d safeReceipt=%t", guardCalls, dialCalls, originalBytes-input.Len(), g.reads, exit, output.String() == failure)
+				}
+			} else if guardCalls != 1 || dialCalls != 1 || input.Len() != 0 || g.reads != 9 || exit != 0 || !strings.Contains(output.String(), `"complete":true`) {
+				t.Fatalf("valid consumer control: guardCalls=%d dialCalls=%d consumed=%d graphReads=%d exit=%d", guardCalls, dialCalls, originalBytes-input.Len(), g.reads, exit)
+			}
+			if strings.Contains(output.String(), "sentinel") {
+				t.Fatal("guard diagnostic leaked")
+			}
+		})
 	}
 }
 func TestStrictInputAndSentinels(t *testing.T) {
