@@ -242,6 +242,9 @@ func warnings(b process.Blueprint, catalogue Catalogue) []Finding {
 const referenceShift = 1 << 32
 
 func memoryTarget(tool, moved process.Tool, nodes []process.DraftNode) string {
+	if tool.GraphWrite != nil && moved.GraphWrite != nil && moved.GraphWrite.Root-tool.GraphWrite.Root == referenceShift {
+		return ", under " + nodes[tool.GraphWrite.Root-1].Symbol + " with declared node types"
+	}
 	if tool.Memory == nil {
 		return ""
 	}

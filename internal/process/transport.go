@@ -21,16 +21,17 @@ func (c *capability) MarshalJSON() ([]byte, error) { return json.Marshal(c.token
 type receiptHandle struct{ MemoryReceipt }
 
 type transportRuntime struct {
-	selected  *selectedCall
-	data      map[string]any
-	result    any
-	local     any
-	exception any
-	receipts  []*receiptHandle
-	fresh     []*receiptHandle
-	step      int64
-	visit     int
-	bound     int
+	graphUnresolved bool
+	selected        *selectedCall
+	data            map[string]any
+	result          any
+	local           any
+	exception       any
+	receipts        []*receiptHandle
+	fresh           []*receiptHandle
+	step            int64
+	visit           int
+	bound           int
 }
 
 func (r *transportRuntime) limit() int {
@@ -161,6 +162,8 @@ func copyTransport(value any, receipts *[]*receiptHandle) (any, error) {
 			return nil, failure("capability_revoked", "consumed tool capability cannot be forwarded")
 		}
 		return x, nil
+	case *graphApplyReceipt:
+		return x, nil
 	case *receiptHandle:
 		found := false
 		for _, r := range *receipts {
@@ -275,6 +278,9 @@ func v2Path(value any, path string) (any, error) {
 	for _, key := range strings.Split(path, ".") {
 		if !pathKey.MatchString(key) {
 			return nil, fmt.Errorf("invalid binding path")
+		}
+		if receipt, ok := value.(*graphApplyReceipt); ok {
+			value = jsonValue(receipt)
 		}
 		if receipt, ok := value.(*receiptHandle); ok {
 			value = jsonValue(receipt)

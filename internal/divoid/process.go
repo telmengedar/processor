@@ -3,15 +3,76 @@ package divoid
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/workflow"
 )
+
+// ErrScopedIdentityAmbiguous reports multiple nodes for one scoped key.
+var ErrScopedIdentityAmbiguous = errors.New("scoped identity is ambiguous")
+
+// ResolveScopedIdentity finds one literal key or key followed by “ — ” under root and type.
+func (c *Client) ResolveScopedIdentity(ctx context.Context, root int64, nodeType, key string) (loop.Anchor, bool, error) {
+	if root <= 0 || strings.TrimSpace(nodeType) == "" || !utf8.ValidString(nodeType) || strings.TrimSpace(key) == "" || !utf8.ValidString(key) || strings.ContainsAny(key, "%_\x00\r\n") || strings.Contains(key, " — ") {
+		return loop.Anchor{}, false, fmt.Errorf("invalid scoped identity")
+	}
+	pattern := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(key)
+	q := url.Values{"rootNodeId": {strconv.FormatInt(root, 10)}, "type": {nodeType}, "name": {pattern, pattern + " — %"}, "count": {"500"}, "fields": {nodeFields}, "sort": {"id"}}
+	var match loop.Anchor
+	seenIDs := map[int64]bool{}
+	cursor := 0
+	var expectedTotal *int
+	for {
+		var page struct {
+			Result   *[]row `json:"result"`
+			Total    *int   `json:"total"`
+			Continue *int   `json:"continue"`
+		}
+		if err := c.get(ctx, nodesPath, q, &page); err != nil {
+			return loop.Anchor{}, false, err
+		}
+		if page.Total != nil {
+			if *page.Total < 0 || expectedTotal != nil && *expectedTotal != *page.Total {
+				return loop.Anchor{}, false, fmt.Errorf("inconsistent scoped identity total")
+			}
+			expectedTotal = page.Total
+		}
+		if page.Result == nil {
+			return loop.Anchor{}, false, fmt.Errorf("incomplete scoped identity listing")
+		}
+		for _, node := range *page.Result {
+			if node.ID <= 0 || node.RootNodeID == nil || *node.RootNodeID != root || node.Type != nodeType || seenIDs[node.ID] {
+				return loop.Anchor{}, false, fmt.Errorf("invalid scoped identity listing row")
+			}
+			seenIDs[node.ID] = true
+			if node.Name != key && !strings.HasPrefix(node.Name, key+" — ") {
+				continue
+			}
+			if match.ID != 0 {
+				return loop.Anchor{}, false, ErrScopedIdentityAmbiguous
+			}
+			match = loop.Anchor{ID: node.ID, Type: node.Type, Name: node.Name, Content: node.Content, Substance: node.Substance, RootNodeID: root}
+		}
+		if page.Continue == nil {
+			if expectedTotal != nil && *expectedTotal != len(seenIDs) {
+				return loop.Anchor{}, false, fmt.Errorf("incomplete scoped identity listing")
+			}
+			return match, match.ID != 0, nil
+		}
+		if *page.Continue <= cursor || len(*page.Result) == 0 {
+			return loop.Anchor{}, false, fmt.Errorf("nonadvancing scoped identity continuation")
+		}
+		cursor = *page.Continue
+		q.Set("continue", strconv.Itoa(cursor))
+	}
+}
 
 func (c *Client) FindNodes(ctx context.Context, name, nodeType string) ([]loop.Anchor, error) {
 	q := url.Values{"name": {name}, "type": {nodeType}, "count": {"500"}, "fields": {nodeFields}}
@@ -45,25 +106,43 @@ func (c *Client) Links(ctx context.Context, id int64) ([]process.Edge, error) {
 	q := url.Values{"ids": {strconv.FormatInt(id, 10)}, "count": {"500"}}
 	edges := []process.Edge{}
 	seen := map[int]bool{}
+	cursor := 0
+	var expectedTotal *int
+	received := 0
 	for {
 		var page struct {
-			Result   []process.Edge `json:"result"`
-			Continue *int           `json:"continue"`
+			Result   *[]process.Edge `json:"result"`
+			Continue *int            `json:"continue"`
+			Total    *int            `json:"total"`
 		}
 		if err := c.get(ctx, nodesPath+"/links", q, &page); err != nil {
 			return nil, err
 		}
-		for _, edge := range page.Result {
+		if page.Total != nil {
+			if *page.Total < 0 || expectedTotal != nil && *expectedTotal != *page.Total {
+				return nil, fmt.Errorf("inconsistent link total")
+			}
+			expectedTotal = page.Total
+		}
+		if page.Result == nil {
+			return nil, fmt.Errorf("incomplete link listing")
+		}
+		received += len(*page.Result)
+		for _, edge := range *page.Result {
 			if edge.Source == id || edge.Target == id {
 				edges = append(edges, edge)
 			}
 		}
 		if page.Continue == nil {
+			if expectedTotal != nil && *expectedTotal != received {
+				return nil, fmt.Errorf("incomplete link listing")
+			}
 			return edges, nil
 		}
-		if seen[*page.Continue] {
+		if *page.Continue <= cursor || len(*page.Result) == 0 || seen[*page.Continue] {
 			return nil, fmt.Errorf("nonadvancing link continuation")
 		}
+		cursor = *page.Continue
 		seen[*page.Continue] = true
 		q.Set("continue", strconv.Itoa(*page.Continue))
 	}

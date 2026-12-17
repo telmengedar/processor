@@ -106,13 +106,14 @@ type Step struct {
 }
 
 type Tool struct {
-	Version     int           `json:"version"`
-	Name        string        `json:"name"`
-	Description string        `json:"description"`
-	Schema      Schema        `json:"schema"`
-	Builtin     string        `json:"builtin,omitempty"`
-	Python      string        `json:"python,omitempty"`
-	Memory      *MemoryTarget `json:"memory,omitempty"`
+	Version     int              `json:"version"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
+	Schema      Schema           `json:"schema"`
+	Builtin     string           `json:"builtin,omitempty"`
+	Python      string           `json:"python,omitempty"`
+	GraphWrite  *GraphWriteScope `json:"graphWrite,omitempty"`
+	Memory      *MemoryTarget    `json:"memory,omitempty"`
 }
 
 type Predicate struct {

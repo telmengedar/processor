@@ -488,6 +488,9 @@ func (e *Engine) arguments(ctx context.Context, decls map[string]Declaration, ar
 			continue
 		}
 		if decl.Type == "object" {
+			if _, issued := v.(*graphApplyReceipt); issued && allowBlankStrings {
+				continue
+			}
 			if _, ok := v.(map[string]any); !ok {
 				return failure("invalid_arguments", "expected object")
 			}

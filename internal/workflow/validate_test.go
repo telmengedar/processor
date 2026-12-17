@@ -240,7 +240,11 @@ func TestWarningsFollowTheCatalogueFlagsAndNeverBlock(t *testing.T) {
 		}
 		if tool.Effectful {
 			effectful := got.Warnings[len(got.Warnings)-1]
-			if !strings.Contains(effectful.Message, "under root anchored at anchor") {
+			expected := "under root anchored at anchor"
+			if tool.Name == "graphApply" {
+				expected = "under root with declared node types"
+			}
+			if !strings.Contains(effectful.Message, expected) {
 				t.Errorf("%s: the effectful warning does not name the memory target: %q", tool.Name, effectful.Message)
 			}
 		}

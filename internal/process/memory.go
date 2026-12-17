@@ -60,10 +60,14 @@ func exposedNodeIDs(value any) []int64 {
 }
 
 func (e *Engine) toolV2(ctx context.Context, tool Tool, args map[string]any, r *transportRuntime, exposed []int64) any {
+
 	if e.scope != nil && e.scope.operator.grounded && tool.Builtin == "select" {
 		if value, handled := e.scope.groundingDispatch(ctx, tool, args, r); handled {
 			return value
 		}
+	}
+	if tool.Builtin == "graphApply" {
+		return e.applyGraphTool(ctx, tool, args, r)
 	}
 	if tool.Builtin == "ask" {
 		if e.caller == nil || e.scope == nil {

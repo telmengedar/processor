@@ -154,6 +154,7 @@ func fieldShapes() FieldShapes {
 			{Field: "description", Shape: "text", Description: "What the tool does, as the model reads it."},
 			{Field: "schema", Shape: "json-schema", Description: "The JSON Schema of the arguments the tool takes."},
 			{Field: "builtin", Shape: "builtin-name", Description: "The native tool this tool runs."},
+			{Field: "graphWrite", Shape: "graph-write-target", Description: "Where graphApply writes: declared root and allowed node types."},
 			{Field: "memory", Shape: "memory-target", Description: "Where a memorize tool writes: root, anchor, node type and optional access."},
 		},
 	}

@@ -80,6 +80,9 @@ func resolveReferences(ctx context.Context, g Graph, s *Snapshot) ([]Edge, error
 				step.Prompt = node.Content
 				step.templateID = edge.Source
 			case "tool":
+				if s.Tools[edge.Source].Builtin == "graphApply" && step.Kind != "action" {
+					return nil, failure("invalid_definition", "graphApply is deterministic action only").at(id, "")
+				}
 				if node.Type != "process-tool" || step.Kind != "action" && step.Kind != "judgement" {
 					return nil, failure("invalid_definition", "wrong tool reference type").at(id, "")
 				}
@@ -102,6 +105,16 @@ func resolveReferences(ctx context.Context, g Graph, s *Snapshot) ([]Edge, error
 	}
 	for _, id := range inMemberOrder(s.Definition, s.Tools) {
 		tool := s.Tools[id]
+		if tool.Builtin == "graphApply" {
+			if tool.GraphWrite == nil || tool.GraphWrite.Validate() != nil {
+				return nil, failure("invalid_definition", "invalid graph write scope").at(id, "graphWrite")
+			}
+			if _, ok := s.Nodes[tool.GraphWrite.Root]; !ok {
+				return nil, failure("invalid_definition", "graph root not declared").at(id, "graphWrite")
+			}
+		} else if tool.GraphWrite != nil {
+			return nil, failure("invalid_definition", "graph placement on unrelated tool").at(id, "graphWrite")
+		}
 		if tool.Builtin == "memorize" {
 			m := tool.Memory
 			if m == nil || m.Root <= 0 || m.Anchor <= 0 || strings.TrimSpace(m.Type) == "" {

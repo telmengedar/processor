@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/telmengedar/processor/internal/loop"
@@ -54,6 +55,8 @@ const errorBodyBytes = 4096
 // Client is a client for one specific external system, not a generic
 // "graph" (#6836's naming rule).
 type Client struct {
+	applyMu    sync.Mutex
+	applyLocks map[int64]*sync.Mutex
 	baseURL    string
 	apiKey     string
 	httpClient *http.Client

@@ -239,6 +239,7 @@ var memberFieldDecisions = map[string]string{
 	"Step.Tool":                "member",
 	"ContextItem.Node":         "member",
 	"Tool.Version":             "literal",
+	"GraphWriteScope.Root":     "member",
 	"MemoryTarget.Root":        "member",
 	"MemoryTarget.Anchor":      "member",
 	"MemoryTarget.Access":      "literal",
@@ -357,6 +358,14 @@ func TestExportRewritesEveryMemberFieldTheDecisionsName(t *testing.T) {
 		t.Fatalf("memory target members were not rewritten: %v", memory)
 	}
 	covered["MemoryTarget.Root"], covered["MemoryTarget.Anchor"] = true, true
+	for _, body := range exported(graphApplyBlueprint()) {
+		if scope, ok := body["graphWrite"].(map[string]any); ok {
+			if !isRef(scope["root"]) {
+				t.Fatal("graph root not rewritten")
+			}
+			covered["GraphWriteScope.Root"] = true
+		}
+	}
 	for field, decision := range memberFieldDecisions {
 		if decision == "member" && !covered[field] {
 			t.Errorf("%s is decided as a member field but no test shows Export rewriting it", field)

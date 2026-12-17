@@ -130,6 +130,11 @@ func exportBody(node loop.Anchor, version int, symbols map[int64]string) (any, e
 	case "process-step":
 		err = exportStepRefs(object, symbols)
 	case "process-tool":
+		if scope, ok := object["graphWrite"].(map[string]any); ok {
+			if err = exportRef(scope, "root", symbols); err != nil {
+				return nil, err
+			}
+		}
 		if memory, ok := object["memory"].(map[string]any); ok {
 			for _, field := range []string{"root", "anchor"} {
 				if err = exportRef(memory, field, symbols); err != nil {
