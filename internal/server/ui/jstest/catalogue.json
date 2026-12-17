@@ -106,7 +106,8 @@
       "effectful": false,
       "forbidden": [
         "memory",
-        "graphWrite"
+        "graphWrite",
+        "graphRead"
       ],
       "name": "read_node",
       "needsCaller": false,
@@ -122,7 +123,8 @@
       "effectful": false,
       "forbidden": [
         "memory",
-        "graphWrite"
+        "graphWrite",
+        "graphRead"
       ],
       "name": "recall",
       "needsCaller": false,
@@ -138,7 +140,8 @@
       "effectful": false,
       "forbidden": [
         "memory",
-        "graphWrite"
+        "graphWrite",
+        "graphRead"
       ],
       "name": "select",
       "needsCaller": false,
@@ -154,7 +157,8 @@
       "effectful": false,
       "forbidden": [
         "memory",
-        "graphWrite"
+        "graphWrite",
+        "graphRead"
       ],
       "name": "execute_selected_tool",
       "needsCaller": false,
@@ -170,7 +174,8 @@
       "effectful": false,
       "forbidden": [
         "memory",
-        "graphWrite"
+        "graphWrite",
+        "graphRead"
       ],
       "name": "recall_bounded",
       "needsCaller": false,
@@ -181,10 +186,28 @@
       ]
     },
     {
+      "description": "Read complete scoped graph rows within an authored maximum.",
+      "effectful": false,
+      "forbidden": [
+        "memory",
+        "graphWrite"
+      ],
+      "name": "graphList",
+      "needsCaller": false,
+      "operatorOnly": false,
+      "required": [
+        "graphRead"
+      ],
+      "versions": [
+        2
+      ]
+    },
+    {
       "description": "Apply a scoped deterministic graph plan with confirmed readback.",
       "effectful": true,
       "forbidden": [
-        "memory"
+        "memory",
+        "graphRead"
       ],
       "name": "graphApply",
       "needsCaller": false,
@@ -200,7 +223,8 @@
       "description": "Write a memory node under the authored root and anchor.",
       "effectful": true,
       "forbidden": [
-        "graphWrite"
+        "graphWrite",
+        "graphRead"
       ],
       "name": "memorize",
       "needsCaller": false,
@@ -217,7 +241,8 @@
       "effectful": false,
       "forbidden": [
         "memory",
-        "graphWrite"
+        "graphWrite",
+        "graphRead"
       ],
       "name": "ask",
       "needsCaller": true,
@@ -245,7 +270,8 @@
       "effectful": false,
       "forbidden": [
         "memory",
-        "graphWrite"
+        "graphWrite",
+        "graphRead"
       ],
       "name": "find_process",
       "needsCaller": false,
@@ -260,7 +286,8 @@
       "effectful": false,
       "forbidden": [
         "memory",
-        "graphWrite"
+        "graphWrite",
+        "graphRead"
       ],
       "name": "publish_process",
       "needsCaller": false,
@@ -275,7 +302,8 @@
       "effectful": false,
       "forbidden": [
         "memory",
-        "graphWrite"
+        "graphWrite",
+        "graphRead"
       ],
       "name": "call_process",
       "needsCaller": false,
@@ -395,6 +423,11 @@
         "description": "The native tool this tool runs.",
         "field": "builtin",
         "shape": "builtin-name"
+      },
+      {
+        "description": "Where graphList reads: declared root and maximum row count.",
+        "field": "graphRead",
+        "shape": "graph-read-target"
       },
       {
         "description": "Where graphApply writes: declared root and allowed node types.",

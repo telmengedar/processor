@@ -80,8 +80,8 @@ func resolveReferences(ctx context.Context, g Graph, s *Snapshot) ([]Edge, error
 				step.Prompt = node.Content
 				step.templateID = edge.Source
 			case "tool":
-				if s.Tools[edge.Source].Builtin == "graphApply" && step.Kind != "action" {
-					return nil, failure("invalid_definition", "graphApply is deterministic action only").at(id, "")
+				if (s.Tools[edge.Source].Builtin == "graphApply" || s.Tools[edge.Source].Builtin == "graphList") && step.Kind != "action" {
+					return nil, failure("invalid_definition", s.Tools[edge.Source].Builtin+" is deterministic action only").at(id, "")
 				}
 				if node.Type != "process-tool" || step.Kind != "action" && step.Kind != "judgement" {
 					return nil, failure("invalid_definition", "wrong tool reference type").at(id, "")
@@ -105,6 +105,16 @@ func resolveReferences(ctx context.Context, g Graph, s *Snapshot) ([]Edge, error
 	}
 	for _, id := range inMemberOrder(s.Definition, s.Tools) {
 		tool := s.Tools[id]
+		if tool.Builtin == "graphList" {
+			if tool.GraphRead == nil || !tool.GraphRead.Validate() {
+				return nil, failure("invalid_definition", "invalid graph read scope").at(id, "graphRead")
+			}
+			if _, ok := s.Nodes[tool.GraphRead.Root]; !ok {
+				return nil, failure("invalid_definition", "graph read root not declared").at(id, "graphRead")
+			}
+		} else if tool.GraphRead != nil {
+			return nil, failure("invalid_definition", "graphRead on unrelated tool").at(id, "graphRead")
+		}
 		if tool.Builtin == "graphApply" {
 			if tool.GraphWrite == nil || tool.GraphWrite.Validate() != nil {
 				return nil, failure("invalid_definition", "invalid graph write scope").at(id, "graphWrite")

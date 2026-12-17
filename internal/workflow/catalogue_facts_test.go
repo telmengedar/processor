@@ -543,7 +543,7 @@ func jsonFieldNames(t reflect.Type) []string {
 func TestFieldShapesCoverExactlyTheFieldsTheLoaderReads(t *testing.T) {
 	t.Parallel()
 	shapes := workflow.NewCatalogue().FieldShapes
-	closed := []string{"locked", "step-kind", "binding-value", "binding-map", "context-list", "model-name", "thinking", "number", "retry-policy", "text", "json-schema", "builtin-name", "memory-target", "graph-write-target"}
+	closed := []string{"locked", "step-kind", "binding-value", "binding-map", "context-list", "model-name", "thinking", "number", "retry-policy", "text", "json-schema", "builtin-name", "memory-target", "graph-write-target", "graph-read-target"}
 	names := func(rows []workflow.FieldShape) []string {
 		out := []string{}
 		for _, row := range rows {
@@ -658,7 +658,9 @@ func TestFieldShapesMatchWhatTheLoaderAccepts(t *testing.T) {
 		return b
 	})
 	isMemory := func(r workflow.FieldShape) bool { return r.Field == "memory" }
-	check("tool", slices.DeleteFunc(slices.Clone(shapes.Tool), func(r workflow.FieldShape) bool { return isMemory(r) || r.Field == "graphWrite" }), tools, func(p shapeProbe, value any) process.Blueprint {
+	check("tool", slices.DeleteFunc(slices.Clone(shapes.Tool), func(r workflow.FieldShape) bool {
+		return isMemory(r) || r.Field == "graphWrite" || r.Field == "graphRead"
+	}), tools, func(p shapeProbe, value any) process.Blueprint {
 		b := toolBlueprint()
 		if value != nil {
 			b.Nodes[0].Body.(map[string]any)[p.field] = value

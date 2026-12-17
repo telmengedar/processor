@@ -106,6 +106,7 @@ type Step struct {
 }
 
 type Tool struct {
+	GraphRead   *GraphReadScope  `json:"graphRead,omitempty"`
 	Version     int              `json:"version"`
 	Name        string           `json:"name"`
 	Description string           `json:"description"`
