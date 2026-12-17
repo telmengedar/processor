@@ -3,6 +3,7 @@ package process_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/telmengedar/processor/internal/process"
@@ -80,5 +81,16 @@ func TestGraphApplyExecutionReturnsIssuedReport(t *testing.T) {
 				t.Fatalf("%s", raw)
 			}
 		})
+	}
+}
+
+func TestGraphApplyJudgementAdmissionDenied(t *testing.T) {
+	b := graphApplyBlueprint()
+	step := b.Nodes[2].Body.(process.Step)
+	step.Kind = "judgement"
+	b.Nodes[2].Body = step
+	err := process.Validate(context.Background(), b)
+	if err == nil || !strings.Contains(err.Error(), "deterministic action only") {
+		t.Fatalf("wrong refusal: %v", err)
 	}
 }

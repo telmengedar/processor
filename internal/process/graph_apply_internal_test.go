@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/telmengedar/processor/internal/loop"
@@ -113,5 +114,30 @@ func TestGraphApplyPlanConflictsBeforeWriter(t *testing.T) {
 	var p GraphPlan
 	if decode(`{"replaceEdges":[{"source":"a","context":"about"}]}`, &p) == nil {
 		t.Fatal("missing target silently cleared a relation")
+	}
+}
+
+func TestGraphApplyGeneratedPublicationNeedsAuthority(t *testing.T) {
+	operator, store, _ := operatorFixture(t, nil)
+	b := generatedFixtureBlueprint()
+	before := store.creates
+	b.Nodes = append(b.Nodes, DraftNode{Symbol: "writer", Type: "process-tool", Name: "writer", Body: Tool{Version: 2, Name: "writer", Description: "write", Builtin: "graphApply", Schema: unrestrictedObject(), GraphWrite: &GraphWriteScope{Root: 77, Types: []string{"fact"}}}})
+	_, _, err := operator.admit(context.Background(), b)
+	if err == nil || !strings.Contains(err.Error(), "authority") || store.creates != before {
+		t.Fatalf("%v creates=%d", err, store.creates-before)
+	}
+}
+
+func TestGraphApplyFailedDoesNotLatch(t *testing.T) {
+	g := &graphApplyFake{status: "FAILED"}
+	e := Engine{Graph: g}
+	r := &transportRuntime{}
+	tool := Tool{Builtin: "graphApply", GraphWrite: &GraphWriteScope{Root: 7, Types: []string{"fact"}}}
+	args := map[string]any{"plan": map[string]any{"nodes": []any{map[string]any{"ref": "a", "type": "fact", "key": "a", "name": "a"}}}}
+	e.toolV2(context.Background(), tool, args, r, nil)
+	g.status = "COMPLETED"
+	result := e.toolV2(context.Background(), tool, args, r, nil).(map[string]any)
+	if r.graphUnresolved || g.calls != 2 || result["ok"] != true {
+		t.Fatalf("%+v calls=%d", result, g.calls)
 	}
 }

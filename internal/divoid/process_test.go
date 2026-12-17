@@ -79,7 +79,7 @@ func TestScopedIdentityLookupRootTypeAndDelimiter(t *testing.T) {
 			calls := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				if r.Method != http.MethodGet || r.URL.Query().Get("rootNodeId") != "7" || r.URL.Query().Get("type") != "category" || r.URL.Query().Has("name") {
+				if r.Method != http.MethodGet || r.URL.Query().Get("rootNodeId") != "7" || r.URL.Query().Get("type") != "category" || len(r.URL.Query()["name"]) != 2 {
 					t.Errorf("unsafe query: %s %s", r.Method, r.URL)
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"result": []map[string]any{
@@ -186,7 +186,7 @@ func TestScopedIdentityLookupIsReadOnly(t *testing.T) {
 			calls := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				if r.Method != http.MethodGet || r.URL.Path != "/api/nodes" || len(r.URL.Query()["rootNodeId"]) != 1 || r.URL.Query().Get("rootNodeId") != "7" || r.URL.Query().Get("type") != "category&other=1" || r.URL.Query().Has("name") {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/nodes" || len(r.URL.Query()["rootNodeId"]) != 1 || r.URL.Query().Get("rootNodeId") != "7" || r.URL.Query().Get("type") != "category&other=1" || len(r.URL.Query()["name"]) != 2 {
 					t.Errorf("unexpected request %s %s", r.Method, r.URL)
 				}
 				_, _ = w.Write([]byte(`{"result":[],"total":0}`))

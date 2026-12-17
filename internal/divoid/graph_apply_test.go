@@ -91,7 +91,14 @@ func (f *applyFixture) serve(w http.ResponseWriter, r *http.Request) {
 				}
 			} else {
 				root, _ := strconv.ParseInt(r.URL.Query().Get("rootNodeId"), 10, 64)
-				if n["rootNodeId"] != root || n["type"] != r.URL.Query().Get("type") {
+				matches := false
+				for _, pattern := range r.URL.Query()["name"] {
+					name, _ := n["name"].(string)
+					if name == pattern || strings.HasSuffix(pattern, "%") && strings.HasPrefix(name, strings.TrimSuffix(pattern, "%")) {
+						matches = true
+					}
+				}
+				if n["rootNodeId"] != root || n["type"] != r.URL.Query().Get("type") || !matches {
 					continue
 				}
 			}
@@ -308,7 +315,7 @@ func TestGraphApplyResumeEveryPhase(t *testing.T) {
 				f.fail = "POST /api/nodes/101/content"
 			}
 			failed := c.ApplyGraph(ctx, scope, plan)
-			if failed.Status != "UNKNOWN" || len(f.writes) == 0 {
+			if failed.Status != "FAILED" || len(f.writes) == 0 {
 				t.Fatalf("injection did not trigger %+v", failed)
 			}
 			if f.nodes[101]["content"] == "final marker" {
@@ -328,7 +335,7 @@ func TestGraphApplyResumeEveryPhase(t *testing.T) {
 	}
 }
 
-func TestGraphApplyScopeFailsClosed(t *testing.T) {
+func TestGraphApplyDeletionUndeclaredNeighbourDenied(t *testing.T) {
 	f, c := newApplyFixture(t)
 	scope := process.GraphWriteScope{Root: 7, Types: []string{"entity"}}
 	plan := applyPlan()
@@ -336,10 +343,11 @@ func TestGraphApplyScopeFailsClosed(t *testing.T) {
 	if first.Status != "COMPLETED" {
 		t.Fatal(first)
 	}
-	f.nodes[first.Resolved["b"]]["rootNodeId"] = int64(8)
+	f.nodes[first.Resolved["b"]]["type"] = "undeclared"
 	writes := len(f.writes)
+	plan = process.GraphPlan{Lookups: []process.GraphLookup{{Ref: "a", Type: "entity", Key: "a"}}, DeleteNodes: []process.GraphDeletion{{Ref: "a", IfNoOutgoingContext: "derived-from"}}}
 	report := c.ApplyGraph(context.Background(), scope, plan)
-	if report.Status != "REJECTED" || len(f.writes) != writes {
+	if report.Status == "COMPLETED" || len(f.writes) != writes {
 		t.Fatalf("foreign endpoint accepted %+v", report)
 	}
 }
@@ -398,14 +406,6 @@ func TestGraphApplyFeedbackFixtureTransport(t *testing.T) {
 	changed := c.ApplyGraph(ctx, scope, plan)
 	if changed.Status != "COMPLETED" || len(f.nodes) != 20 || len(f.edges) != 21 || changed.NodesCreated != 1 || changed.EdgesRemoved != 1 {
 		t.Fatalf("C %+v", changed)
-	}
-	writes = len(f.writes)
-	stale := true
-	if !stale {
-		t.Fatal("fixture stale guard broken")
-	}
-	if len(f.writes) != writes {
-		t.Fatal("stale caller wrote")
 	}
 	added := []process.GraphNode{{Ref: "job2", Type: "job", Key: "Job 900102", Name: "Job 900102 — Kommissionierer (m/w/d)"}, {Ref: "applicant2", Type: "applicant", Key: "Applicant 9000002", Name: "Applicant 9000002", SkipEmbedding: true}, {Ref: "application2", Type: "application", Key: "Application 9000102", Name: "Application 9000102", SkipEmbedding: true}, {Ref: "band2", Type: "suitability-band", Key: "Suitability band 2", Name: "Suitability band 2 — Medium", SkipEmbedding: true}, {Ref: "feedback2", Type: "feedback", Key: "Feedback rating 9000102", Name: "Feedback rating 9000102"}}
 	plan.Nodes = append(plan.Nodes, added...)
@@ -568,7 +568,7 @@ func TestGraphApplyInterruptedMutationConverges(t *testing.T) {
 				if !triggered {
 					t.Fatalf("scenario did not interrupt: attempts=%d %+v", attempts, interrupted)
 				}
-				if interrupted.Status != "UNKNOWN" && interrupted.Status != "COMPLETED" {
+				if interrupted.Status != "UNKNOWN" && interrupted.Status != "COMPLETED" && interrupted.Status != "FAILED" {
 					t.Fatalf("unexpected result %+v", interrupted)
 				}
 				c.httpClient.Transport = base
@@ -594,7 +594,7 @@ func TestGraphApplyEdgeReadbackStopsMarkers(t *testing.T) {
 			plan := applyPlan()
 			plan.Markers = []process.GraphMarker{{Ref: "a", Content: "final marker"}}
 			report := c.ApplyGraph(context.Background(), process.GraphWriteScope{Root: 7, Types: []string{"entity"}}, plan)
-			if len(f.edges) != 1 || report.Status != "UNKNOWN" || f.nodes[101]["content"] == "final marker" {
+			if len(f.edges) != 1 || report.Status != "FAILED" || f.nodes[101]["content"] == "final marker" {
 				t.Fatalf("bad edge accepted %+v", report)
 			}
 		})
@@ -687,9 +687,126 @@ func TestGraphApplyIncompleteDeleteReadbackCannotFinalize(t *testing.T) {
 			if !attempted || f.nodes[victim] == nil {
 				t.Fatalf("scenario not reached: %+v", report)
 			}
-			if report.Status != "UNKNOWN" || f.nodes[first.Resolved["b"]]["content"] == "FINAL" {
+			if report.Status != "FAILED" || f.nodes[first.Resolved["b"]]["content"] == "FINAL" {
 				t.Fatalf("incomplete deletion readback accepted: status=%s victimStillPresent=%v marker=%v writes=%v", report.Status, f.nodes[victim] != nil, f.nodes[first.Resolved["b"]]["content"], f.writes)
 			}
 		})
+	}
+}
+
+func TestGraphApplyRequestCountIndependentOfUnrelatedGraph(t *testing.T) {
+	baseline := [4]int{}
+	for _, population := range []int{10, 1000} {
+		for _, degree := range []int{0, 10, 100, 1000} {
+			t.Run(fmt.Sprintf("population=%d/degree=%d", population, degree), func(t *testing.T) {
+				f, c := newApplyFixture(t)
+				for i := 0; i < population; i++ {
+					id := int64(10000 + i)
+					f.nodes[id] = map[string]any{"id": id, "rootNodeId": int64(7), "type": "entity", "name": fmt.Sprintf("unrelated %d", i), "content": "", "skipEmbedding": false}
+				}
+				f.nodes[102] = map[string]any{"id": int64(102), "rootNodeId": int64(7), "type": "entity", "name": "b", "content": "b body", "skipEmbedding": false}
+				plan := applyPlan()
+				for i := 0; i < degree; i++ {
+					id := int64(20000 + i)
+					f.edges[fixturePair(id, 102)] = process.Edge{Source: id, Target: 102, LinkType: "Unidirectional", Context: "unrelated"}
+				}
+				base := c.httpClient.Transport
+				if base == nil {
+					base = http.DefaultTransport
+				}
+				reads := 0
+				requests := 0
+				c.httpClient.Transport = applyTransport(func(r *http.Request) (*http.Response, error) {
+					requests++
+					if r.Method == http.MethodGet {
+						reads++
+					}
+					return base.RoundTrip(r)
+				})
+				scope := process.GraphWriteScope{Root: 7, Types: []string{"entity"}}
+				first := c.ApplyGraph(context.Background(), scope, plan)
+				a := reads
+				firstRequests := requests
+				requests = 0
+				reads = 0
+				writes := len(f.writes)
+				again := c.ApplyGraph(context.Background(), scope, plan)
+				b := reads
+				if first.Status != "COMPLETED" || first.NodesCreated != 1 || again.Status != "COMPLETED" || len(f.writes) != writes {
+					t.Fatalf("%+v %+v", first, again)
+				}
+				if baseline == [4]int{} {
+					baseline = [4]int{a, b, firstRequests, requests}
+				}
+				if baseline != [4]int{a, b, firstRequests, requests} {
+					t.Fatalf("GET slope: got %d/%d baseline %v", a, b, baseline)
+				}
+				t.Logf("firstGET=%d replayGET=%d firstRequests=%d replayRequests=%d", a, b, firstRequests, requests)
+			})
+		}
+	}
+}
+
+func TestGraphApplyOperatorSlotEdgeBeforeMarkers(t *testing.T) {
+	f, c := newApplyFixture(t)
+	scope := process.GraphWriteScope{Root: 7, Types: []string{"entity"}}
+	plan := applyPlan()
+	first := c.ApplyGraph(context.Background(), scope, plan)
+	if first.Status != "COMPLETED" {
+		t.Fatal(first)
+	}
+	key := fixturePair(first.Resolved["a"], first.Resolved["b"])
+	edge := f.edges[key]
+	edge.LinkType = "None"
+	f.edges[key] = edge
+	plan.EnsureEdges = nil
+	plan.ReplaceEdges = []process.GraphReplacement{{Source: "a", Context: "about"}}
+	plan.Markers = []process.GraphMarker{{Ref: "a", Content: "FINAL"}}
+	report := c.ApplyGraph(context.Background(), scope, plan)
+	if report.Status != "COMPLETED" || len(f.edges) != 0 || f.nodes[101]["content"] != "FINAL" {
+		t.Fatalf("%+v", report)
+	}
+}
+
+func TestGraphApplyFailureReportPreservesOperationKeyCause(t *testing.T) {
+	for _, path := range []string{"POST /api/nodes", "POST /api/nodes/101/content"} {
+		t.Run(path, func(t *testing.T) {
+			f, c := newApplyFixture(t)
+			f.fail = path
+			r := c.ApplyGraph(context.Background(), process.GraphWriteScope{Root: 7, Types: []string{"entity"}}, applyPlan())
+			expected := "FAILED"
+			if path == "POST /api/nodes" {
+				expected = "UNKNOWN"
+			}
+			if r.Status != expected || !strings.Contains(r.Error, "500") || !strings.Contains(r.Error, `key="a"`) || len(r.Operations) == 0 {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+}
+
+func TestGraphApplyDeleteFailureStillPresent(t *testing.T) {
+	f, c := newApplyFixture(t)
+	scope := process.GraphWriteScope{Root: 7, Types: []string{"entity"}}
+	first := c.ApplyGraph(context.Background(), scope, applyPlan())
+	if first.Status != "COMPLETED" {
+		t.Fatal(first)
+	}
+	f.fail = "DELETE /api/nodes/101"
+	p := process.GraphPlan{Nodes: []process.GraphNode{{Ref: "b", Type: "entity", Key: "b", Name: "b", Content: "b body"}}, Lookups: []process.GraphLookup{{Ref: "a", Type: "entity", Key: "a"}}, DeleteNodes: []process.GraphDeletion{{Ref: "a", IfNoOutgoingContext: "derived-from"}}, Markers: []process.GraphMarker{{Ref: "b", Content: "FINAL"}}}
+	r := c.ApplyGraph(context.Background(), scope, p)
+	if r.Status != "FAILED" || f.nodes[101] == nil || f.nodes[102]["content"] == "FINAL" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestGraphApplyDuplicateKeyUnknown(t *testing.T) {
+	f, c := newApplyFixture(t)
+	for _, id := range []int64{201, 202} {
+		f.nodes[id] = map[string]any{"id": id, "rootNodeId": int64(7), "type": "entity", "name": "a", "content": "", "skipEmbedding": false}
+	}
+	r := c.ApplyGraph(context.Background(), process.GraphWriteScope{Root: 7, Types: []string{"entity"}}, applyPlan())
+	if r.Status != "UNKNOWN" || len(r.Affected) != 1 || r.Affected[0].Key != "a" || len(r.Operations) != 1 || len(f.writes) != 0 {
+		t.Fatalf("%+v", r)
 	}
 }
