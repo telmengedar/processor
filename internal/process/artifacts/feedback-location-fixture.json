@@ -1,0 +1,23 @@
+{
+  "referenceVersion": "fixture-v1",
+  "areas": [
+    {
+      "id": "augsburg",
+      "latitude": 48.3705,
+      "longitude": 10.8978,
+      "radiusKm": 30
+    },
+    {
+      "id": "koeln",
+      "latitude": 50.9375,
+      "longitude": 6.9603,
+      "radiusKm": 30
+    }
+  ],
+  "stateAliases": {
+    "by": "bayern",
+    "bayern": "bayern",
+    "north rhine-westphalia": "nordrhein-westfalen",
+    "nordrhein-westfalen": "nordrhein-westfalen"
+  }
+}

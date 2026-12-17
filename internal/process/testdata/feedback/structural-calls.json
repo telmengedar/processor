@@ -1,0 +1,597 @@
+[
+  {
+    "call": "A",
+    "snapshot": {
+      "snapshotAt": "2026-12-17T10:00:00Z",
+      "application": {
+        "applicationId": 9000101,
+        "created": "2026-12-10T08:15:00Z",
+        "suitabilityBand": {
+          "value": 3,
+          "label": "High"
+        },
+        "status": {
+          "value": 2,
+          "label": "Rejected"
+        }
+      },
+      "applicant": {
+        "applicantId": 9000001
+      },
+      "customer": {
+        "customerId": 90001,
+        "name": "Beispiel Personal GmbH"
+      },
+      "campaign": {
+        "campaignId": 90011,
+        "name": "Lager Süd"
+      },
+      "job": {
+        "jobId": 900101,
+        "title": "Lagermitarbeiter Staplerfahrer (m/w/d)",
+        "language": "de",
+        "mgoCategory": {
+          "value": 17,
+          "label": "SupplyChain / Logistics"
+        },
+        "seniority": {
+          "value": 1,
+          "label": "Junior"
+        },
+        "expertise": 1,
+        "country": "DE",
+        "state": "Bayern",
+        "city": "Gersthofen",
+        "postalCode": "86368",
+        "latitude": 48.424,
+        "longitude": 10.873,
+        "targetProfile": {
+          "required": {
+            "experience": [
+              {
+                "name": "Lagerlogistik",
+                "level": "1 Jahr"
+              }
+            ],
+            "certificates": [
+              "Staplerschein"
+            ]
+          },
+          "beneficial": {
+            "tasks": [
+              "Schichtarbeit"
+            ],
+            "skills": [
+              "Scannerbedienung"
+            ]
+          }
+        }
+      },
+      "feedback": {
+        "rating": "ThumbsDown",
+        "comment": "Kein Staplerschein vorhanden, den brauchen wir bei allen Lagerjobs zwingend. Außerdem ist die Anfahrt zu weit, mehr als 30 km klappt im Schichtbetrieb nicht.",
+        "commentSource": "Manual"
+      }
+    },
+    "extracted": {
+      "rating": {
+        "facts": [
+          {
+            "statement": "Beispiel Personal GmbH verlangt für alle Lagerjobs zwingend einen gültigen Staplerschein.",
+            "polarity": "demand",
+            "scope": "customer",
+            "category": "certificates",
+            "topic": "Staplerschein"
+          },
+          {
+            "statement": "Für den Job „Lagermitarbeiter Staplerfahrer (m/w/d)\" bei Beispiel Personal GmbH darf die Anfahrt höchstens 30 km betragen, weil im Schichtbetrieb gearbeitet wird.",
+            "polarity": "demand",
+            "scope": "job",
+            "category": "location",
+            "topic": "Pendeldistanz"
+          }
+        ]
+      }
+    },
+    "nodes": 19,
+    "edges": 21,
+    "modelCalls": 1
+  },
+  {
+    "call": "B",
+    "snapshot": {
+      "snapshotAt": "2026-12-17T10:00:00Z",
+      "application": {
+        "applicationId": 9000101,
+        "created": "2026-12-10T08:15:00Z",
+        "suitabilityBand": {
+          "value": 3,
+          "label": "High"
+        },
+        "status": {
+          "value": 2,
+          "label": "Rejected"
+        }
+      },
+      "applicant": {
+        "applicantId": 9000001
+      },
+      "customer": {
+        "customerId": 90001,
+        "name": "Beispiel Personal GmbH"
+      },
+      "campaign": {
+        "campaignId": 90011,
+        "name": "Lager Süd"
+      },
+      "job": {
+        "jobId": 900101,
+        "title": "Lagermitarbeiter Staplerfahrer (m/w/d)",
+        "language": "de",
+        "mgoCategory": {
+          "value": 17,
+          "label": "SupplyChain / Logistics"
+        },
+        "seniority": {
+          "value": 1,
+          "label": "Junior"
+        },
+        "expertise": 1,
+        "country": "DE",
+        "state": "Bayern",
+        "city": "Gersthofen",
+        "postalCode": "86368",
+        "latitude": 48.424,
+        "longitude": 10.873,
+        "targetProfile": {
+          "required": {
+            "experience": [
+              {
+                "name": "Lagerlogistik",
+                "level": "1 Jahr"
+              }
+            ],
+            "certificates": [
+              "Staplerschein"
+            ]
+          },
+          "beneficial": {
+            "tasks": [
+              "Schichtarbeit"
+            ],
+            "skills": [
+              "Scannerbedienung"
+            ]
+          }
+        }
+      },
+      "feedback": {
+        "rating": "ThumbsDown",
+        "comment": "Kein Staplerschein vorhanden, den brauchen wir bei allen Lagerjobs zwingend. Außerdem ist die Anfahrt zu weit, mehr als 30 km klappt im Schichtbetrieb nicht.",
+        "commentSource": "Manual"
+      }
+    },
+    "extracted": {},
+    "nodes": 19,
+    "edges": 21,
+    "modelCalls": 0
+  },
+  {
+    "call": "C",
+    "snapshot": {
+      "snapshotAt": "2026-12-18T09:00:00Z",
+      "application": {
+        "applicationId": 9000101,
+        "created": "2026-12-10T08:15:00Z",
+        "suitabilityBand": {
+          "value": 3,
+          "label": "High"
+        },
+        "status": {
+          "value": 4,
+          "label": "Interview"
+        }
+      },
+      "applicant": {
+        "applicantId": 9000001
+      },
+      "customer": {
+        "customerId": 90001,
+        "name": "Beispiel Personal GmbH"
+      },
+      "campaign": {
+        "campaignId": 90011,
+        "name": "Lager Süd"
+      },
+      "job": {
+        "jobId": 900101,
+        "title": "Lagermitarbeiter Staplerfahrer (m/w/d)",
+        "language": "de",
+        "mgoCategory": {
+          "value": 17,
+          "label": "SupplyChain / Logistics"
+        },
+        "seniority": {
+          "value": 1,
+          "label": "Junior"
+        },
+        "expertise": 1,
+        "country": "DE",
+        "state": "Bayern",
+        "city": "Gersthofen",
+        "postalCode": "86368",
+        "latitude": 48.424,
+        "longitude": 10.873,
+        "targetProfile": {
+          "required": {
+            "experience": [
+              {
+                "name": "Lagerlogistik",
+                "level": "1 Jahr"
+              }
+            ],
+            "certificates": [
+              "Staplerschein"
+            ]
+          },
+          "beneficial": {
+            "tasks": [
+              "Schichtarbeit"
+            ],
+            "skills": [
+              "Scannerbedienung"
+            ]
+          }
+        }
+      },
+      "feedback": {
+        "rating": "ThumbsDown",
+        "comment": "Kein Staplerschein vorhanden, den brauchen wir bei allen Lagerjobs zwingend. Außerdem ist die Anfahrt zu weit, mehr als 30 km klappt im Schichtbetrieb nicht.",
+        "commentSource": "Manual"
+      }
+    },
+    "extracted": {},
+    "nodes": 20,
+    "edges": 21,
+    "modelCalls": 0
+  },
+  {
+    "call": "C-prime",
+    "snapshot": {
+      "snapshotAt": "2026-12-17T10:00:00Z",
+      "application": {
+        "applicationId": 9000101,
+        "created": "2026-12-10T08:15:00Z",
+        "suitabilityBand": {
+          "value": 3,
+          "label": "High"
+        },
+        "status": {
+          "value": 2,
+          "label": "Rejected"
+        }
+      },
+      "applicant": {
+        "applicantId": 9000001
+      },
+      "customer": {
+        "customerId": 90001,
+        "name": "Beispiel Personal GmbH"
+      },
+      "campaign": {
+        "campaignId": 90011,
+        "name": "Lager Süd"
+      },
+      "job": {
+        "jobId": 900101,
+        "title": "Lagermitarbeiter Staplerfahrer (m/w/d)",
+        "language": "de",
+        "mgoCategory": {
+          "value": 17,
+          "label": "SupplyChain / Logistics"
+        },
+        "seniority": {
+          "value": 1,
+          "label": "Junior"
+        },
+        "expertise": 1,
+        "country": "DE",
+        "state": "Bayern",
+        "city": "Gersthofen",
+        "postalCode": "86368",
+        "latitude": 48.424,
+        "longitude": 10.873,
+        "targetProfile": {
+          "required": {
+            "experience": [
+              {
+                "name": "Lagerlogistik",
+                "level": "1 Jahr"
+              }
+            ],
+            "certificates": [
+              "Staplerschein"
+            ]
+          },
+          "beneficial": {
+            "tasks": [
+              "Schichtarbeit"
+            ],
+            "skills": [
+              "Scannerbedienung"
+            ]
+          }
+        }
+      },
+      "feedback": {
+        "rating": "ThumbsDown",
+        "comment": "Kein Staplerschein vorhanden, den brauchen wir bei allen Lagerjobs zwingend. Außerdem ist die Anfahrt zu weit, mehr als 30 km klappt im Schichtbetrieb nicht.",
+        "commentSource": "Manual"
+      }
+    },
+    "extracted": {},
+    "nodes": 20,
+    "edges": 21,
+    "modelCalls": 0
+  },
+  {
+    "call": "D",
+    "snapshot": {
+      "snapshotAt": "2026-12-18T10:00:00Z",
+      "application": {
+        "applicationId": 9000102,
+        "created": "2026-12-12T09:00:00Z",
+        "suitabilityBand": {
+          "value": 2,
+          "label": "Medium"
+        },
+        "status": {
+          "value": 2,
+          "label": "Rejected"
+        }
+      },
+      "applicant": {
+        "applicantId": 9000002
+      },
+      "customer": {
+        "customerId": 90001,
+        "name": "Beispiel Personal GmbH"
+      },
+      "campaign": {
+        "campaignId": 90011,
+        "name": "Lager Süd"
+      },
+      "job": {
+        "jobId": 900102,
+        "title": "Kommissionierer (m/w/d)",
+        "language": "de",
+        "mgoCategory": {
+          "value": 17,
+          "label": "SupplyChain / Logistics"
+        },
+        "seniority": {
+          "value": 0,
+          "label": "Unknown"
+        },
+        "expertise": 1,
+        "country": "DE",
+        "state": "Bayern",
+        "city": "Gersthofen",
+        "postalCode": "86368",
+        "latitude": 48.424,
+        "longitude": 10.873,
+        "targetProfile": {
+          "required": {
+            "experience": [
+              {
+                "name": "Lagerlogistik",
+                "level": "1 Jahr"
+              }
+            ],
+            "certificates": [
+              "Staplerschein"
+            ]
+          },
+          "beneficial": {
+            "tasks": [
+              "Schichtarbeit"
+            ],
+            "skills": [
+              "Scannerbedienung"
+            ]
+          }
+        }
+      },
+      "feedback": {
+        "rating": "ThumbsDown",
+        "comment": "Auch hier fehlt der Staplerschein.",
+        "commentSource": "Manual"
+      }
+    },
+    "extracted": {
+      "rating": {
+        "facts": [
+          {
+            "statement": "Beispiel Personal GmbH verlangt für alle Lagerjobs zwingend einen gültigen Staplerschein.",
+            "polarity": "demand",
+            "scope": "customer",
+            "category": "certificates",
+            "topic": "Staplerschein"
+          }
+        ]
+      }
+    },
+    "nodes": 25,
+    "edges": 32,
+    "modelCalls": 1
+  },
+  {
+    "call": "F1",
+    "snapshot": {
+      "snapshotAt": "2026-12-18T10:00:00Z",
+      "application": {
+        "applicationId": 9000103,
+        "created": "2026-12-13T09:00:00Z",
+        "suitabilityBand": {
+          "value": 2,
+          "label": "Medium"
+        },
+        "status": {
+          "value": 2,
+          "label": "Rejected"
+        }
+      },
+      "applicant": {
+        "applicantId": 9000003
+      },
+      "customer": {
+        "customerId": 90001,
+        "name": "Beispiel Personal GmbH"
+      },
+      "campaign": {
+        "campaignId": 90011,
+        "name": "Lager Süd"
+      },
+      "job": {
+        "jobId": 900102,
+        "title": "Kommissionierer (m/w/d)",
+        "language": "de",
+        "mgoCategory": {
+          "value": 17,
+          "label": "SupplyChain / Logistics"
+        },
+        "seniority": {
+          "value": 0,
+          "label": "Unknown"
+        },
+        "expertise": 1,
+        "country": "DE",
+        "state": "Bayern",
+        "city": "Gersthofen",
+        "postalCode": "86368",
+        "latitude": 48.424,
+        "longitude": 10.873,
+        "targetProfile": {
+          "required": {
+            "experience": [
+              {
+                "name": "Lagerlogistik",
+                "level": "1 Jahr"
+              }
+            ],
+            "certificates": [
+              "Staplerschein"
+            ]
+          },
+          "beneficial": {
+            "tasks": [
+              "Schichtarbeit"
+            ],
+            "skills": [
+              "Scannerbedienung"
+            ]
+          }
+        }
+      },
+      "feedback": {
+        "rating": "ThumbsDown",
+        "comment": "Bewerber war nicht schichtbereit, das ist für diesen Job Pflicht.",
+        "commentSource": "Manual"
+      }
+    },
+    "extracted": {
+      "rating": {
+        "facts": [
+          {
+            "statement": "Für den Job „Kommissionierer (m/w/d)\" bei Beispiel Personal GmbH ist Schichtbereitschaft Pflicht.",
+            "polarity": "demand",
+            "scope": "job",
+            "category": "tasks",
+            "topic": "Schichtbereitschaft"
+          }
+        ]
+      }
+    },
+    "nodes": 31,
+    "edges": 42,
+    "modelCalls": 1
+  },
+  {
+    "call": "F2",
+    "snapshot": {
+      "snapshotAt": "2026-12-18T11:00:00Z",
+      "application": {
+        "applicationId": 9000104,
+        "created": "2026-12-14T09:00:00Z",
+        "suitabilityBand": {
+          "value": 1,
+          "label": "Low"
+        },
+        "status": {
+          "value": 2,
+          "label": "Rejected"
+        }
+      },
+      "applicant": {
+        "applicantId": 9000004
+      },
+      "customer": {
+        "customerId": 90001,
+        "name": "Beispiel Personal GmbH"
+      },
+      "campaign": {
+        "campaignId": 90012,
+        "name": "Produktion West"
+      },
+      "job": {
+        "jobId": 900103,
+        "title": "Produktionshelfer (m/w/d)",
+        "language": "de",
+        "mgoCategory": {
+          "value": 16,
+          "label": "Manufacturing / Production"
+        },
+        "seniority": {
+          "value": 1,
+          "label": "Junior"
+        },
+        "expertise": 2,
+        "country": "DE",
+        "state": "Nordrhein-Westfalen",
+        "city": "Köln",
+        "postalCode": "50667",
+        "latitude": 50.9375,
+        "longitude": 6.9603,
+        "targetProfile": {
+          "required": {
+            "languages": [
+              "Deutsch B1"
+            ]
+          },
+          "beneficial": {}
+        }
+      },
+      "feedback": {
+        "rating": "ThumbsDown",
+        "comment": "Für die Produktion brauchen wir Deutschkenntnisse auf B1-Niveau.",
+        "commentSource": "Manual"
+      }
+    },
+    "extracted": {
+      "rating": {
+        "facts": [
+          {
+            "statement": "Für den Job „Produktionshelfer (m/w/d)\" bei Beispiel Personal GmbH sind Deutschkenntnisse auf B1-Niveau Pflicht.",
+            "polarity": "demand",
+            "scope": "job",
+            "category": "languages",
+            "topic": "Deutschkenntnisse"
+          }
+        ]
+      }
+    },
+    "nodes": 43,
+    "edges": 59,
+    "modelCalls": 1
+  }
+]

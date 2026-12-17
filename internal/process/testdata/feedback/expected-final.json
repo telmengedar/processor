@@ -1,0 +1,402 @@
+{
+  "names": [
+    "Applicant 9000001",
+    "Applicant 9000002",
+    "Applicant 9000003",
+    "Applicant 9000004",
+    "Application 9000101",
+    "Application 9000102",
+    "Application 9000103",
+    "Application 9000104",
+    "Campaign 90011 — Lager Süd",
+    "Campaign 90012 — Produktion West",
+    "Criterion category certificates",
+    "Criterion category languages",
+    "Criterion category location",
+    "Criterion category tasks",
+    "Customer 90001 — Beispiel Personal GmbH",
+    "Fact Customer 90001 | demand | certificates: staplerschein",
+    "Fact Job 900101 | demand | location: pendeldistanz",
+    "Fact Job 900102 | demand | tasks: schichtbereitschaft",
+    "Fact Job 900103 | demand | languages: deutschkenntnisse",
+    "Feedback rating 9000101",
+    "Feedback rating 9000102",
+    "Feedback rating 9000103",
+    "Feedback rating 9000104",
+    "Job 900101 — Lagermitarbeiter Staplerfahrer (m/w/d)",
+    "Job 900102 — Kommissionierer (m/w/d)",
+    "Job 900103 — Produktionshelfer (m/w/d)",
+    "Job category 16 — Manufacturing / Production",
+    "Job category 17 — SupplyChain / Logistics",
+    "Location de / bayern / gersthofen — Gersthofen (Bayern)",
+    "Location de / nordrhein-westfalen / köln — Köln (Nordrhein-Westfalen)",
+    "Outcome 2 — Rejected",
+    "Outcome 4 — Interview",
+    "Region de / bayern — Bayern",
+    "Region de / nordrhein-westfalen — Nordrhein-Westfalen",
+    "Seniority 1 — Junior",
+    "Suitability band 1 — Low",
+    "Suitability band 2 — Medium",
+    "Suitability band 3 — High",
+    "Topic certificates: staplerschein",
+    "Topic languages: deutschkenntnisse",
+    "Topic location: pendeldistanz",
+    "Topic tasks: schichtbereitschaft"
+  ],
+  "edges": [
+    {
+      "source": "Job 900101",
+      "context": "belongs-to",
+      "target": "Customer 90001",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Campaign 90011",
+      "context": "belongs-to",
+      "target": "Customer 90001",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Campaign 90011",
+      "context": "targets",
+      "target": "Job 900101",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Job 900101",
+      "context": "in-category",
+      "target": "Job category 17",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Job 900101",
+      "context": "at-seniority",
+      "target": "Seniority 1",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Job 900101",
+      "context": "located-in",
+      "target": "Location de / bayern / gersthofen",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Location de / bayern / gersthofen",
+      "context": "located-in",
+      "target": "Region de / bayern",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000101",
+      "context": "applies-to",
+      "target": "Job 900101",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000101",
+      "context": "submitted-by",
+      "target": "Applicant 9000001",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000101",
+      "context": "sent-via",
+      "target": "Campaign 90011",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000101",
+      "context": "screened-as",
+      "target": "Suitability band 3",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Feedback rating 9000101",
+      "context": "about",
+      "target": "Application 9000101",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Customer 90001 | demand | certificates: staplerschein",
+      "context": "derived-from",
+      "target": "Feedback rating 9000101",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Customer 90001 | demand | certificates: staplerschein",
+      "context": "applies-to",
+      "target": "Customer 90001",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Customer 90001 | demand | certificates: staplerschein",
+      "context": "concerns",
+      "target": "Topic certificates: staplerschein",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Topic certificates: staplerschein",
+      "context": "belongs-to",
+      "target": "Criterion category certificates",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Job 900101 | demand | location: pendeldistanz",
+      "context": "derived-from",
+      "target": "Feedback rating 9000101",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Job 900101 | demand | location: pendeldistanz",
+      "context": "applies-to",
+      "target": "Job 900101",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Job 900101 | demand | location: pendeldistanz",
+      "context": "concerns",
+      "target": "Topic location: pendeldistanz",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Topic location: pendeldistanz",
+      "context": "belongs-to",
+      "target": "Criterion category location",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000101",
+      "context": "reached",
+      "target": "Outcome 4",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Job 900102",
+      "context": "belongs-to",
+      "target": "Customer 90001",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Job 900102",
+      "context": "in-category",
+      "target": "Job category 17",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Job 900102",
+      "context": "located-in",
+      "target": "Location de / bayern / gersthofen",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Campaign 90011",
+      "context": "targets",
+      "target": "Job 900102",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000102",
+      "context": "applies-to",
+      "target": "Job 900102",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000102",
+      "context": "submitted-by",
+      "target": "Applicant 9000002",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000102",
+      "context": "sent-via",
+      "target": "Campaign 90011",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000102",
+      "context": "screened-as",
+      "target": "Suitability band 2",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000102",
+      "context": "reached",
+      "target": "Outcome 2",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Feedback rating 9000102",
+      "context": "about",
+      "target": "Application 9000102",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000103",
+      "context": "applies-to",
+      "target": "Job 900102",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000103",
+      "context": "submitted-by",
+      "target": "Applicant 9000003",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000103",
+      "context": "sent-via",
+      "target": "Campaign 90011",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000103",
+      "context": "screened-as",
+      "target": "Suitability band 2",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000103",
+      "context": "reached",
+      "target": "Outcome 2",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Feedback rating 9000103",
+      "context": "about",
+      "target": "Application 9000103",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000104",
+      "context": "applies-to",
+      "target": "Job 900103",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000104",
+      "context": "submitted-by",
+      "target": "Applicant 9000004",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000104",
+      "context": "sent-via",
+      "target": "Campaign 90012",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000104",
+      "context": "screened-as",
+      "target": "Suitability band 1",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Application 9000104",
+      "context": "reached",
+      "target": "Outcome 2",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Feedback rating 9000104",
+      "context": "about",
+      "target": "Application 9000104",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Customer 90001 | demand | certificates: staplerschein",
+      "context": "derived-from",
+      "target": "Feedback rating 9000102",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Job 900103",
+      "context": "belongs-to",
+      "target": "Customer 90001",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Campaign 90012",
+      "context": "belongs-to",
+      "target": "Customer 90001",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Campaign 90012",
+      "context": "targets",
+      "target": "Job 900103",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Job 900103",
+      "context": "in-category",
+      "target": "Job category 16",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Job 900103",
+      "context": "at-seniority",
+      "target": "Seniority 1",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Job 900103",
+      "context": "located-in",
+      "target": "Location de / nordrhein-westfalen / köln",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Location de / nordrhein-westfalen / köln",
+      "context": "located-in",
+      "target": "Region de / nordrhein-westfalen",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Job 900102 | demand | tasks: schichtbereitschaft",
+      "context": "derived-from",
+      "target": "Feedback rating 9000103",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Job 900102 | demand | tasks: schichtbereitschaft",
+      "context": "applies-to",
+      "target": "Job 900102",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Job 900102 | demand | tasks: schichtbereitschaft",
+      "context": "concerns",
+      "target": "Topic tasks: schichtbereitschaft",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Topic tasks: schichtbereitschaft",
+      "context": "belongs-to",
+      "target": "Criterion category tasks",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Job 900103 | demand | languages: deutschkenntnisse",
+      "context": "derived-from",
+      "target": "Feedback rating 9000104",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Job 900103 | demand | languages: deutschkenntnisse",
+      "context": "applies-to",
+      "target": "Job 900103",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Fact Job 900103 | demand | languages: deutschkenntnisse",
+      "context": "concerns",
+      "target": "Topic languages: deutschkenntnisse",
+      "linkType": "Unidirectional"
+    },
+    {
+      "source": "Topic languages: deutschkenntnisse",
+      "context": "belongs-to",
+      "target": "Criterion category languages",
+      "linkType": "Unidirectional"
+    }
+  ]
+}
