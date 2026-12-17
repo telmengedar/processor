@@ -41,6 +41,10 @@ func main() {
 }
 
 func run(args []string, input io.Reader, output, diagnostic io.Writer, dial connect) int {
+	return runWithGuard(args, input, output, diagnostic, dial, protectPrivateProcess)
+}
+
+func runWithGuard(args []string, input io.Reader, output, diagnostic io.Writer, dial connect, guard func() error) int {
 	r := receipt{Stage: "input", CreatedNodes: []int64{}}
 	emit := func(cause string) int {
 		r.Cause = cause
@@ -51,6 +55,10 @@ func run(args []string, input io.Reader, output, diagnostic io.Writer, dial conn
 			return 1
 		}
 		return 0
+	}
+	if guard() != nil {
+		r.Stage = "startup"
+		return emit("dump_protection_unavailable")
 	}
 	f := flag.NewFlagSet("feedback-publish", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
