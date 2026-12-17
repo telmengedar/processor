@@ -233,7 +233,11 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					rendered, _ := json.Marshal(map[string]any{"messages": messages, "tools": tools, "thinking": step.Thinking})
 					transportSize := 0
 					if transport != nil {
-						transportSize = transportBytes(transport.data)
+						transportSize, err = retainedModelBytes(transport.data)
+						if err != nil {
+							err = failure("context_bound", err.Error())
+							break
+						}
 					}
 					if len(rendered)+transportSize > MaxContextBytes {
 						err = failure("context_bound", "task rendered context and tool schemas exceed byte bound")
