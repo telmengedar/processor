@@ -178,6 +178,9 @@ func (m *countedModel) SelectModel(_ context.Context, id string) (completion.Mod
 func execute(ctx context.Context, o options, request process.Request, graph nativeGraph, model completion.Model, limits boot.LimitsConfig) receipt {
 	started := time.Now()
 	r := receipt{HelperBuild: build, ProcessID: o.processID, ProcessSHA256: o.processHash, MemoryRootID: o.rootID, NativeStatus: "failed", NativeErrorCode: "pin_refused", Outcome: "failed", Hold: true, Model: approvedModel, ModelSource: "configured", Thinking: "medium"}
+	if !validDomainBinding(o, compiledDomainBindings) {
+		return r
+	}
 	ctx, cancel := context.WithTimeout(ctx, o.deadline)
 	defer cancel()
 	g := &pinnedGraph{nativeGraph: graph, o: o}
@@ -221,6 +224,11 @@ func execute(ctx context.Context, o options, request process.Request, graph nati
 	r.EdgesUpdated = g.edgesUpdated
 	r.EdgesRemoved = g.edgesRemoved
 	r.Affected = g.affected
+	if o.domainProfile != "" {
+		var hold bool
+		r.Domain, r.DomainMeasurementsAvailable, hold = projectDomain(o.domainProfile, response.Output)
+		r.Hold = r.Hold || hold
+	}
 	r.ReceiptStatuses = g.statuses
 	for id := range g.resolved {
 		if len(r.ResolvedIDs) < 256 {

@@ -1,0 +1,49 @@
+package main
+
+import (
+	"crypto/sha256"
+	_ "embed"
+	"fmt"
+)
+
+//go:embed domain.go
+var domainSource []byte
+
+//go:embed domain_counters.go
+var domainCountersSource []byte
+
+type domainBinding struct {
+	processID   int64
+	processHash string
+	rootID      int64
+	rootHash    string
+	profile     string
+}
+
+var compiledDomainBindings = []domainBinding{}
+
+func domainSchemaHash() string {
+	h := sha256.New()
+	h.Write([]byte("processor-private-domain-schema/v1\n"))
+	h.Write(domainSource)
+	h.Write([]byte{0})
+	h.Write(domainCountersSource)
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+func validDomainBinding(o options, bindings []domainBinding) bool {
+	if o.domainProfile == "" && o.domainSchema == "" {
+		return true
+	}
+	if o.domainProfile == "" || o.domainSchema != domainSchemaHash() {
+		return false
+	}
+	if _, ok := domainEnum(o.domainProfile, "setup-v1", "ingest-v1", "consolidation-v1", "guidance-v1"); !ok {
+		return false
+	}
+	for _, b := range bindings {
+		if b.processID == o.processID && b.processHash == o.processHash && b.rootID == o.rootID && b.rootHash == o.rootHash && b.profile == o.domainProfile {
+			return true
+		}
+	}
+	return false
+}

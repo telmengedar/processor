@@ -27,10 +27,11 @@ var build = "development"
 const approvedModel = "qwen3.8:27b"
 
 type options struct {
-	processID, rootID     int64
-	processHash, rootHash string
-	deadline              time.Duration
-	calls                 int
+	processID, rootID           int64
+	processHash, rootHash       string
+	deadline                    time.Duration
+	calls                       int
+	domainProfile, domainSchema string
 }
 
 func main() {
@@ -66,8 +67,14 @@ func commandWithGuard(ctx context.Context, args []string, in io.Reader, out io.W
 	f.StringVar(&o.processHash, "process-sha256", "", "")
 	f.StringVar(&o.rootHash, "memory-root-sha256", "", "")
 	f.DurationVar(&o.deadline, "deadline", 0, "")
+	f.StringVar(&o.domainProfile, "domain-profile", "", "")
+	f.StringVar(&o.domainSchema, "domain-schema-sha256", "", "")
 	f.IntVar(&o.calls, "max-model-calls", 0, "")
 	if f.Parse(args) != nil || f.NArg() != 0 || !o.valid() {
+		return 1
+	}
+	if !validDomainBinding(o, compiledDomainBindings) {
+		r.NativeErrorCode = "pin_refused"
 		return 1
 	}
 	ctx, stop := context.WithTimeout(ctx, o.deadline)

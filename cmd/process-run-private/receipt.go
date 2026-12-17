@@ -1,6 +1,7 @@
 package main
 
 type receipt struct {
+	Domain                      *domainResult  `json:"domain,omitempty"`
 	Reads                       int            `json:"reads"`
 	ReadBytes                   int            `json:"readBytes"`
 	DomainMeasurementsAvailable bool           `json:"domainMeasurementsAvailable"`
