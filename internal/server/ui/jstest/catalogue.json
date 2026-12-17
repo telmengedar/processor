@@ -425,7 +425,7 @@
         "shape": "builtin-name"
       },
       {
-        "description": "Where graphList reads: declared root and maximum row count.",
+        "description": "Where graphList reads: declared root, maximum row count and optional result byte budget.",
         "field": "graphRead",
         "shape": "graph-read-target"
       },

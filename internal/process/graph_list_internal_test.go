@@ -33,7 +33,7 @@ func TestGraphListScopeAndImmutableAuthority(t *testing.T) {
 	g := &listFake{}
 	e := Engine{Graph: g}
 	tool := Tool{Builtin: "graphList", GraphRead: &GraphReadScope{Root: 7, MaxNodes: 9}}
-	for _, field := range []string{"root", "maxNodes", "continue", "pageSize"} {
+	for _, field := range []string{"root", "maxNodes", "continue", "pageSize", "resultBytes", "GraphListResultBytesCeiling", "ceiling"} {
 		result := e.toolV2(context.Background(), tool, map[string]any{"query": map[string]any{"type": "fact", field: 8}}, &transportRuntime{}, nil).(map[string]any)
 		if result["ok"] != false || g.calls != 0 {
 			t.Fatalf("override reached reader: %+v", result)
