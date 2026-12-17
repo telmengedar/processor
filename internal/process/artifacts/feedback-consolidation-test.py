@@ -1,5 +1,9 @@
 def fixture_fact(i, topic='topic', statement=None):
- return dict(key='Fact Job '+str(i)+' | demand | skills: '+topic, target='Job '+str(i),statement=statement or 'Prüfe die Anforderung.',polarity='demand',category='skills',topic=topic,scope='job',support=1,latestEvidenceAt='2026-12-17T00:00:00Z',evidence=['Feedback rating '+str(i)+'@2026-12-17T00:00:00Z'],jobTitle='Job '+str(i),jobCity='Berlin')
+ job=i if i>=1000 else 900000000+i
+ identity=topic_identity('skills',topic)
+ key='Fact Job '+str(job)+' | demand | topic '+topic_digest(identity)
+ return dict(key=key,target='Job '+str(job),statement=statement or 'Prüfe die Anforderung.',polarity='demand',category='skills',topic=identity,scope='job',support=1,latestEvidenceAt='2026-12-17T00:00:00Z',extractionVersion='synthetic-rev18',jobTitle='Job '+str(job),jobCity='Berlin')
+
 
 
 valid={'checks':[{'category':'skills','check':'Prüfe.','strength':'must','basis':['f0']}],'omitted':[{'handle':'f1','reason':'single-job'}]}
@@ -20,8 +24,8 @@ for job_id,category,expertise,city,state,lat,lon,title in [(900101,17,1,'Gerstho
  jobs['Job '+str(job_id)]={'jobId':job_id,'title':title,'mgoCategory':{'value':category,'label':'SupplyChain / Logistics' if category==17 else 'Manufacturing / Production'},'expertise':{'value':expertise,'label':'Low' if expertise==1 else 'Medium'},'country':'DE','state':state,'city':city,'latitude':lat,'longitude':lon}
 facts={}
 for target,category,topic,statement,support in [('Customer 90001','certificates','Staplerschein','Beispiel Personal GmbH verlangt für alle Lagerjobs zwingend einen gültigen Staplerschein.',2),('Job 900101','location','Pendeldistanz','Für den Job „Lagermitarbeiter Staplerfahrer (m/w/d)" bei Beispiel Personal GmbH darf die Anfahrt höchstens 30 km betragen, weil im Schichtbetrieb gearbeitet wird.',1),('Job 900102','tasks','Schichtbereitschaft','Für den Job „Kommissionierer (m/w/d)" bei Beispiel Personal GmbH ist Schichtbereitschaft Pflicht.',1),('Job 900103','languages','Deutschkenntnisse','Für den Job „Produktionshelfer (m/w/d)" bei Beispiel Personal GmbH sind Deutschkenntnisse auf B1-Niveau Pflicht.',1)]:
- key='Fact '+target+' | demand | '+category+': '+normalise(topic)
- fact={'key':key,'target':target,'statement':statement,'polarity':'demand','category':category,'topic':topic,'scope':'customer' if target.startswith('Customer') else 'job','support':support,'latestEvidenceAt':'2026-12-14T09:00:00Z','evidence':['Feedback rating '+str(i)+'@2026-12-14T09:00:00Z' for i in range(support)]}
+ key='Fact '+target+' | demand | topic '+topic_digest(topic_identity(category,topic))
+ fact={'key':key,'target':target,'statement':statement,'polarity':'demand','category':category,'topic':topic_identity(category,topic),'scope':'customer' if target.startswith('Customer') else 'job','support':support,'latestEvidenceAt':'2026-12-14T09:00:00Z','evidence':['Feedback rating '+str(i)+'@2026-12-14T09:00:00Z' for i in range(support)]}
  if target in jobs:fact.update(jobTitle=jobs[target]['title'],jobCity=jobs[target]['city'])
  facts[key]=fact
 scopes,r1,r2=p5_scopes(90001,reference,jobs,facts,256,'Beispiel Personal GmbH')
@@ -45,7 +49,7 @@ assert [parse_fields(p['markers'][0]['content'])['inputCount'] for p in plans]==
 # E3 materialisation is independent of valid versus failed stage outcome.
 fc=fixture_fact(900101,'Scannerbedienung')
 fc.update(category='skills',statement='Für den Job „Lagermitarbeiter Staplerfahrer (m/w/d)" bei Beispiel Personal GmbH ist die Bedienung eines Handscanners Pflicht.')
-fc['key']='Fact Job 900101 | demand | skills: scannerbedienung'
+fc['key']='Fact Job 900101 | demand | topic '+topic_digest(fc['topic'])
 facts[fc['key']]=fc
 new_scopes,r1,r2=p5_scopes(90001,reference,jobs,facts,256,'Beispiel Personal GmbH')
 assert [len(s['keys']) for s in new_scopes]==[5,4] and r1==8 and r2==7
@@ -62,7 +66,7 @@ try:p5_draft_caps(draft,small)
 except ValueError as error:assert str(error)=='draft_bytes_exceeded'
 else:raise AssertionError('retained draft4097 accepted')
 draft[0]['check']='Pruefe.'
-small[0]['topic']='x'*6200
+small[0]['topic']='Topic skills: '+'x'*6200
 try:p5_draft_caps(draft,small)
 except ValueError as error:assert str(error)=='draft_bytes_exceeded'
 else:raise AssertionError('rendered draft over6144 accepted')
@@ -75,36 +79,27 @@ assert len(state['record'])==8 and state['record']=='cAADaAAA'
 assert 'history' not in state and all('basis' not in c for c in state['drafts'][0])
 p5_unpack(state,record_scope,record_facts)
 assert [c['basis'] for c in state['drafts'][0]]==[[0],[0]] and state['history']['1']['reason']=='single-job'
-record_facts[0].update(support=250,evidence=['shared@2026-12-17T00:00:00Z']*200,latestEvidenceAt='2026-12-18T00:00:00Z')
-record_facts[1].update(support=7,evidence=['shared@2026-12-17T00:00:00Z'])
+record_facts[0].update(support=250,latestEvidenceAt='2026-12-18T00:00:00Z')
+record_facts[1].update(support=7)
 assert p5_support(record_facts,[0,0,1])==257
 check={'category':'skills','check':'Pruefe.','strength':'must','basis':[0,0,1]}
 rendered=p5_render(record_scope,record_facts,[check],{}, {'referenceVersion':'test'},'2026-12-18T00:00:00Z')
 assert '[Support 257]' in rendered
 assert p5_projection(record_facts[0],0)['latestEvidenceAt']=='2026-12-18T00:00:00Z'
-print('Fixed4-byte masks/omission roundtrip; authoritative250+7support overuniqueindices despiteoverlapping200cache; explicitlatest retained')
+print('Fixed4-byte masks/omission roundtrip; R7-derived250+7support overuniqueindices; exactlatest retained')
 cap_fact=fixture_fact(3)
 cap_check={'category':'skills','check':'Pruefe.','strength':'must','basis':[0]}
 stored=[{k:v for k,v in cap_check.items() if k!='basis'}]
 cap_check['check']+='x'*(4096-len(p5_encoded(stored)))
-cap_fact['topic']=''
+cap_fact['topic']='Topic skills: '
 rendered=[{'category':'skills','check':cap_check['check'],'strength':'must','handle':'c63','topics':[''],'support':1,'latestEvidenceAt':cap_fact['latestEvidenceAt'],'split-topic':False}]
-cap_fact['topic']='x'*(6144-len(p5_encoded(p5_encoded(rendered).decode())))
+cap_fact['topic']='Topic skills: '+'x'*(6144-len(p5_encoded(p5_encoded(rendered).decode())))
 p5_draft_caps([cap_check],[cap_fact])
 cap_fact['topic']+='x'
 try:p5_draft_caps([cap_check],[cap_fact])
 except ValueError as error:assert str(error)=='draft_bytes_exceeded'
 else:raise AssertionError('render6145 accepted despite stored4096')
 print('Draft retained4096/rendered6144 exactpositive boundaries; retained4097/render6145 isolatednegative controls')
-
-for date in ['2026-12-18T00:00:00Z']:
- f=fixture_fact(0);f.update(scope='customer',latestEvidenceAt=date)
- node={'type':'fact','name':'Fact Customer 9 | demand | skills: test','content':content('Fact',f)}
- c={}
- for key,rows in [('reference',[{'type':'location-reference','name':'Location reference','content':compact({'referenceVersion':'test','areas':[]})}]),('jobs',[]),('customerFacts',[node]),('jobFacts',[]),('campaignFacts',[]),('insights',[])]:c[key]={'ok':True,'value':{'nodes':rows,'count':len(rows)}}
- _,_,read_facts,_=p5_dataset(c)
- assert next(iter(read_facts.values()))['latestEvidenceAt']==date
-print('Explicit latestEvidenceAt includingempty remains authoritative overcached dates')
 
 for date in ['',None,'invalid','2026-12-18T00:00:00+00:00','2026-12-18Z']:
  try:p5_date({'latestEvidenceAt':date})
@@ -140,26 +135,89 @@ print('All accepted fractional digits compared exactly, including7/8digits and e
 
 assert p5_evidence_instant(p5_date({'latestEvidenceAt':'2026-12-18.10Z'}))==p5_evidence_instant('2026-12-18T10:00:00Z')
 
-def support_dataset(support, latest='2026-12-18T00:00:00Z', duplicate=False, kind='fact'):
- fields=fixture_fact(0)
- fields.update(scope='customer',support=support)
- if latest is None:fields.pop('latestEvidenceAt',None)
- else:fields['latestEvidenceAt']=latest
- row={'type':kind,'name':'Fact Customer 9 | demand | skills: test','content':content('Fact',fields)}
- c={}
- for key,rows in [('reference',[{'type':'location-reference','name':'Location reference','content':compact({'referenceVersion':'test','areas':[]})}]),('jobs',[]),('customerFacts',[row]),('jobFacts',[row] if duplicate else []),('campaignFacts',[]),('insights',[])]:c[key]={'ok':True,'value':{'nodes':rows,'count':len(rows)}}
- return p5_dataset(c)[2]
-assert len(support_dataset(1))==1
-for latest in ['2026-12-18T00:00:00Z',None,'']:
- assert support_dataset(0,latest)=={}
-for invalid in [False,0.0,'0',-1,None]:
- try:support_dataset(invalid)
- except ValueError as error:assert str(error)=='invalid fact support'
- else:raise AssertionError('invalid support coerced')
-try:support_dataset(0,None,duplicate=True)
-except ValueError as error:assert str(error)=='duplicate fact'
-else:raise AssertionError('support0 bypassed duplicate custody')
-try:support_dataset(0,None,kind='feedback')
-except ValueError as error:assert str(error)=='unexpected type'
-else:raise AssertionError('support0 bypassed type custody')
-print('REV16 support0 ignored before latest validation; committed positive retained; support types and structural custody remain strict')
+facts.pop(fc["key"],None)
+def r18_fact(customer_id=9, level='customer', scope_id=9, topic='Anforderung', polarity='demand', statement='Eine belegte Anforderung.'):
+    ids={'jobId':1,'campaignId':1,'customerId':customer_id}
+    ids[{'job':'jobId','campaign':'campaignId','customer':'customerId'}[level]]=scope_id
+    identity=topic_identity('skills',topic)
+    token=fact_reference(level,polarity,topic_digest(identity))
+    key=resolve_fact_reference(token,ids)
+    fields={'polarity':polarity,'scope':level,'category':'skills','topic':identity,'extractionVersion':'synthetic-rev18'}
+    return {'id':int(fingerprint(key)[:8],16)+1,'type':'fact','name':key,'content':content(statement,fields)},token,ids
+
+
+def r18_feedback(identity,refs,ids,at='2026-12-18T00:00:00Z',pending=(),committed=True):
+    fields=dict(ids,evidenceAt=at,derivations=encode_derivations(refs),pending=encode_pending(pending))
+    if committed:fields['derivedFingerprint']='0'*64
+    return {'id':identity,'type':'feedback','name':'Feedback rating '+str(identity),'content':content('Feedback rating '+str(identity),fields)}
+
+
+def r18_dataset(facts,feedback,other=(),third=(),customer_id=9):
+    c={'customerId':customer_id}
+    sources=[('reference',[{'id':1,'type':'location-reference','name':'Location reference','content':compact({'referenceVersion':'test','areas':[]})}]),('jobs',[]),('customerFacts',facts),('jobFacts',[]),('campaignFacts',[]),('customerFeedback',feedback),('jobFeedback',other),('campaignFeedback',third),('insights',[])]
+    for key,rows in sources:c[key]={'ok':True,'value':{'nodes':rows,'count':len(rows)}}
+    return p5_dataset(c)[2]
+
+
+fact,token,ids=r18_fact()
+other_fact,other_token,_=r18_fact(topic='Andere Anforderung')
+committed=r18_feedback(10,[token],ids,pending=[other_token])
+read=r18_dataset([fact,other_fact],[committed],[dict(committed)],[dict(committed)])
+assert set(read)=={fact['name']} and read[fact['name']]['support']==1
+assert r18_dataset([fact,other_fact],[r18_feedback(11,[],ids,pending=[other_token],committed=False)])=={}
+assert r18_dataset([fact],[{'id':12,'type':'feedback','name':'Feedback rating 12','content':''}])=={}
+rows=[r18_feedback(i+20,[token],ids) for i in range(250)]
+rows[-1]=r18_feedback(269,[token],ids,at='2026-12-18T00:00:00.0000001Z')
+read=r18_dataset([fact],rows,rows,rows)
+assert read[fact['name']]['support']==250
+assert read[fact['name']]['latestEvidenceAt']=='2026-12-18T00:00:00.0000001Z'
+full=[r18_feedback(i+1000,[token],ids) for i in range(740)]
+assert r18_dataset([fact],full)[fact['name']]['support']==740
+assert len(compact({'nodes':full,'count':740}).encode())<=1048576
+try:r18_dataset([fact],full+[r18_feedback(1740,[token],ids)])
+except ValueError as error:assert str(error)=='listing_limit'
+else:raise AssertionError('741 accepted')
+try:r18_dataset([], [committed])
+except ValueError as error:assert str(error)=='committed derivation missing fact'
+else:raise AssertionError('committedD missing fact ignored')
+conflict=dict(committed,content=committed['content']+'\n')
+try:r18_dataset([fact,other_fact],[committed],[conflict])
+except ValueError as error:assert str(error)=='feedback data drift'
+else:raise AssertionError('conflicting duplicate accepted')
+legacy=dict(fact,content=fact['content']+'\nsupport: 250\nevidence: []\nlatestEvidenceAt: "2026-12-18T00:00:00Z"')
+try:r18_dataset([legacy],[committed])
+except ValueError as error:assert 'format_mismatch' in str(error)
+else:raise AssertionError('legacyaggregate fields accepted')
+print('REV18 R7 D-only dedup/P-ignore/250support/740rows/741refusal/exactlatest/custody/freshformat tests pass')
+
+try:r18_dataset([fact],[{'id':13,'type':'feedback','name':'Feedback rating 13'}])
+except ValueError as error:assert 'format_mismatch' in str(error)
+else:raise AssertionError('missing row content bypassed structural codec')
+foreign_ids=dict(ids,customerId=99)
+try:r18_dataset([fact],[r18_feedback(14,[],foreign_ids,pending=[token],committed=False)])
+except ValueError as error:assert str(error)=='foreign feedback customer'
+else:raise AssertionError('foreign intent customer ignored')
+
+assert [scope['row'] for scope in scopes]==[9,8]
+assert [scope['labels']['fields']['scopeShape'] for scope in scopes]==[9,8]
+assert p5_stored_row({'content':content('Insight',{'scopeShape':7})})==7
+for fields in [{},{'scopeShape':True},{'scopeShape':0},{'scopeShape':10}]:
+ try:p5_stored_row({'content':content('Insight',fields)})
+ except ValueError as error:assert 'format_mismatch' in str(error)
+ else:raise AssertionError('unqualified stored structuralrow accepted')
+committed_fields=parse_fields(committed['content'])
+committed_fields['pending']=encode_pending([other_token],page_set_reference('f'*64,16))
+with_page=dict(committed,content=content(committed['name'],committed_fields))
+assert r18_dataset([fact,other_fact],[with_page])[fact['name']]['support']==1
+for corrupt in ['missing-D','legacy-pending']:
+ fields=dict(committed_fields)
+ if corrupt=='missing-D':fields.pop('derivations')
+ else:fields['derivedFingerprint']='pending'
+ bad=dict(committed,content=content(committed['name'],fields))
+ try:r18_dataset([fact,other_fact],[bad])
+ except ValueError as error:assert 'format_mismatch' in str(error)
+ else:raise AssertionError('unqualified feedback format accepted')
+old_key=dict(fact,name='Fact Customer 9 | demand | skills: anforderung')
+try:r18_dataset([old_key],[committed])
+except ValueError as error:assert 'format_mismatch' in str(error)
+else:raise AssertionError('old fulltopic factkey accepted')

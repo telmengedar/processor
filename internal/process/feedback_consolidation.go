@@ -34,7 +34,7 @@ func FeedbackConsolidation() Blueprint {
 		b.Edges = append(b.Edges, DraftEdge{From: "consolidation_code", To: key, Role: "code"})
 	}
 
-	datasets := []string{"customer", "reference", "customerFacts", "jobFacts", "campaignFacts", "jobs", "insights"}
+	datasets := []string{"customer", "reference", "customerFacts", "jobFacts", "campaignFacts", "customerFeedback", "jobFeedback", "campaignFeedback", "jobs", "insights"}
 	passthrough := func() map[string]any {
 		m := map[string]any{}
 		for _, key := range datasets {
@@ -56,6 +56,7 @@ func FeedbackConsolidation() Blueprint {
 		add(key, "process-step", Step{Version: 2, Key: key, Kind: kind, Input: in, Exports: exports})
 	}
 	add("reader", "process-tool", map[string]any{"version": 2, "name": "read_feedback", "description": "Complete bounded mechanical read", "builtin": "graphList", "schema": Schema{Type: "object", AdditionalProperties: true}, "graphRead": map[string]any{"root": root, "maxNodes": 5000, "resultBytes": 1048576}})
+	add("feedback_reader", "process-tool", map[string]any{"version": 2, "name": "read_committed_feedback", "description": "Bounded committed feedback evidence", "builtin": "graphList", "schema": Schema{Type: "object", AdditionalProperties: true}, "graphRead": map[string]any{"root": root, "maxNodes": 740, "resultBytes": 1048576}})
 	add("writer", "process-tool", map[string]any{"version": 2, "name": "write_insights", "description": "Settle one complete scope", "builtin": "graphApply", "schema": Schema{Type: "object", AdditionalProperties: true}, "graphWrite": map[string]any{"root": root, "types": []string{"insight", "insight-basis", "customer", "fact"}}})
 	add("customer_reader", "process-tool", map[string]any{"version": 2, "name": "read_customer", "description": "Exact customer identity", "builtin": "graphList", "schema": Schema{Type: "object", AdditionalProperties: true}, "graphRead": map[string]any{"root": root, "maxNodes": 1, "resultBytes": 32768}})
 	step("customer", "action", map[string]any{"customerId": bind("argument", "customerId")}, map[string]any{"customer": bind("result", "")})
@@ -67,7 +68,7 @@ func FeedbackConsolidation() Blueprint {
 	named("customer_check", "reference", "found")
 	named("customer_check", "not_found", "not_found")
 	add("not_found", "process-step", Step{Version: 2, Key: "not_found", Kind: "return", Output: map[string]any{"receipt": map[string]any{"status": "completed", "customer": "not-found", "llmCalls": 0}}})
-	suffix := []string{"", "/[type:fact]", "/[type:job]/[type:fact]", "/[type:campaign]/[type:fact]", "/[type:job]/[type:fact]/[type:job]", "/[type:insight]"}
+	suffix := []string{"", "/[type:fact]", "/[type:job]/[type:fact]", "/[type:campaign]/[type:fact]", "/[type:fact]/[type:feedback]", "/[type:job]/[type:fact]/[type:feedback]", "/[type:campaign]/[type:fact]/[type:feedback]", "/[type:job]/[type:fact]/[type:job]", "/[type:insight]"}
 	for i, key := range datasets[1:] {
 		i++
 		exports := map[string]any{key: bind("result", "")}
@@ -80,6 +81,9 @@ func FeedbackConsolidation() Blueprint {
 			hook += " c['query']={'type':'location-reference','name':'Location reference'}\n"
 		} else {
 			kind := "fact"
+			if key == "customerFeedback" || key == "jobFeedback" || key == "campaignFeedback" {
+				kind = "feedback"
+			}
 			if key == "jobs" {
 				kind = "job"
 			}
@@ -90,7 +94,11 @@ func FeedbackConsolidation() Blueprint {
 		}
 		hook += " return {'mode':'continue'}"
 		add(key+"_code", "process-step-code", hookWithJSON(hook))
-		b.Edges = append(b.Edges, DraftEdge{From: key + "_code", To: key, Role: "code"}, DraftEdge{From: "reader", To: key, Role: "tool"})
+		reader := "reader"
+		if key == "customerFeedback" || key == "jobFeedback" || key == "campaignFeedback" {
+			reader = "feedback_reader"
+		}
+		b.Edges = append(b.Edges, DraftEdge{From: key + "_code", To: key, Role: "code"}, DraftEdge{From: reader, To: key, Role: "tool"})
 		if i > 1 {
 			edge(datasets[i-1], key)
 		}

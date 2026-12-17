@@ -74,19 +74,38 @@ def p5_dataset(c):
             if key in seen_facts:
                 raise ValueError('duplicate fact')
             seen_facts.add(key)
-            fact = parse_fields(row['content'])
-            support = fact['support']
-            if type(support) is not int or support < 0:
-                raise ValueError('invalid fact support')
-            if support == 0:
-                continue
-            fact.update(key=key, latestEvidenceAt=p5_date(fact))
+            fact = fact_record(row)
             target = key[5:].split(' | ',1)[0]
             fact['target'] = target
             if target.startswith('Job '):
                 job = jobs[target]
                 fact.update(jobTitle=job['title'], jobCity=job.get('city',''), jobIdentity=target)
             facts[key] = fact
+    supporters = defaultdict(set)
+    dates = {}
+    feedback_rows = {}
+    for source in ['customerFeedback','jobFeedback','campaignFeedback']:
+        envelope = c.pop(source)
+        rows = p5_rows(envelope,'feedback')
+        if len(rows)>740:raise ValueError('listing_limit')
+        for row in rows:
+            identity=row['id']
+            if type(identity) is not int or identity<=0:raise ValueError('invalid feedback id')
+            if identity in feedback_rows:
+                if feedback_rows[identity]!=row:raise ValueError('feedback data drift')
+                continue
+            feedback_rows[identity]=row
+            committed=committed_feedback_record(row)
+            if committed is None:
+                if row.get('content') and parse_fields(row['content'])['customerId']!=c['customerId']:raise ValueError('foreign feedback customer')
+                continue
+            if committed['customerId']!=c['customerId']:raise ValueError('foreign feedback customer')
+            for fact_key in set(committed['factKeys']):
+                if fact_key not in facts:raise ValueError('committed derivation missing fact')
+                supporters[fact_key].add(identity)
+                instant=p5_evidence_instant(p5_date({'latestEvidenceAt':committed['evidenceAt']}))
+                if fact_key not in dates or instant>dates[fact_key][0]:dates[fact_key]=(instant,committed['evidenceAt'])
+    facts={key:dict(fact,support=len(supporters[key]),latestEvidenceAt=dates[key][1]) for key,fact in facts.items() if supporters[key]}
     old = {p5_key(n): n for n in p5_rows(c.pop('insights'), 'insight')}
     return reference, jobs, facts, old
 
@@ -94,7 +113,7 @@ def p5_dataset(c):
 def p5_scopes(customer_id, reference, jobs, facts, max_judgements, customer_name=None):
     base = 'Insight Customer ' + str(customer_id)
     customer_facts = {k for k,f in facts.items() if f['target'] == 'Customer '+str(customer_id)}
-    candidates = {base: {'keys':set(facts), 'jobs':set(), 'ancestors':[]}}
+    candidates = {base: {'keys':set(facts), 'jobs':set(), 'ancestors':[],'row':9}}
     by_target=defaultdict(set)
     for key,fact in facts.items():by_target[fact['target']].add(key)
     for job_key, job in sorted(jobs.items()):
@@ -102,9 +121,10 @@ def p5_scopes(customer_id, reference, jobs, facts, max_judgements, customer_name
         if not job_facts:
             continue
         chain_job = dict(job, mgoCategory=p5_value(job.get('mgoCategory')), expertise=p5_value(job.get('expertise')))
-        chain = scope_chain(customer_id, chain_job, reference)
+        entries=scope_entries(customer_id,chain_job,reference)
+        chain=[entry['key'] for entry in entries]
         for i,key in enumerate(chain):
-            scope = candidates.setdefault(key, {'keys':set(customer_facts), 'jobs':set(), 'ancestors':chain[i+1:]})
+            scope = candidates.setdefault(key, {'keys':set(customer_facts), 'jobs':set(), 'ancestors':chain[i+1:],'row':entries[i]['row']})
             scope['keys'].update(job_facts)
             scope['jobs'].add(job_key)
     result, rejected1, rejected2 = [], 0, 0
@@ -125,7 +145,7 @@ def p5_scopes(customer_id, reference, jobs, facts, max_judgements, customer_name
         materialised[key] = dict(candidate, keys=set(candidate['keys']))
         selected = [facts[k] for k in candidate['keys']]
         customer_name = customer_name or next((j.get('customerName') for j in jobs.values() if j.get('customerName')), 'Kunde '+str(customer_id))
-        labels = p5_labels(key, customer_name, jobs, reference)
+        labels = p5_labels(key, customer_name, jobs, reference,candidate['row'])
         candidate['labels'] = labels
         candidate['fingerprint'] = fingerprint({'consolidationVersion':CONSOLIDATION_VERSION,'referenceVersion':reference['referenceVersion'],'minJobs':MIN_JOBS,'scope':key,'labels':labels['judgement'],'chunkBytes':CHUNK_BYTES,'mergeNewDrafts':3,'maxJudgements':max_judgements,'facts':[{k:f.get(k) for k in ['key','statement','polarity','support','latestEvidenceAt']} for f in selected]})
         candidate['jobs'] = sorted(candidate['jobs'])
@@ -134,7 +154,7 @@ def p5_scopes(customer_id, reference, jobs, facts, max_judgements, customer_name
 
 
 def p5_projection(fact, index):
-    return {'handle':'f'+str(index), **{k:fact[k] for k in ['statement','polarity','category','topic','scope','support','latestEvidenceAt','jobTitle','jobCity'] if k in fact}}
+    return {'handle':'f'+str(index), **{k:fact[k] for k in ['statement','polarity','category','scope','support','latestEvidenceAt','jobTitle','jobCity'] if k in fact},'topic':fact['topic'].split(': ',1)[1]}
 
 
 def p5_strict(raw, handles):
@@ -232,8 +252,9 @@ def p5_load(c):
 
 def p5_prepare(c):
     reference,facts,old,scopes,r1,r2=p5_load(c)
+    for key in set(old)-{scope['key'] for scope in scopes}:p5_stored_row(old[key])
     total=0;applies=0;visits=16
-    receipt_bound=[{'key':scope['key'],'outcome':'contract-failure','failedStage':'merge 256','created':False,'chunks':256,'merges':256} for scope in scopes]
+    receipt_bound=[{'key':scope['key'],'row':scope['row'],'outcome':'contract-failure','failedStage':'merge 256','created':False,'chunks':256,'merges':256} for scope in scopes]
     if len(p5_encoded(receipt_bound))+512>1024:
         c.clear();c['route']='capacity';return {'mode':'result','value':{'status':'failed','reason':'capacity','scope':'run-control','llmCalls':0}}
     for scope in scopes:
@@ -257,7 +278,7 @@ def p5_prepare(c):
     if total>c['maxJudgements']: raise ValueError('maxJudgements preflight')
     cleanup_count=len(p5_cleanup_plans(old,{s['key'] for s in scopes},c.get('planBytes',PLAN_BYTES)))
     visits+=3*cleanup_count;applies+=cleanup_count
-    if visits>c.get('maxVisits',4096) or applies+7+total>c.get('maxDispatches',1024):raise ValueError('write visit preflight')
+    if visits>c.get('maxVisits',4096) or applies+10+total>c.get('maxDispatches',1024):raise ValueError('write visit preflight')
     bound=c.get('contextBytes',32768)
     c.clear()
     return {'mode':'result','value':{'plannedJudgements':total,'plannedApplies':applies,'plannedVisits':visits,'cursor':0,'calls':0,'scopes':[],'rejectedRule1':r1,'rejectedRule2':r2,'stage':0,'drafts':[],'history':{},'repair':False,'bound':bound,'chunkCalls':0,'mergeCalls':0,'fallbackLabels':0,'at':p5_datetime.now(p5_timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}}
@@ -281,7 +302,7 @@ def p5_stage(scope, facts, state):
         for check in draft:
             h='c'+str(len(lines));mapping[h]=check['basis']
             basis=[facts[i] for i in check['basis']]
-            lines.append({**{k:v for k,v in check.items() if k!='basis'},'handle':h,'topics':sorted({f['topic'] for f in basis}),'support':p5_support(facts,check['basis']),'latestEvidenceAt':p5_latest(basis),'split-topic':any(ch['split'] and set(ch['indices'])&set(check['basis']) for ch in chunks)})
+            lines.append({**{k:v for k,v in check.items() if k!='basis'},'handle':h,'topics':sorted({f['topic'].split(': ',1)[1] for f in basis}),'support':p5_support(facts,check['basis']),'latestEvidenceAt':p5_latest(basis),'split-topic':any(ch['split'] and set(ch['indices'])&set(check['basis']) for ch in chunks)})
     return {'scope':scope['labels']['judgement'],'checks':lines},mapping,kind,'merge '+str(n),len(schedule)
 
 
@@ -331,7 +352,7 @@ def p5_route(c):
     reference,all_facts,old,scopes,_,_=p5_load(c)
     state=c.pop('state')
     while state['cursor']<len(scopes) and scopes[state['cursor']]['key'] in old and p5_unchanged(scopes[state['cursor']],old[scopes[state['cursor']]['key']]):
-        state['scopes'].append({'key':scopes[state['cursor']]['key'],'outcome':'unchanged'});state['cursor']+=1
+        state['scopes'].append({'key':scopes[state['cursor']]['key'],'row':scopes[state['cursor']]['row'],'outcome':'unchanged'});state['cursor']+=1
     route='cleanup' if state['cursor']==len(scopes) else p5_capacity_plan(scopes[state['cursor']],[all_facts[k] for k in scopes[state['cursor']]['keys']],state.get('bound',32768))['schedule'][state['stage']][0]
     if route!='cleanup':
         scope=scopes[state['cursor']]
@@ -348,19 +369,15 @@ def p5_checked(c):
     return reply
 
 
-def p5_summary(c, cleanup=False):
+def p5_summary(c):
     reference,all_facts,old,scopes,_,_=p5_load(c)
     state=c.pop('state')
-    if cleanup:
-        active={s['key'] for s in scopes}
-        state['scopes'] += [{'key':key,'outcome':'deleted'} for key in sorted(set(old)-active)]
-    else:
-        scope=scopes[state['cursor']];failed=state.get('failedStage')
-        state['scopes'].append({'key':scope['key'],'outcome':'contract-failure' if failed else 'updated','failedStage':failed,'created':scope['key'] not in old,'chunks':state.get('chunkCalls',0),'merges':state.get('mergeCalls',0)})
-        if scope['labels']['customerLabelSource']=='fallback':state['fallbackLabels']=state.get('fallbackLabels',0)+1
-        state.update(cursor=state['cursor']+1,stage=0,drafts=[],history={},repair=False,chunkCalls=0,mergeCalls=0)
-        state.pop('record',None)
-        state.pop('failedStage',None)
+    scope=scopes[state['cursor']];failed=state.get('failedStage')
+    state['scopes'].append({'key':scope['key'],'row':scope['row'],'outcome':'contract-failure' if failed else 'updated','failedStage':failed,'created':scope['key'] not in old,'chunks':state.get('chunkCalls',0),'merges':state.get('mergeCalls',0)})
+    if scope['labels']['customerLabelSource']=='fallback':state['fallbackLabels']=state.get('fallbackLabels',0)+1
+    state.update(cursor=state['cursor']+1,stage=0,drafts=[],history={},repair=False,chunkCalls=0,mergeCalls=0)
+    state.pop('record',None)
+    state.pop('failedStage',None)
     c.clear();return {'mode':'result','value':state}
 
 
@@ -379,7 +396,7 @@ def p5_require_applied(c):
     c.clear();return {'mode':'result','value':None}
 
 
-def p5_labels(key, customer_name, jobs, reference):
+def p5_labels(key, customer_name, jobs, reference,row=9):
     segments=key.split(' | ')
     customer_id=int(segments[0].split('Customer ',1)[1])
     fields={'customerId':customer_id}
@@ -407,7 +424,7 @@ def p5_labels(key, customer_name, jobs, reference):
         else:
             value=place[7:];fields['state']=value;label=value.rsplit(' / ',1)[-1].title();qualifiers.append('in '+label)
         labels.append(label)
-    fields['scopeShape']=9 if category is None else (0 if expertise is not None else 4)+({'City':1,'Area':2,'Region':3}[place.split(' ',1)[0]] if place else 4)
+    fields['scopeShape']=row
     return {'customer':customer_name,'customerLabelSource':'name','judgement':{'scope':fields,'labels':labels[1:]},'label':' · '.join(labels),'sentence':'Für Jobs'+(' '+' '.join(qualifiers) if qualifiers else '')+' beim Kunden '+customer_name+' gilt:','fields':fields}
 
 
@@ -440,7 +457,7 @@ def p5_relabel(c):
 
 def p5_relabel_summary(c):
     reference,facts,old,scopes,_,_=p5_load(c);state=c.pop('state')
-    scope=scopes[state['cursor']];state['scopes'].append({'key':scope['key'],'outcome':'relabelled'})
+    scope=scopes[state['cursor']];state['scopes'].append({'key':scope['key'],'row':scope['row'],'outcome':'relabelled'})
     state['cursor']+=1
     if scope['labels']['customerLabelSource']=='fallback':state['fallbackLabels']=state.get('fallbackLabels',0)+1
     c.clear();return {'mode':'result','value':state}
@@ -650,7 +667,7 @@ def p5_cleanup_prepare(c):
     reference,facts,old,scopes,_,_=p5_load(c);state=c.pop('state')
     active={s['key'] for s in scopes}
     plans=p5_cleanup_plans(old,active,c.get('planBytes',PLAN_BYTES))
-    state['scopes'] += [{'key':key,'outcome':'deleted'} for key in sorted(set(old)-active)]
+    state['scopes'] += [{'key':key,'row':p5_stored_row(old[key]),'outcome':'deleted'} for key in sorted(set(old)-active)]
     state.update(cleanup=True,writeIndex=0,writeCount=len(plans))
     c.clear();return {'mode':'result','value':state}
 
@@ -720,7 +737,7 @@ def p5_draft_caps(draft,facts):
     rendered=[]
     for i,check in enumerate(draft):
         basis=[facts[n] for n in check['basis']]
-        rendered.append(dict(stored[i],handle='c63',topics=sorted({f['topic'] for f in basis}),support=p5_support(facts,check['basis']),latestEvidenceAt=p5_latest(basis),**{'split-topic':False}))
+        rendered.append(dict(stored[i],handle='c63',topics=sorted({f['topic'].split(': ',1)[1] for f in basis}),support=p5_support(facts,check['basis']),latestEvidenceAt=p5_latest(basis),**{'split-topic':False}))
     if len(p5_encoded(stored))>4096 or len(p5_encoded(p5_encoded(rendered).decode()))>6144:raise ValueError('draft_bytes_exceeded')
 
 
@@ -784,3 +801,9 @@ def p5_capacity_plan(scope,facts,bound=32768):
 
 def p5_support(facts,indices):
     return sum(facts[i]['support'] for i in set(indices))
+
+
+def p5_stored_row(insight):
+    row=parse_fields(insight['content']).get('scopeShape')
+    if type(row) is not int or not 1<=row<=9:raise ValueError('format_mismatch: insight structural row')
+    return row
