@@ -15,6 +15,7 @@ import (
 )
 
 func TestFeedbackConsolidationDomain(t *testing.T) {
+	t.Parallel()
 	source := feedbackConsolidationSource() + "\n" + exampleText("artifacts/feedback-consolidation-test.py")
 	command := exec.Command("python3", "-c", source)
 	output, err := command.CombinedOutput()
@@ -25,6 +26,7 @@ func TestFeedbackConsolidationDomain(t *testing.T) {
 }
 
 func TestFeedbackConsolidationAssembly(t *testing.T) {
+	t.Parallel()
 	b := FeedbackConsolidation()
 	if err := Validate(context.Background(), b); err != nil {
 		t.Fatal(err)
@@ -143,6 +145,7 @@ func (g *consolidationGraph) ApplyGraph(_ context.Context, _ GraphWriteScope, p 
 	return GraphApplyReport{Status: "COMPLETED", Resolved: map[string]int64{}, Operations: []GraphOperation{}}
 }
 func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []bool{false, true} {
 		t.Run(fmt.Sprint(terminal), func(t *testing.T) {
 			p := sandboxPython(t)
@@ -283,6 +286,7 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 }
 
 func TestFeedbackConsolidationNativeStaged(t *testing.T) {
+	t.Parallel()
 	p := sandboxPython(t)
 	b := FeedbackConsolidation()
 	g := &consolidationGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, rows: map[string][]GraphListNode{
@@ -370,6 +374,7 @@ func TestFeedbackConsolidationNativeStaged(t *testing.T) {
 func mustConsolidationJSON(v any) []byte { raw, _ := json.Marshal(v); return raw }
 
 func TestFeedbackConsolidationREV10CustomerRead(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"not-found", "mismatch", "two", "unparseable"} {
 		t.Run(kind, func(t *testing.T) {
 			g := &consolidationGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, rows: map[string][]GraphListNode{}}
@@ -452,6 +457,7 @@ print(compact({'projection':projection,'state':state,'uniqueProjection':[p5_proj
 }
 
 func TestFeedbackConsolidationNativeCompletedScopeSurvivesAbort(t *testing.T) {
+	t.Parallel()
 	source := feedbackConsolidationSource() + "\n" + exampleText("artifacts/feedback-consolidation-test.py") + `
 facts.pop('Fact Job 900101 | demand | skills: scannerbedienung',None)
 rows={'customer':[{'id':99,'type':'customer','name':'Customer 90001 — Beispiel Personal GmbH','content':content('Customer',{'customerId':90001,'name':'Beispiel Personal GmbH'})}],'location-reference':[{'id':100,'type':'location-reference','name':'Location reference','content':compact(reference)}],'job':[],'jobFacts':[],'customerFacts':[]}
@@ -555,6 +561,7 @@ print(compact(rows))
 }
 
 func TestFeedbackConsolidation400PlanNativeStdoutBoundary(t *testing.T) {
+	t.Parallel()
 	b := FeedbackConsolidation()
 	nodes := []DraftNode{}
 	for _, n := range b.Nodes {
@@ -592,6 +599,7 @@ type consolidationConfiguredModel struct{ completion.Model }
 func (consolidationConfiguredModel) ModelID() string { return "qwen3.8:27b" }
 
 func TestFeedbackConsolidationEPInterruptionRevert(t *testing.T) {
+	t.Parallel()
 
 	source := feedbackConsolidationSource() + "\n" + exampleText("artifacts/feedback-consolidation-test.py") + `
 facts.pop('Fact Job 900101 | demand | skills: scannerbedienung',None)
@@ -748,6 +756,7 @@ print(compact({'fact':fact,'feedback':feedback}))
 }
 
 func TestFeedbackConsolidationUnicodeMaximumPageNativeStdout(t *testing.T) {
+	t.Parallel()
 	b := FeedbackConsolidation()
 	nodes := []DraftNode{}
 	for _, n := range b.Nodes {
@@ -780,6 +789,7 @@ def execute(c):
 }
 
 func TestFeedbackConsolidationAdversarialCapacityPlannedBeforeFirstCall(t *testing.T) {
+	t.Parallel()
 	p := sandboxPython(t)
 	b := FeedbackConsolidation()
 	for i, n := range b.Nodes {
@@ -883,6 +893,7 @@ def execute(c):
 }
 
 func TestFeedbackConsolidationFreeTextReasonFailsContract(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []bool{false, true} {
 		t.Run(fmt.Sprint(terminal), func(t *testing.T) {
 			p := sandboxPython(t)
@@ -988,6 +999,7 @@ func TestFeedbackConsolidationFreeTextReasonFailsContract(t *testing.T) {
 }
 
 func TestFeedbackConsolidationUnplannableScopeRefusedWithZeroCalls(t *testing.T) {
+	t.Parallel()
 	for _, terminal := range []bool{false, true} {
 		t.Run(fmt.Sprint(terminal), func(t *testing.T) {
 			p := sandboxPython(t)
@@ -1046,6 +1058,7 @@ func TestFeedbackConsolidationUnplannableScopeRefusedWithZeroCalls(t *testing.T)
 }
 
 func TestFeedbackConsolidationSerializerEquality(t *testing.T) {
+	t.Parallel()
 	projection := map[string]any{"special": "<>&\u2028\u2029\x00\b\f\n\r\t\"\\Ä😀", "facts": []any{}}
 	schema := map[string]any{"type": "object"}
 	template := "same-frame <>&\u2028\n"
@@ -1066,6 +1079,7 @@ func TestFeedbackConsolidationSerializerEquality(t *testing.T) {
 }
 
 func TestFeedbackConsolidationR7EmptyNativeCheckpoint(t *testing.T) {
+	t.Parallel()
 	g := &consolidationGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, rows: map[string][]GraphListNode{
 		"customer":           {{ID: 99, Type: "customer", Name: "Customer 9 — Synthetic", Content: "Synthetic\n\nFields\ncustomerId: 9\nname: \"Synthetic\""}},
 		"location-reference": {{ID: 100, Type: "location-reference", Name: "Location reference", Content: `{"referenceVersion":"test","areas":[],"stateAliases":{}}`}}}}
@@ -1110,6 +1124,7 @@ func TestFeedbackConsolidationR7EmptyNativeCheckpoint(t *testing.T) {
 }
 
 func TestFeedbackConsolidationR7Native741Refusal(t *testing.T) {
+	t.Parallel()
 	g := &consolidationGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, rows: map[string][]GraphListNode{
 		"customer":           {{ID: 99, Type: "customer", Name: "Customer 9 — Synthetic", Content: "Synthetic\n\nFields\ncustomerId: 9\nname: \"Synthetic\""}},
 		"location-reference": {{ID: 100, Type: "location-reference", Name: "Location reference", Content: `{"referenceVersion":"test","areas":[],"stateAliases":{}}`}}}}
@@ -1183,6 +1198,7 @@ print(compact(rows))
 }
 
 func TestFeedbackConsolidationR7NativeCommittedAggregation(t *testing.T) {
+	t.Parallel()
 	source := feedbackConsolidationSource() + "\n" + exampleText("artifacts/feedback-consolidation-test.py") + `
 rows[0]=r18_feedback(20,[token],ids,pending=[other_token])
 for row in rows:
@@ -1255,6 +1271,7 @@ print(compact({'customer':[customer],'location-reference':[reference_node],'cust
 }
 
 func TestFeedbackConsolidationR7Native740MaximumEnvelope(t *testing.T) {
+	t.Parallel()
 	source := feedbackConsolidationSource() + "\n" + exampleText("artifacts/feedback-consolidation-test.py") + `
 rows=[r18_feedback(2000+i,[token],ids,at='2026-12-18T00:00:00.0000001Z',pending=[other_token]) for i in range(740)]
 for row in rows:
@@ -1392,6 +1409,7 @@ func consolidation400Graph() *consolidationGraph {
 }
 
 func TestP5MeasurementAdmissionDiscriminator(t *testing.T) {
+	t.Parallel()
 	g := consolidation400Graph()
 	if err := g.prepareCommittedFixture(); err != nil {
 		t.Fatal(err)
