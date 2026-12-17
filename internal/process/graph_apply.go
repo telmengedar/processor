@@ -38,15 +38,13 @@ type GraphEdge struct {
 	Source   string `json:"source"`
 	Target   string `json:"target"`
 	LinkType string `json:"linkType"`
-	Context  string `json:"context"
- "encoding/json"`
+	Context  string `json:"context"`
 }
 
 type GraphReplacement struct {
-	Source  string `json:"source"`
-	Context string `json:"context"
- "encoding/json"`
-	Target *string `json:"target"`
+	Source  string  `json:"source"`
+	Context string  `json:"context"`
+	Target  *string `json:"target"`
 }
 
 type GraphDeletion struct {

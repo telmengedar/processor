@@ -211,13 +211,11 @@ func (c *Client) ApplyGraph(ctx context.Context, scope process.GraphWriteScope, 
 			a.report.Error = err.Error()
 			return a.report
 		}
-		err = c.DiscardNode(ctx, id)
-		_, found, readErr := c.Node(ctx, id, nil)
-		if readErr != nil || found {
+		_ = c.DiscardNode(ctx, id)
+		if !c.confirmGraphNodeAbsent(ctx, id) {
 			a.unknown(d.Ref, "deletion effect unresolved")
 			return a.report
 		}
-		_ = err
 		delete(a.nodes, d.Ref)
 		a.report.Resolved[d.Ref] = 0
 	}
@@ -286,6 +284,18 @@ func (c *Client) ApplyGraph(ctx context.Context, scope process.GraphWriteScope, 
 		a.report.Operations = append(a.report.Operations, process.GraphOperation{Phase: "markers", Ref: m.Ref, Outcome: "confirmed"})
 	}
 	return a.report
+}
+
+func (c *Client) confirmGraphNodeAbsent(ctx context.Context, id int64) bool {
+	var page struct {
+		Result   *[]row `json:"result"`
+		Total    *int   `json:"total"`
+		Continue *int   `json:"continue"`
+	}
+	if err := c.get(ctx, nodesPath, url.Values{"id": {strconv.FormatInt(id, 10)}, "fields": {nodeFields}}, &page); err != nil {
+		return false
+	}
+	return page.Result != nil && len(*page.Result) == 0 && page.Continue == nil && (page.Total == nil || *page.Total == 0)
 }
 
 func (a *graphApply) unknown(ref, message string) {

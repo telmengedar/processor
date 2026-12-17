@@ -252,7 +252,6 @@ func TestGraphApplyReplaceSlots(t *testing.T) {
 	if report.Status != "COMPLETED" || len(f.edges) != 1 || f.edges[fixturePair(a, z)].Context != "about" {
 		t.Fatalf("%+v %+v", report, f.edges)
 	}
-	// A different verb at a different pair survives replacement/clear.
 	f.edges[fixturePair(a, b)] = process.Edge{Source: a, Target: b, LinkType: "Unidirectional", Context: "other"}
 	plan.ReplaceEdges[0].Target = nil
 	cleared := c.ApplyGraph(ctx, scope, plan)
@@ -301,7 +300,6 @@ func TestGraphApplyResumeEveryPhase(t *testing.T) {
 			case "edge":
 				f.fail = "POST /api/nodes/101/links"
 			case "marker":
-				// Existing intermediate nodes let the failure target only marker content.
 				initial := applyPlan()
 				first := c.ApplyGraph(ctx, scope, initial)
 				if first.Status != "COMPLETED" {
@@ -401,7 +399,6 @@ func TestGraphApplyFeedbackFixtureTransport(t *testing.T) {
 	if changed.Status != "COMPLETED" || len(f.nodes) != 20 || len(f.edges) != 21 || changed.NodesCreated != 1 || changed.EdgesRemoved != 1 {
 		t.Fatalf("C %+v", changed)
 	}
-	// C-prime is a caller stale-guard skip: the engine is not invoked.
 	writes = len(f.writes)
 	stale := true
 	if !stale {
@@ -649,7 +646,6 @@ func TestGraphApplyDelayedCreateUnknownStopsWrites(t *testing.T) {
 	if pending == nil || attempts != 1 || report.Status != "UNKNOWN" || len(report.Affected) != 1 || report.Affected[0].Root != 7 || report.Affected[0].Type != "entity" || report.Affected[0].Key != "a" || len(f.writes) != 0 {
 		t.Fatalf("pending not held: %+v attempts=%d writes=%v", report, attempts, f.writes)
 	}
-	// The request may still commit after the empty readback and returned UNKNOWN.
 	response, err := base.RoundTrip(pending)
 	if err != nil {
 		t.Fatal(err)
@@ -657,5 +653,43 @@ func TestGraphApplyDelayedCreateUnknownStopsWrites(t *testing.T) {
 	_ = response.Body.Close()
 	if len(f.nodes) != 2 || len(f.writes) != 1 || f.nodes[101]["content"] == "final marker" || attempts != 1 {
 		t.Fatalf("delayed effect or blind resend: %+v writes=%v", f.nodes, f.writes)
+	}
+}
+
+func TestGraphApplyIncompleteDeleteReadbackCannotFinalize(t *testing.T) {
+	for _, body := range []string{`{}`, `{"result":null}`, `{"result":[],"total":1}`} {
+		t.Run(body, func(t *testing.T) {
+			f, c := newApplyFixture(t)
+			scope := process.GraphWriteScope{Root: 7, Types: []string{"entity"}}
+			first := c.ApplyGraph(context.Background(), scope, applyPlan())
+			if first.Status != "COMPLETED" {
+				t.Fatal(first)
+			}
+			victim := first.Resolved["a"]
+			path := fmt.Sprintf("/api/nodes/%d", victim)
+			f.fail = "DELETE " + path
+			base := c.httpClient.Transport
+			if base == nil {
+				base = http.DefaultTransport
+			}
+			attempted := false
+			c.httpClient.Transport = applyTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodDelete && r.URL.Path == path {
+					attempted = true
+				}
+				if attempted && r.Method == http.MethodGet && r.URL.Path == "/api/nodes" && r.URL.Query().Get("id") == fmt.Sprint(victim) {
+					return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+				}
+				return base.RoundTrip(r)
+			})
+			plan := process.GraphPlan{Nodes: []process.GraphNode{{Ref: "b", Type: "entity", Key: "b", Name: "b", Content: "b body"}}, Lookups: []process.GraphLookup{{Ref: "a", Type: "entity", Key: "a"}}, DeleteNodes: []process.GraphDeletion{{Ref: "a", IfNoOutgoingContext: "derived-from"}}, Markers: []process.GraphMarker{{Ref: "b", Content: "FINAL"}}}
+			report := c.ApplyGraph(context.Background(), scope, plan)
+			if !attempted || f.nodes[victim] == nil {
+				t.Fatalf("scenario not reached: %+v", report)
+			}
+			if report.Status != "UNKNOWN" || f.nodes[first.Resolved["b"]]["content"] == "FINAL" {
+				t.Fatalf("incomplete deletion readback accepted: status=%s victimStillPresent=%v marker=%v writes=%v", report.Status, f.nodes[victim] != nil, f.nodes[first.Resolved["b"]]["content"], f.writes)
+			}
+		})
 	}
 }
