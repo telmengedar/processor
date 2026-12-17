@@ -40,6 +40,10 @@ func main() {
 }
 
 func command(ctx context.Context, args []string, in io.Reader, out io.Writer) (exit int) {
+	return commandWithGuard(ctx, args, in, out, protectPrivateProcess)
+}
+
+func commandWithGuard(ctx context.Context, args []string, in io.Reader, out io.Writer, guard func() error) (exit int) {
 	r := receipt{HelperBuild: build, NativeStatus: "failed", NativeErrorCode: "invalid_request", Outcome: "failed", Hold: true}
 	defer func() {
 		if recover() != nil {
@@ -50,6 +54,10 @@ func command(ctx context.Context, args []string, in io.Reader, out io.Writer) (e
 			exit = 1
 		}
 	}()
+	if guard() != nil {
+		r.NativeErrorCode = "dump_protection_unavailable"
+		return 1
+	}
 	var o options
 	f := flag.NewFlagSet("process-run-private", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
