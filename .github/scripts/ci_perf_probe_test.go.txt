@@ -1,0 +1,3 @@
+package process
+import("testing";"runtime";"flag";"time")
+func TestCISandboxPreparationProbe(t *testing.T){ t.Logf("cpus=%d gomax=%d parallel=%s",runtime.NumCPU(),runtime.GOMAXPROCS(0),flag.Lookup("test.parallel").Value.String());start:=time.Now();for i:=0;i<5;i++{sandboxPython(t)};t.Logf("five isolated sandbox preparations=%s",time.Since(start)) }
