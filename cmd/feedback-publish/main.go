@@ -54,6 +54,7 @@ func run(args []string, input io.Reader, output, diagnostic io.Writer, dial conn
 	}
 	f := flag.NewFlagSet("feedback-publish", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
+	selector := f.String("process", "", "feedback-ingest, insight-consolidation, feedback-guidance, or feedback-setup; empty reads Blueprint stdin")
 	mode := f.String("mode", "validate", "validate (offline), check-pin (read-only), or publish (allocates once)")
 	id := f.Int64("memory-root", 0, "existing immutable owned memory-root ID")
 	hash := f.String("memory-root-sha256", "", "exact lowercase SHA256 of root body")
@@ -67,7 +68,26 @@ func run(args []string, input io.Reader, output, diagnostic io.Writer, dial conn
 		return emit("invalid_options")
 	}
 	r.MemoryRoot = process.FeedbackMemoryRoot{ID: *id, SHA256: *hash}
-	raw, err := io.ReadAll(io.LimitReader(input, process.MaxDefinitionBytes+1))
+	var raw []byte
+	var err error
+	if *selector == "" {
+		raw, err = io.ReadAll(io.LimitReader(input, process.MaxDefinitionBytes+1))
+	} else {
+		var selected process.Blueprint
+		switch *selector {
+		case "feedback-ingest":
+			selected = process.FeedbackIngest()
+		case "insight-consolidation":
+			selected = process.FeedbackConsolidation()
+		case "feedback-guidance":
+			selected = process.FeedbackGuidance()
+		case "feedback-setup":
+			selected = process.FeedbackSetup()
+		default:
+			return emit("unknown_process")
+		}
+		raw, err = json.Marshal(selected)
+	}
 	if err != nil || len(raw) > process.MaxDefinitionBytes {
 		return emit("invalid_blueprint")
 	}

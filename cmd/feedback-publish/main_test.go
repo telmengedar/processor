@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
 	"testing"
 
@@ -265,6 +266,79 @@ func TestValidDefinitionDrift(t *testing.T) {
 		r, c := invokeBlueprint(t, g, blueprint(), "publish")
 		if c == 0 || r.Cause != "definition_readback_mismatch" || r.Publication.ProcessID != 101 || r.Publication.Members["data_root"] != 100 || !reflect.DeepEqual(r.CreatedNodes, []int64{101, 102}) || r.UncertainAllocation {
 			t.Fatalf("valid changed definition accepted or ledger lost: %+v code%d", r, c)
+		}
+	}
+}
+
+type forbiddenReader struct{ t *testing.T }
+
+func (r forbiddenReader) Read([]byte) (int, error) {
+	r.t.Fatal("selected process read stdin")
+	return 0, io.EOF
+}
+func TestProcessSelectors(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		builder func() process.Blueprint
+	}{
+		{"feedback-ingest", process.FeedbackIngest},
+		{"insight-consolidation", process.FeedbackConsolidation},
+		{"feedback-guidance", process.FeedbackGuidance},
+		{"feedback-setup", process.FeedbackSetup},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := tc.builder()
+			raw, err := json.Marshal(b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var normalized process.Blueprint
+			if !decode(raw, &normalized) {
+				t.Fatal("builder decode")
+			}
+			canonical, _ := json.Marshal(normalized)
+			var rootBody string
+			for _, n := range b.Nodes {
+				if n.Symbol == "data_root" {
+					rootBody = n.Body.(string)
+				}
+			}
+			for _, mode := range []string{"validate", "check-pin"} {
+				g := newGraph()
+				root := g.nodes[100]
+				root.Content = rootBody
+				g.nodes[100] = root
+				var out, diag bytes.Buffer
+				c := run([]string{"-process", tc.name, "-mode", mode, "-memory-root", "100", "-memory-root-sha256", process.Hash(rootBody), "-blueprint-sha256", process.Hash(string(canonical))}, forbiddenReader{t}, &out, &diag, func() (process.FeedbackPublisher, error) {
+					if mode == "validate" {
+						t.Fatal("offline dial")
+					}
+					return g, nil
+				})
+				var r receipt
+				if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+					t.Fatal(err)
+				}
+				if c != 0 || r.BlueprintSHA256 != process.Hash(string(canonical)) || g.creates != 0 {
+					t.Fatalf("selector %s: %+v code%d", mode, r, c)
+				}
+			}
+		})
+	}
+}
+func TestProcessSelectorFailures(t *testing.T) {
+	for _, tc := range []struct{ selector, hash, cause string }{
+		{"SYNTHETIC_PRIVATE_ARGV", process.Hash("Feedback memory (mamgo)"), "unknown_process"},
+		{"feedback-guidance", process.Hash("wrong body"), "blueprint_root_mismatch"},
+	} {
+		var out, diag bytes.Buffer
+		c := run([]string{"-process", tc.selector, "-mode", "publish", "-memory-root", "100", "-memory-root-sha256", tc.hash}, forbiddenReader{t}, &out, &diag, func() (process.FeedbackPublisher, error) { t.Fatal("invalid selector/pin dialed"); return nil, nil })
+		var r receipt
+		if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+		if c == 0 || r.Cause != tc.cause || bytes.Contains(out.Bytes(), []byte("SYNTHETIC_PRIVATE_ARGV")) || diag.Len() != 0 {
+			t.Fatalf("%+v", r)
 		}
 	}
 }
