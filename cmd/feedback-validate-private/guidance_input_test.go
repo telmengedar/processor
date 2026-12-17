@@ -60,3 +60,42 @@ func TestGuidanceV2Admission(t *testing.T) {
 		})
 	}
 }
+
+func TestGuidanceConsistentDuplicateBeforeDial(t *testing.T) {
+	args := testArgs(t)
+	for i := range args {
+		if args[i] == "before-customer" {
+			args[i] = "guidance"
+		}
+	}
+	args = append(args, "--job-ordinal", "1")
+	for _, duplicate := range []bool{false, true} {
+		name := "unique_control"
+		rows := []int{1, 2}
+		row1, row2 := 1, 1
+		if duplicate {
+			name = "consistent_duplicate"
+			rows = []int{1, 1}
+			row1, row2 = 2, 0
+		}
+		t.Run(name, func(t *testing.T) {
+			// The count and histogram agree with the vector in BOTH cases, so only
+			// duplicate admission can reject the otherwise valid duplicate fixture.
+			histogram := map[string]int{"row1": row1, "row2": row2, "row3": 0, "row4": 0, "row5": 0, "row6": 0, "row7": 0, "row8": 0, "row9": 0}
+			input, _ := json.Marshal(map[string]any{"version": 2, "question": map[string]any{"customerId": 11}, "guidance": map[string]any{"found": false, "skippedRows": rows, "skippedCount": 2, "skippedContractFailureByRow": histogram}})
+			var output bytes.Buffer
+			guardCalls, dialCalls := 0, 0
+			exit := command(args, bytes.NewReader(input), &output, func() error { guardCalls++; return nil }, func() (readClient, error) { dialCalls++; return nil, errPhase })
+			failure := "configuration_unavailable"
+			expectedDial := 1
+			if duplicate {
+				failure = "invalid_input"
+				expectedDial = 0
+			}
+			expected := `{"complete":false,"hold":true,"failure":"` + failure + `"}` + "\n"
+			if guardCalls != 1 || dialCalls != expectedDial || exit != 1 || output.String() != expected {
+				t.Fatalf("consistent duplicate admission: duplicate=%t guardCalls=%d dialCalls=%d exit=%d safeReceipt=%t", duplicate, guardCalls, dialCalls, exit, output.String() == expected)
+			}
+		})
+	}
+}
