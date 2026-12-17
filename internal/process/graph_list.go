@@ -59,7 +59,7 @@ func (e *Engine) graphList(ctx context.Context, tool Tool, args map[string]any, 
 	if ceiling == 0 {
 		ceiling = DefaultGraphListResultBytesCeiling
 	}
-	if ceiling < 0 || tool.GraphRead.ResultBytes != nil && *tool.GraphRead.ResultBytes > ceiling {
+	if tool.GraphRead.ResultBytes != nil && (ceiling < 0 || *tool.GraphRead.ResultBytes > ceiling) {
 		return refuse("scope", "authored graphList result budget exceeds host ceiling")
 	}
 	raw, err := json.Marshal(args["query"])

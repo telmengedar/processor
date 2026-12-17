@@ -584,3 +584,58 @@ func TestGraphListReturnPreservesLegacyOrdinaryData(t *testing.T) {
 		})
 	}
 }
+
+func TestGraphListAbsentBudgetCountsTowardAggregateTransport(t *testing.T) {
+	for _, combined := range []bool{false, true} {
+		t.Run(fmt.Sprint(combined), func(t *testing.T) {
+			result := GraphListResult{Nodes: []GraphListNode{{ID: 1, Type: "fact", Content: strings.Repeat("x", 20000)}}, Count: 1}
+			raw, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ordinary := strings.Repeat("y", 20000)
+			if len(raw) >= MaxContextBytes || len(raw)+len(ordinary) <= MaxContextBytes {
+				t.Fatal("fixture does not distinguish local and aggregate bounds")
+			}
+			g := &budgetGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, result: result}
+			b := budgetForwardBlueprint(nil, "", false)
+			b.Inputs["ordinary"] = Declaration{Type: "string"}
+			if combined {
+				step := b.Nodes[2].Body.(Step)
+				step.Exports = map[string]any{"listing": budgetBinding("result", "value"), "ordinary": budgetBinding("argument", "ordinary")}
+				b.Nodes[2].Body = step
+			}
+			pub, err := Import(context.Background(), g, b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := (&Engine{Graph: g}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}, "ordinary": ordinary}})
+			if g.reads != 1 {
+				t.Fatalf("reader not reached %+v reads%d", response, g.reads)
+			}
+			if combined {
+				if response.Error == nil || response.Error.Code != "transport_bound" || response.Output != nil || len(response.Trace) != 1 || response.Trace[0].Key != "list" {
+					t.Fatalf("unbudgeted result escaped aggregate cap %+v", response)
+				}
+			} else if response.Status != "completed" || response.Error != nil || response.Output == nil {
+				t.Fatalf("single below-limit result refused %+v", response)
+			}
+		})
+	}
+}
+
+func TestGraphListAbsentBudgetIgnoresHostCeiling(t *testing.T) {
+	for _, ceiling := range []int{-1, 1, 0} {
+		t.Run(fmt.Sprint(ceiling), func(t *testing.T) {
+			g := &budgetGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, result: GraphListResult{Nodes: []GraphListNode{{ID: 1, Type: "fact", Content: strings.Repeat("x", 20000)}}, Count: 1}}
+			pub, err := Import(context.Background(), g, budgetForwardBlueprint(nil, "", false))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := (&Engine{Graph: g, GraphListResultBytesCeiling: ceiling}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}}})
+			if g.reads != 1 || response.Status != "completed" || response.Error != nil || response.Output == nil {
+				t.Fatalf("host ceiling affected omitted budget %+v reads%d", response, g.reads)
+			}
+		})
+	}
+}
