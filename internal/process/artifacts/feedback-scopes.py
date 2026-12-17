@@ -31,30 +31,34 @@ def nearest_area(job, reference):
     return min(candidates)[1] if candidates else None
 
 
-def scope_chain(customer_id, job, reference):
-    """Return the fixed finest-first identity keys; missing levels are omitted."""
+def scope_entries(customer_id, job, reference):
+    """Return fixed structural rows with identity keys; missing levels are omitted."""
     customer = 'Insight Customer ' + str(customer_id)
     category, expertise = job.get('mgoCategory'), job.get('expertise')
     if category is None or category == -1:
-        return [customer]
+        return [{'row': 9, 'key': customer}]
     country = normalise(job.get('country') or '')
     state = canonical_state(job.get('state') or '', reference)
     city = normalise(job.get('city') or '')
     area = nearest_area(job, reference)
     places = []
     if country and state and city:
-        places.append('City ' + country + ' / ' + state + ' / ' + city)
+        places.append((3, 'City ' + country + ' / ' + state + ' / ' + city))
     if area is not None:
-        places.append('Area ' + area)
+        places.append((2, 'Area ' + area))
     if country and state:
-        places.append('Region ' + country + ' / ' + state)
+        places.append((1, 'Region ' + country + ' / ' + state))
     profile = customer + ' | Job category ' + str(category)
     profiles = []
     if expertise is not None and expertise != 0:
-        profiles.append(profile + ' | Expertise ' + str(expertise))
-    profiles.append(profile)
+        profiles.append((4, profile + ' | Expertise ' + str(expertise)))
+    profiles.append((8, profile))
     result = []
-    for prefix in profiles:
-        result.extend(prefix + ' | ' + place for place in places)
-        result.append(prefix)
-    return result + [customer]
+    for row, prefix in profiles:
+        result.extend({'row': row - offset, 'key': prefix + ' | ' + place} for offset, place in places)
+        result.append({'row': row, 'key': prefix})
+    return result + [{'row': 9, 'key': customer}]
+
+
+def scope_chain(customer_id, job, reference):
+    return [entry['key'] for entry in scope_entries(customer_id, job, reference)]

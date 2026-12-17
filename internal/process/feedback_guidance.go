@@ -23,9 +23,9 @@ func FeedbackGuidance() Blueprint {
 	add("reference", Step{Version: 2, Key: "reference", Kind: "action", Input: map[string]any{"query": map[string]any{"type": "location-reference", "name": "Location reference"}}, Exports: map[string]any{"listing": bind("result", "")}})
 	add("chain", Step{Version: 2, Key: "chain", Kind: "code", Input: map[string]any{"listing": bind("transport", "listing"), "question": bind("argument", "question")}, Exports: map[string]any{"prepared": bind("result", "")}})
 	code("chain", common+"\ndef execute(c):\n listing=c.pop('listing')\n question=c.pop('question')\n return {'mode':'result','value':guidance_query(question,listing)}")
-	add("insights", Step{Version: 2, Key: "insights", Kind: "action", Input: map[string]any{"query": bind("transport", "prepared.query")}, Exports: map[string]any{"keys": bind("transport", "prepared.keys"), "listing": bind("result", "")}})
-	add("select", Step{Version: 2, Key: "select", Kind: "code", Input: map[string]any{"listing": bind("transport", "listing"), "keys": bind("transport", "keys")}, Exports: map[string]any{"answer": bind("result", "")}})
-	code("select", common+"\ndef execute(c):\n listing=c.pop('listing')\n keys=c.pop('keys')\n return {'mode':'result','value':guidance_answer(keys,listing)}")
+	add("insights", Step{Version: 2, Key: "insights", Kind: "action", Input: map[string]any{"query": bind("transport", "prepared.query")}, Exports: map[string]any{"scopes": bind("transport", "prepared.scopes"), "listing": bind("result", "")}})
+	add("select", Step{Version: 2, Key: "select", Kind: "code", Input: map[string]any{"listing": bind("transport", "listing"), "scopes": bind("transport", "scopes")}, Exports: map[string]any{"answer": bind("result", "")}})
+	code("select", common+"\ndef execute(c):\n listing=c.pop('listing')\n scopes=c.pop('scopes')\n return {'mode':'result','value':guidance_answer(scopes,listing)}")
 	add("done", Step{Version: 2, Key: "done", Kind: "return", Output: map[string]any{"answer": bind("transport", "answer")}})
 	b.Edges = append(b.Edges, DraftEdge{From: "reference_reader", To: "reference", Role: "tool"}, DraftEdge{From: "insight_reader", To: "insights", Role: "tool"})
 	for _, pair := range [][2]string{{"reference", "chain"}, {"chain", "insights"}, {"insights", "select"}, {"select", "done"}} {

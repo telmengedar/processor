@@ -10,12 +10,14 @@ def guidance_query(question, envelope):
     if len(nodes) != 1 or nodes[0]['type'] != 'location-reference' or nodes[0]['name'] != 'Location reference':
         raise ValueError('invalid location reference listing')
     reference = json.loads(nodes[0]['content'])
-    keys = scope_chain(question['customerId'], question, reference)
+    scopes = scope_entries(question['customerId'], question, reference)
+    keys = [scope['key'] for scope in scopes]
     names = [json.dumps(name, ensure_ascii=False) for key in keys for name in (key, key + ' — %')]
-    return {'keys': keys, 'query': {'type': 'insight', 'path': '[type:insight,name:' + '|'.join(names) + ']'}}
+    return {'scopes': scopes, 'query': {'type': 'insight', 'path': '[type:insight,name:' + '|'.join(names) + ']'}}
 
 
-def guidance_answer(keys, envelope):
+def guidance_answer(scopes, envelope):
+    keys = [scope['key'] for scope in scopes]
     nodes = guidance_listing(envelope)
     by_key = {}
     for node in nodes:
@@ -24,14 +26,8 @@ def guidance_answer(keys, envelope):
             raise ValueError('invalid insight identity')
         by_key[key] = node
     skipped = []
-    for key in keys:
-        index = 9
-        if ' | Job category ' in key:
-            index = 4 if ' | Expertise ' in key else 8
-            for segment, offset in [(' | City ', 3), (' | Area ', 2), (' | Region ', 1)]:
-                if segment in key:
-                    index -= offset
-                    break
+    for scope in scopes:
+        key, index = scope['key'], scope['row']
         if key not in by_key:
             continue
         node = by_key[key]

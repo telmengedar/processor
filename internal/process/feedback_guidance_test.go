@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -42,7 +43,16 @@ func TestFeedbackGuidanceNative(t *testing.T) {
 	makeRow := func(id int64, key, outcome string) GraphListNode {
 		return GraphListNode{ID: id, Type: "insight", Name: key + " — synthetic", Content: "Für Jobs gilt:\n- Prüfe den Nachweis.\n\nFields\nextractOutcome: " + fmt.Sprintf("%q", outcome) + "\nconsolidatedAt: \"2026-12-17T10:00:00Z\""}
 	}
-	for _, name := range []string{"G1", "G2", "G3", "G4", "G5", "all-markers", "recovered", "duplicate", "unsent", "tenth", "reference-error", "insight-error", "no-coordinates", "expertise-zero", "category-missing", "alias"} {
+	names := []string{"G1", "G2", "G3", "G4", "G5", "all-markers", "recovered", "duplicate", "unsent", "tenth", "reference-error", "insight-error", "no-coordinates", "expertise-zero", "category-missing", "alias"}
+	rowCases := map[string]int{}
+	for row := 1; row <= 9; row++ {
+		for _, kind := range []string{"select", "marker"} {
+			name := fmt.Sprintf("%s-row-%d", kind, row)
+			names = append(names, name)
+			rowCases[name] = row
+		}
+	}
+	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			g := &guidanceGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, reference: reference, rows: []GraphListNode{makeRow(33, c, "valid"), makeRow(34, k, "valid")}}
 			question := map[string]any{"customerId": 90001, "mgoCategory": 17, "expertise": 1, "country": "DE", "state": "Bayern", "city": "Gersthofen", "latitude": 48.4240, "longitude": 10.8730}
@@ -50,6 +60,7 @@ func TestFeedbackGuidanceNative(t *testing.T) {
 			wantRow := 8
 			wantID := 34
 			skipped := 0
+			expectedSkipped := []any{}
 			failed := false
 			switch name {
 			case "G2":
@@ -114,6 +125,38 @@ func TestFeedbackGuidanceNative(t *testing.T) {
 				delete(question, "latitude")
 				delete(question, "longitude")
 			}
+			if row, ok := rowCases[name]; ok {
+				e := k + " | Expertise 1"
+				city := " | City de / bayern / gersthofen"
+				area := " | Area augsburg"
+				state := " | Region de / bayern"
+				keys := []string{e + city, e + area, e + state, e, k + city, k + area, k + state, k, c}
+				g.rows = []GraphListNode{}
+				if strings.HasPrefix(name, "select") {
+					for n := 9; n >= row; n-- {
+						g.rows = append(g.rows, makeRow(int64(100+n), keys[n-1], "valid"))
+					}
+					wantRow = row
+					wantID = 100 + row
+				} else {
+					g.rows = append(g.rows, makeRow(int64(100+row), keys[row-1], "contract-failure"))
+					skipped = 1
+					expectedSkipped = []any{map[string]any{"row": float64(row), "reason": "contract-failure"}}
+					if row == 9 {
+						wantFound = false
+					} else {
+						g.rows = append(g.rows, makeRow(33, c, "valid"))
+						wantRow = 9
+						wantID = 33
+					}
+				}
+			} else if skipped > 0 {
+				expectedSkipped = []any{map[string]any{"row": float64(8), "reason": "contract-failure"}}
+				if skipped == 2 {
+					expectedSkipped = append(expectedSkipped, map[string]any{"row": float64(9), "reason": "contract-failure"})
+				}
+			}
+
 			pub, err := Import(context.Background(), g, FeedbackGuidance())
 			if err != nil {
 				t.Fatal(err)
@@ -193,13 +236,17 @@ func TestFeedbackGuidanceNative(t *testing.T) {
 					t.Fatal(answer)
 				}
 			}
-			if skipped > 0 {
-				rows := answer["skipped"].([]any)
-				first := rows[0].(map[string]any)
-				if first["row"] != float64(8) || first["reason"] != "contract-failure" {
-					t.Fatal(answer)
-				}
+			expected := map[string]any{"found": wantFound, "skipped": expectedSkipped}
+			if wantFound {
+				expected["scope"] = map[string]any{"row": float64(wantRow), "label": "synthetic"}
+				expected["text"] = "Für Jobs gilt:\n- Prüfe den Nachweis."
+				expected["consolidatedAt"] = "2026-12-17T10:00:00Z"
+				expected["insightId"] = float64(wantID)
 			}
+			if len(result.Output) != 1 || !reflect.DeepEqual(answer, expected) {
+				t.Fatalf("exact output mismatch got %+v want %+v", answer, expected)
+			}
+
 		})
 	}
 }
