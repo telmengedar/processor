@@ -60,7 +60,7 @@ func FeedbackConsolidation() Blueprint {
 	add("writer", "process-tool", map[string]any{"version": 2, "name": "write_insights", "description": "Settle one complete scope", "builtin": "graphApply", "schema": Schema{Type: "object", AdditionalProperties: true}, "graphWrite": map[string]any{"root": root, "types": []string{"insight", "insight-basis", "customer", "fact"}}})
 	add("customer_reader", "process-tool", map[string]any{"version": 2, "name": "read_customer", "description": "Exact customer identity", "builtin": "graphList", "schema": Schema{Type: "object", AdditionalProperties: true}, "graphRead": map[string]any{"root": root, "maxNodes": 1, "resultBytes": 32768}})
 	step("customer", "action", map[string]any{"customerId": bind("argument", "customerId")}, map[string]any{"customer": bind("result", "")})
-	add("customer_code", "process-step-code", "import json\ndef execute(c):\n i=c.pop('customerId')\n c['query']={'type':'customer','path':'[type:customer,name:'+json.dumps('Customer '+str(i))+'|'+json.dumps('Customer '+str(i)+' — %')+']'}\n return {'mode':'continue'}")
+	add("customer_code", "process-step-code", "import json\ndef execute(c):\n i=c.pop('customerId')\n c['query']={'type':'customer','path':'[type:customer,name:'+json.dumps('Customer '+str(i),ensure_ascii=False)+'|'+json.dumps('Customer '+str(i)+' — %',ensure_ascii=False)+']'}\n return {'mode':'continue'}")
 	b.Edges = append(b.Edges, DraftEdge{From: "customer_code", To: "customer", Role: "code"}, DraftEdge{From: "customer_reader", To: "customer", Role: "tool"})
 	step("customer_check", "code", map[string]any{"customerId": bind("argument", "customerId"), "customer": carried("customer")}, map[string]any{"customer": carried("customer")})
 	code("customer_check", "p5_customer(c)")
@@ -90,7 +90,7 @@ func FeedbackConsolidation() Blueprint {
 			if key == "insights" {
 				kind = "insight"
 			}
-			hook += " seed='[type:customer,name:'+json.dumps('Customer '+str(customer_id))+'|'+json.dumps('Customer '+str(customer_id)+' — %')+']'\n c['query']={'type':'" + kind + "','path':seed+" + jsonString(suffix[i-1]) + "}\n"
+			hook += " seed='[type:customer,name:'+json.dumps('Customer '+str(customer_id),ensure_ascii=False)+'|'+json.dumps('Customer '+str(customer_id)+' — %',ensure_ascii=False)+']'\n c['query']={'type':'" + kind + "','path':seed+" + jsonString(suffix[i-1]) + "}\n"
 		}
 		hook += " return {'mode':'continue'}"
 		add(key+"_code", "process-step-code", hookWithJSON(hook))
