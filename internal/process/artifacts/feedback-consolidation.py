@@ -67,12 +67,19 @@ def p5_dataset(c):
         fields = parse_fields(row['content'])
         jobs[p5_key(row)] = fields
     facts = {}
+    seen_facts = set()
     for source in ['customerFacts','jobFacts','campaignFacts']:
         for row in p5_rows(c.pop(source), 'fact'):
             key = p5_key(row)
-            if key in facts:
+            if key in seen_facts:
                 raise ValueError('duplicate fact')
+            seen_facts.add(key)
             fact = parse_fields(row['content'])
+            support = fact['support']
+            if type(support) is not int or support < 0:
+                raise ValueError('invalid fact support')
+            if support == 0:
+                continue
             fact.update(key=key, latestEvidenceAt=p5_date(fact))
             target = key[5:].split(' | ',1)[0]
             fact['target'] = target

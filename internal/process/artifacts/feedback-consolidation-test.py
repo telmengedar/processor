@@ -139,3 +139,27 @@ assert p5_evidence_instant(p5_date({'latestEvidenceAt':'2026-12-18T00:00:00,0000
 print('All accepted fractional digits compared exactly, including7/8digits and equal trailingzero representations')
 
 assert p5_evidence_instant(p5_date({'latestEvidenceAt':'2026-12-18.10Z'}))==p5_evidence_instant('2026-12-18T10:00:00Z')
+
+def support_dataset(support, latest='2026-12-18T00:00:00Z', duplicate=False, kind='fact'):
+ fields=fixture_fact(0)
+ fields.update(scope='customer',support=support)
+ if latest is None:fields.pop('latestEvidenceAt',None)
+ else:fields['latestEvidenceAt']=latest
+ row={'type':kind,'name':'Fact Customer 9 | demand | skills: test','content':content('Fact',fields)}
+ c={}
+ for key,rows in [('reference',[{'type':'location-reference','name':'Location reference','content':compact({'referenceVersion':'test','areas':[]})}]),('jobs',[]),('customerFacts',[row]),('jobFacts',[row] if duplicate else []),('campaignFacts',[]),('insights',[])]:c[key]={'ok':True,'value':{'nodes':rows,'count':len(rows)}}
+ return p5_dataset(c)[2]
+assert len(support_dataset(1))==1
+for latest in ['2026-12-18T00:00:00Z',None,'']:
+ assert support_dataset(0,latest)=={}
+for invalid in [False,0.0,'0',-1,None]:
+ try:support_dataset(invalid)
+ except ValueError as error:assert str(error)=='invalid fact support'
+ else:raise AssertionError('invalid support coerced')
+try:support_dataset(0,None,duplicate=True)
+except ValueError as error:assert str(error)=='duplicate fact'
+else:raise AssertionError('support0 bypassed duplicate custody')
+try:support_dataset(0,None,kind='feedback')
+except ValueError as error:assert str(error)=='unexpected type'
+else:raise AssertionError('support0 bypassed type custody')
+print('REV16 support0 ignored before latest validation; committed positive retained; support types and structural custody remain strict')
