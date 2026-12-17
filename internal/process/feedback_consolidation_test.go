@@ -188,7 +188,7 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 			})
 			engine := &Engine{Graph: g, Python: p, Model: consolidationConfiguredModel{model}}
 			result := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
-			assertConsolidationReceiptRows(t, result.Output)
+			assertConsolidationCustomerReceiptRows(t, result.Output)
 			if result.Status != "completed" || result.Error != nil {
 				t.Fatalf("run=%+v calls=%d plans=%d", result, calls, len(g.plans))
 			}
@@ -207,7 +207,7 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 			g.plans = nil
 			calls = 0
 			replay := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
-			assertConsolidationReceiptRows(t, replay.Output)
+			assertConsolidationCustomerReceiptRows(t, replay.Output)
 			if replay.Status != "completed" || calls != 0 {
 				t.Fatalf("replay=%+v calls=%d", replay, calls)
 			}
@@ -217,7 +217,7 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 			previous := g.rows["insight"][0].Content
 			g.rows["customer"][0].Content = "Synthetic\n\nFields\ncustomerId: 9\nname: \"Renamed customer\""
 			renamed := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
-			assertConsolidationReceiptRows(t, renamed.Output)
+			assertConsolidationCustomerReceiptRows(t, renamed.Output)
 			if renamed.Status != "completed" || calls != 0 || len(g.plans) != 1 {
 				t.Fatalf("relabel error=%v calls=%d plans=%d", renamed.Error, calls, len(g.plans))
 			}
@@ -248,7 +248,7 @@ func TestFeedbackConsolidationNativeRepairReplay(t *testing.T) {
 			g.plans = nil
 			g.rows["customer"][0].Content = "Synthetic\n\nFields\ncustomerId: 9\nname: \"   \""
 			missing := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
-			assertConsolidationReceiptRows(t, missing.Output)
+			assertConsolidationCustomerReceiptRows(t, missing.Output)
 			if missing.Status != "completed" || calls != 0 || len(g.plans) != 1 || !strings.Contains(g.rows["insight"][0].Content, `customerLabelSource: "fallback"`) || !strings.Contains(g.rows["insight"][0].Name, "Kunde 9") {
 				t.Fatalf("fallback error=%v calls=%d plans=%d", missing.Error, calls, len(g.plans))
 			}
@@ -316,6 +316,7 @@ func TestFeedbackConsolidationNativeStaged(t *testing.T) {
 		return completion.Result{Text: string(raw)}, nil
 	})
 	result := (&Engine{Graph: g, Python: p, Model: consolidationConfiguredModel{model}}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+	assertConsolidationCustomerReceiptRows(t, result.Output)
 	if result.Status != "completed" || result.Error != nil {
 		t.Fatalf("error=%v chunks=%d merges=%d calls=%d", result.Error, chunks, merges, calls)
 	}
@@ -327,6 +328,7 @@ func TestFeedbackConsolidationNativeStaged(t *testing.T) {
 	}
 	t.Logf("native staged chunks=%d merges=%d calls=%d planBytes=%d contentBytes=%d providerCalls=0", chunks, merges, calls, len(mustConsolidationJSON(g.plans[0])), len(g.plans[0].Markers[0].Content))
 }
+
 func mustConsolidationJSON(v any) []byte { raw, _ := json.Marshal(v); return raw }
 
 func TestFeedbackConsolidationREV10CustomerRead(t *testing.T) {
@@ -900,6 +902,7 @@ func TestFeedbackConsolidationFreeTextReasonFailsContract(t *testing.T) {
 			})
 			engine := &Engine{Graph: g, Python: p, Model: consolidationConfiguredModel{model}}
 			result := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+			assertConsolidationCustomerReceiptRows(t, result.Output)
 			if result.Status != "completed" || result.Error != nil {
 				t.Fatalf("run=%+v calls=%d plans=%d", result, calls, len(g.plans))
 			}
@@ -918,6 +921,7 @@ func TestFeedbackConsolidationFreeTextReasonFailsContract(t *testing.T) {
 			g.plans = nil
 			calls = 0
 			replay := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+			assertConsolidationCustomerReceiptRows(t, replay.Output)
 			if replay.Status != "completed" || calls != 0 {
 				t.Fatalf("replay=%+v calls=%d", replay, calls)
 			}
@@ -927,6 +931,7 @@ func TestFeedbackConsolidationFreeTextReasonFailsContract(t *testing.T) {
 			previous := g.rows["insight"][0].Content
 			g.rows["customer"][0].Content = "Synthetic\n\nFields\ncustomerId: 9\nname: \"Renamed customer\""
 			renamed := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+			assertConsolidationCustomerReceiptRows(t, renamed.Output)
 			if renamed.Status != "completed" || calls != 0 || len(g.plans) != 1 {
 				t.Fatalf("relabel error=%v calls=%d plans=%d", renamed.Error, calls, len(g.plans))
 			}
@@ -957,6 +962,7 @@ func TestFeedbackConsolidationFreeTextReasonFailsContract(t *testing.T) {
 			g.plans = nil
 			g.rows["customer"][0].Content = "Synthetic\n\nFields\ncustomerId: 9\nname: \"   \""
 			missing := engine.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+			assertConsolidationCustomerReceiptRows(t, missing.Output)
 			if missing.Status != "completed" || calls != 0 || len(g.plans) != 1 || !strings.Contains(g.rows["insight"][0].Content, `customerLabelSource: "fallback"`) || !strings.Contains(g.rows["insight"][0].Name, "Kunde 9") {
 				t.Fatalf("fallback error=%v calls=%d plans=%d", missing.Error, calls, len(g.plans))
 			}
@@ -1204,6 +1210,7 @@ print(compact({'customer':[customer],'location-reference':[reference_node],'cust
 		return completion.Result{Text: `{"checks":[{"category":"skills","check":"Pruefe.","strength":"must","basis":["f0"]}],"omitted":[]}`}, nil
 	})
 	result := (&Engine{Graph: g, Python: sandboxPython(t), Model: consolidationConfiguredModel{model}}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+	assertConsolidationCustomerReceiptRows(t, result.Output)
 	if result.Status != "completed" || result.Error != nil || calls != 1 || len(g.plans) != 1 {
 		t.Fatalf("error=%v calls=%d writes=%d", result.Error, calls, len(g.plans))
 	}
@@ -1224,7 +1231,7 @@ print(compact({'customer':[customer],'location-reference':[reference_node],'cust
 	if deleted.Status != "completed" || deleted.Error != nil || calls != 0 || len(g.rows["insight"]) != 0 || len(g.rows["insight-basis"]) != 0 {
 		t.Fatalf("withdrawal error=%v calls=%d", deleted.Error, calls)
 	}
-	assertConsolidationReceiptRows(t, deleted.Output)
+	assertConsolidationCustomerReceiptRows(t, deleted.Output)
 	if !strings.Contains(string(mustConsolidationJSON(deleted.Output)), `"outcome":"deleted"`) {
 		t.Fatal("missing deleted outcome")
 	}
@@ -1283,6 +1290,7 @@ print(compact({'customer':[customer],'location-reference':[reference_node],'cust
 		return completion.Result{Text: `{"checks":[{"category":"skills","check":"Pruefe.","strength":"must","basis":["f0"]}],"omitted":[]}`}, nil
 	})
 	result := (&Engine{Graph: g, Python: sandboxPython(t), Model: consolidationConfiguredModel{model}}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"customerId": 9}})
+	assertConsolidationCustomerReceiptRows(t, result.Output)
 	if result.Status != "completed" || result.Error != nil || calls != 1 || len(g.plans) != 1 {
 		t.Fatalf("error=%v calls=%d writes=%d", result.Error, calls, len(g.plans))
 	}
@@ -1292,7 +1300,7 @@ print(compact({'customer':[customer],'location-reference':[reference_node],'cust
 	t.Logf("Native R7 740x1408-byte synthetic max-envelope rows/read, body<=1280, completeDaggregate740; producerfieldmaxproof remainsP2; provider0,resultBytes=%d", len(mustConsolidationJSON(GraphListResult{Nodes: g.rows["feedback"], Count: 740})))
 }
 
-func assertConsolidationReceiptRows(t *testing.T, output any) {
+func assertConsolidationCustomerReceiptRows(t *testing.T, output any) {
 	t.Helper()
 	var body struct {
 		Receipt struct {
@@ -1302,10 +1310,13 @@ func assertConsolidationReceiptRows(t *testing.T, output any) {
 	if err := json.Unmarshal(mustConsolidationJSON(output), &body); err != nil {
 		t.Fatal(err)
 	}
+	if len(body.Receipt.Scopes) == 0 {
+		t.Fatal("missing customer scope receipt")
+	}
 	for _, scope := range body.Receipt.Scopes {
 		row, ok := scope["row"].(float64)
-		if !ok || row < 1 || row > 9 || row != float64(int(row)) {
-			t.Fatalf("invalid structuralrow %v", scope)
+		if !ok || row != 9 {
+			t.Fatalf("customer structural row: got %v, want 9; scope=%v", row, scope)
 		}
 	}
 }
