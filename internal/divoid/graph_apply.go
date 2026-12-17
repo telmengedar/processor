@@ -24,6 +24,7 @@ type graphApply struct {
 	updated    map[string]bool
 	created    map[string]bool
 	verified   map[int64]bool
+	readCause  error
 }
 
 // ApplyGraph applies one validated scoped plan with confirmed ordered effects.
@@ -154,7 +155,7 @@ func (c *Client) ApplyGraph(ctx context.Context, scope process.GraphWriteScope, 
 		id := a.nodes[e.Source].ID
 		edges, err := c.Links(ctx, id)
 		if err != nil {
-			a.failed(e.Source, "replacement adjacency unavailable")
+			a.failed(e.Source, "replacement adjacency unavailable: "+err.Error())
 			return a.report
 		}
 		for _, edge := range edges {
@@ -173,14 +174,14 @@ func (c *Client) ApplyGraph(ctx context.Context, scope process.GraphWriteScope, 
 		}
 		edge, found, err := a.pair(ctx, source, target)
 		if err != nil {
-			a.failed(e.Source, "removal adjacency unavailable")
+			a.failed(e.Source, "removal adjacency unavailable: "+err.Error())
 			return a.report
 		}
 		if !found {
 			continue
 		}
 		if edge.Source != source || edge.Target != target || edge.Context != e.Context || edge.LinkType != e.LinkType {
-			a.report.Error = "removal metadata conflict"
+			a.failed(e.Source, "removal metadata conflict")
 			return a.report
 		}
 		if !a.remove(ctx, e.Source, edge) {
@@ -194,17 +195,17 @@ func (c *Client) ApplyGraph(ctx context.Context, scope process.GraphWriteScope, 
 		}
 		edges, err := c.Links(ctx, id)
 		if err != nil {
-			a.failed(d.Ref, "deletion adjacency unavailable")
+			a.failed(d.Ref, "deletion adjacency unavailable: "+err.Error())
 			return a.report
 		}
 		guarded := false
 		for _, edge := range edges {
 			if err := a.checkEndpoint(ctx, edge.Source); err != nil {
-				a.report.Error = err.Error()
+				a.failed(d.Ref, "delete endpoint: "+err.Error())
 				return a.report
 			}
 			if err := a.checkEndpoint(ctx, edge.Target); err != nil {
-				a.report.Error = err.Error()
+				a.failed(d.Ref, "delete endpoint: "+err.Error())
 				return a.report
 			}
 			if edge.Source == id && edge.LinkType == "Unidirectional" && edge.Context == d.IfNoOutgoingContext {
@@ -216,14 +217,16 @@ func (c *Client) ApplyGraph(ctx context.Context, scope process.GraphWriteScope, 
 			continue
 		}
 		if err := a.checkEndpoint(ctx, id); err != nil {
-			a.report.Error = err.Error()
+			a.failed(d.Ref, "delete endpoint: "+err.Error())
 			return a.report
 		}
 		if err := c.DiscardNode(ctx, id); err != nil {
 			a.failed(d.Ref, "delete: "+err.Error())
 			return a.report
 		}
-		if !c.confirmGraphNodeAbsent(ctx, id) {
+		absent, readErr := c.confirmGraphNodeAbsent(ctx, id)
+		if !absent {
+			a.readCause = readErr
 			a.failed(d.Ref, "deletion effect unresolved")
 			return a.report
 		}
@@ -253,7 +256,7 @@ func (c *Client) ApplyGraph(ctx context.Context, scope process.GraphWriteScope, 
 	for _, e := range plan.ReplaceEdges {
 		edges, err := c.Links(ctx, a.nodes[e.Source].ID)
 		if err != nil {
-			a.failed(e.Source, "final replacement readback unavailable")
+			a.failed(e.Source, "final replacement readback unavailable: "+err.Error())
 			return a.report
 		}
 		count := 0
@@ -297,19 +300,23 @@ func (c *Client) ApplyGraph(ctx context.Context, scope process.GraphWriteScope, 
 	return a.report
 }
 
-func (c *Client) confirmGraphNodeAbsent(ctx context.Context, id int64) bool {
+func (c *Client) confirmGraphNodeAbsent(ctx context.Context, id int64) (bool, error) {
 	var page struct {
 		Result   *[]row `json:"result"`
 		Total    *int   `json:"total"`
 		Continue *int   `json:"continue"`
 	}
 	if err := c.get(ctx, nodesPath, url.Values{"id": {strconv.FormatInt(id, 10)}, "fields": {nodeFields}}, &page); err != nil {
-		return false
+		return false, err
 	}
-	return page.Result != nil && len(*page.Result) == 0 && page.Continue == nil && (page.Total == nil || *page.Total == 0)
+	return page.Result != nil && len(*page.Result) == 0 && page.Continue == nil && (page.Total == nil || *page.Total == 0), nil
 }
 
 func (a *graphApply) unknown(ref, message string) {
+	if a.readCause != nil {
+		message += ": " + a.readCause.Error()
+		a.readCause = nil
+	}
 	a.report.Status = "UNKNOWN"
 	a.report.Operations = append(a.report.Operations, process.GraphOperation{Phase: a.report.Phase, Ref: ref, Outcome: message})
 	a.report.Error = fmt.Sprintf("%s key=%q: %s", a.report.Phase, a.identities[ref].Key, message)
@@ -335,7 +342,10 @@ func (a *graphApply) checkEndpoint(ctx context.Context, id int64) error {
 		return nil
 	}
 	node, found, err := a.client.Node(ctx, id, nil)
-	if err != nil || !found || node.ID == a.scope.Root || node.RootNodeID != a.scope.Root || !a.allowed[node.Type] {
+	if err != nil {
+		return fmt.Errorf("endpoint read: %w", err)
+	}
+	if !found || node.ID == a.scope.Root || node.RootNodeID != a.scope.Root || !a.allowed[node.Type] {
 		return fmt.Errorf("endpoint scope unverified")
 	}
 	a.verified[id] = true
@@ -343,6 +353,7 @@ func (a *graphApply) checkEndpoint(ctx context.Context, id int64) error {
 }
 
 func (a *graphApply) verifyNode(ctx context.Context, ref, name, content string, skip bool) bool {
+	a.readCause = nil
 	id := a.nodes[ref].ID
 	var page struct {
 		Result []struct {
@@ -352,6 +363,7 @@ func (a *graphApply) verifyNode(ctx context.Context, ref, name, content string, 
 	}
 	err := a.client.get(ctx, nodesPath, url.Values{"id": {strconv.FormatInt(id, 10)}, "fields": {nodeFields + ",skipEmbedding"}}, &page)
 	if err != nil || len(page.Result) != 1 {
+		a.readCause = err
 		return false
 	}
 	node := page.Result[0]
@@ -372,14 +384,19 @@ func (a *graphApply) setNode(ctx context.Context, ref, name, content string, ski
 			SkipEmbedding *bool `json:"skipEmbedding"`
 		} `json:"result"`
 	}
-	if err := a.client.get(ctx, nodesPath, url.Values{"id": {strconv.FormatInt(n.ID, 10)}, "fields": {nodeFields + ",skipEmbedding"}}, &page); err != nil || len(page.Result) != 1 {
-		a.failed(ref, "node metadata unavailable")
+	err := a.client.get(ctx, nodesPath, url.Values{"id": {strconv.FormatInt(n.ID, 10)}, "fields": {nodeFields + ",skipEmbedding"}}, &page)
+	if err != nil {
+		a.failed(ref, "node metadata unavailable: "+err.Error())
+		return false
+	}
+	if len(page.Result) != 1 {
+		a.failed(ref, "node metadata unavailable: expected exactly one row")
 		return false
 	}
 	stored := page.Result[0]
 	identity := a.identities[ref]
 	if stored.ID != n.ID || stored.RootNodeID == nil || *stored.RootNodeID != identity.Root || stored.Type != identity.Type || stored.SkipEmbedding == nil {
-		a.report.Error = "node scope or metadata unverified"
+		a.failed(ref, "node scope or metadata unverified")
 		return false
 	}
 	if stored.Name != name {
@@ -445,26 +462,27 @@ func (a *graphApply) pair(ctx context.Context, source, target int64) (process.Ed
 func (a *graphApply) verifyEdge(ctx context.Context, e process.GraphEdge) bool {
 	source, target := a.nodes[e.Source].ID, a.nodes[e.Target].ID
 	edge, found, err := a.pair(ctx, source, target)
+	a.readCause = err
 	return err == nil && found && edge.Source == source && edge.Target == target && edge.LinkType == e.LinkType && edge.Context == e.Context
 }
 
 func (a *graphApply) ensure(ctx context.Context, e process.GraphEdge) bool {
 	source, target := a.nodes[e.Source].ID, a.nodes[e.Target].ID
 	if err := a.checkEndpoint(ctx, source); err != nil {
-		a.report.Error = err.Error()
+		a.failed(e.Source, "ensure endpoint: "+err.Error())
 		return false
 	}
 	if err := a.checkEndpoint(ctx, target); err != nil {
-		a.report.Error = err.Error()
+		a.failed(e.Source, "ensure endpoint: "+err.Error())
 		return false
 	}
 	edge, found, err := a.pair(ctx, source, target)
 	if err != nil {
-		a.failed(e.Source, "edge adjacency unavailable")
+		a.failed(e.Source, "edge adjacency unavailable: "+err.Error())
 		return false
 	}
 	if found && (edge.Source != source || edge.Target != target) {
-		a.report.Error = "stored edge orientation conflict"
+		a.failed(e.Source, "stored edge orientation conflict")
 		return false
 	}
 	if found && edge.LinkType == e.LinkType && edge.Context == e.Context {
@@ -485,7 +503,6 @@ func (a *graphApply) ensure(ctx context.Context, e process.GraphEdge) bool {
 		a.failed(e.Source, "edge effect unresolved")
 		return false
 	}
-	_ = err
 	if found {
 		a.report.EdgesUpdated++
 	} else {
@@ -497,11 +514,11 @@ func (a *graphApply) ensure(ctx context.Context, e process.GraphEdge) bool {
 
 func (a *graphApply) remove(ctx context.Context, ref string, edge process.Edge) bool {
 	if err := a.checkEndpoint(ctx, edge.Source); err != nil {
-		a.report.Error = err.Error()
+		a.failed(ref, "unlink endpoint: "+err.Error())
 		return false
 	}
 	if err := a.checkEndpoint(ctx, edge.Target); err != nil {
-		a.report.Error = err.Error()
+		a.failed(ref, "unlink endpoint: "+err.Error())
 		return false
 	}
 	err := a.client.remove(ctx, fmt.Sprintf("%s/%d/links/%d", nodesPath, edge.Source, edge.Target))
@@ -510,11 +527,14 @@ func (a *graphApply) remove(ctx context.Context, ref string, edge process.Edge) 
 		return false
 	}
 	_, found, readErr := a.pair(ctx, edge.Source, edge.Target)
-	if found || readErr != nil {
+	if readErr != nil {
+		a.failed(ref, "unlink readback: "+readErr.Error())
+		return false
+	}
+	if found {
 		a.failed(ref, "unlink effect unresolved")
 		return false
 	}
-	_ = err
 	a.report.EdgesRemoved++
 	a.report.Operations = append(a.report.Operations, process.GraphOperation{Phase: a.report.Phase, Ref: ref, Outcome: "removed"})
 	return true
@@ -572,6 +592,10 @@ func graphSlot(edge process.Edge, source int64, verb string) bool {
 	return edge.Source == source && edge.Context == verb
 }
 func (a *graphApply) failed(ref, message string) {
+	if a.readCause != nil {
+		message += ": " + a.readCause.Error()
+		a.readCause = nil
+	}
 	a.report.Status = "FAILED"
 	a.report.Error = fmt.Sprintf("%s key=%q: %s", a.report.Phase, a.identities[ref].Key, message)
 	a.report.Affected = append(a.report.Affected, a.identities[ref])

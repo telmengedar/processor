@@ -855,3 +855,29 @@ func TestGraphApplyDeletionAcknowledgedButStillPresentCannotFinalize(t *testing.
 		t.Fatalf("remaining node accepted after deletion ack: %+v marker=%v", r, f.nodes[102]["content"])
 	}
 }
+
+func TestGraphApplyForeignRootTouchedEndpointsDenied(t *testing.T) {
+	for _, operation := range []string{"delete", "replace"} {
+		t.Run(operation, func(t *testing.T) {
+			f, c := newApplyFixture(t)
+			scope := process.GraphWriteScope{Root: 7, Types: []string{"entity"}}
+			seed := c.ApplyGraph(context.Background(), scope, applyPlan())
+			if seed.Status != "COMPLETED" {
+				t.Fatal(seed)
+			}
+			f.nodes[int64(8)] = map[string]any{"id": int64(8), "type": "root", "name": "foreign root", "content": "", "skipEmbedding": true}
+			f.nodes[seed.Resolved["b"]]["rootNodeId"] = int64(8)
+			p := process.GraphPlan{Lookups: []process.GraphLookup{{Ref: "a", Type: "entity", Key: "a"}}}
+			if operation == "delete" {
+				p.DeleteNodes = []process.GraphDeletion{{Ref: "a", IfNoOutgoingContext: "derived-from"}}
+			} else {
+				p.ReplaceEdges = []process.GraphReplacement{{Source: "a", Context: "about"}}
+			}
+			writes := len(f.writes)
+			report := c.ApplyGraph(context.Background(), scope, p)
+			if report.Status != "FAILED" || len(f.writes) != writes || len(f.edges) != 1 || f.nodes[101] == nil || len(report.Operations) == 0 || !strings.Contains(report.Error, `key="a"`) {
+				t.Fatalf("foreign-root operand accepted %+v writes=%v", report, f.writes[writes:])
+			}
+		})
+	}
+}
