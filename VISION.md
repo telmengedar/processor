@@ -88,6 +88,19 @@ depends on. No config file, no `.agents/` directory, no prompt folder drifting o
 > **irreducible** ones went *down*. Two quantities moving in opposite directions, and this section is a
 > claim about the second.
 
+### Application placement — governing boundary, 2026-12-18
+
+The engine is the generic harness: its connection to memory, general execution logic, and intrinsic
+tools needed to run the system. Every specific application is authored as DiVoid graph data,
+including application tools when isolated Python can implement them. Such application logic does
+not belong in Processor itself.
+
+Application-specific engine code must be cleaned out, including code already merged into main.
+Renaming that code does not make it generic or satisfy this boundary. This ruling governs where
+application behavior belongs; it does not claim that cleanup or graph authoring is complete.
+
+Authority: Toni's ruling of 2026-12-18, recorded in DiVoid #10424 and #43729.
+
 ## 3. The loop
 
 ```
