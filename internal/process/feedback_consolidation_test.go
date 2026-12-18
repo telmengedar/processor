@@ -1110,6 +1110,30 @@ func TestFeedbackConsolidationR7EmptyNativeCheckpoint(t *testing.T) {
 	if len(g.queries) != 10 {
 		t.Fatalf("readcount=%d", len(g.queries))
 	}
+	const seed = `[type:customer,name:"Customer 9"|"Customer 9 — %"]`
+	paths := []string{
+		seed,
+		"",
+		seed + "/[type:fact]",
+		seed + "/[type:job]/[type:fact]",
+		seed + "/[type:campaign]/[type:fact]",
+		seed + "/[type:fact]/[type:feedback]",
+		seed + "/[type:job]/[type:fact]/[type:feedback]",
+		seed + "/[type:campaign]/[type:fact]/[type:feedback]",
+		seed + "/[type:job]/[type:fact]/[type:job]",
+		seed + "/[type:insight]",
+	}
+	for i, query := range g.queries {
+		if paths[i] == "" {
+			if query.Path != nil {
+				t.Fatal("reference read acquired a path")
+			}
+			continue
+		}
+		if query.Path == nil || *query.Path != paths[i] {
+			t.Fatalf("query %d must preserve the literal Unicode path grammar", i)
+		}
+	}
 	expected := []string{"/[type:fact]/[type:feedback]", "/[type:job]/[type:fact]/[type:feedback]", "/[type:campaign]/[type:fact]/[type:feedback]"}
 	j := 0
 	for _, q := range g.queries {
