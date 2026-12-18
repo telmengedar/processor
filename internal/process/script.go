@@ -70,7 +70,7 @@ func (p Python) script(ctx context.Context, source, phase string, local map[stri
 	}
 	bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(bounded, executable, "-I", "-c", scriptWrapper)
+	cmd := exec.CommandContext(bounded, executable, "-I", "-c", p.scriptProgram())
 	cmd.Env = []string{"LD_LIBRARY_PATH=/opt/processor-python/lib"}
 	cmd.Stdin = bytes.NewReader(body)
 	kill := configureChild(cmd)
@@ -205,4 +205,27 @@ func (e *Engine) exception(ctx context.Context, s *Snapshot, request Request, tr
 	}
 	trace.ElapsedMS = time.Since(started).Milliseconds()
 	response.Trace = append(response.Trace, trace)
+}
+
+const privatePythonBootstrap = `import os as _private_os
+try:
+    import ctypes as _private_ctypes
+    import resource as _private_resource
+    _private_resource.setrlimit(_private_resource.RLIMIT_CORE, (0, 0))
+    if _private_resource.getrlimit(_private_resource.RLIMIT_CORE) != (0, 0):
+        raise RuntimeError()
+    _private_libc = _private_ctypes.CDLL(None)
+    if _private_libc.prctl(4, 0, 0, 0, 0) != 0:
+        raise RuntimeError()
+    if _private_libc.prctl(3, 0, 0, 0, 0) != 0:
+        raise RuntimeError()
+except BaseException:
+    _private_os._exit(78)
+`
+
+func (p Python) scriptProgram() string {
+	if p.RequireNonDumpable {
+		return privatePythonBootstrap + scriptWrapper
+	}
+	return scriptWrapper
 }

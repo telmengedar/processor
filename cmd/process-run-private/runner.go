@@ -186,7 +186,7 @@ func execute(ctx context.Context, o options, request process.Request, graph nati
 	if err != nil || validateSnapshot(s, o) != nil {
 		return r
 	}
-	e := &process.Engine{Graph: g, Model: m, Python: process.Python{}, ContextBytes: limits.ContextBytes, RunBound: limits.RunBound}
+	e := &process.Engine{Graph: g, Model: m, Python: process.Python{RequireNonDumpable: true}, ContextBytes: limits.ContextBytes, RunBound: limits.RunBound}
 	response := runhttp.Run(ctx, e, request)
 	r.NativeStatus = "failed"
 	if response.Status == "completed" {
