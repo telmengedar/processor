@@ -54,6 +54,8 @@ func (g *fakeGraph) ApplyGraph(_ context.Context, _ process.GraphWriteScope, p p
 
 type fakeModel struct{ calls int }
 
+func (m *fakeModel) ModelID() string { return "configured-neutral" }
+
 func (m *fakeModel) Complete(context.Context, completion.Request) (completion.Result, error) {
 	m.calls++
 	return completion.Result{Text: "PRIVATE_REPLY", Reasoning: "PRIVATE_REASONING"}, nil
@@ -68,7 +70,7 @@ func fixture(t *testing.T) (*fakeGraph, options) {
 		}
 		return string(b)
 	}
-	root := loop.Anchor{ID: 3, Type: "memory-root", Name: "Feedback memory (mamgo)", Content: "immutable"}
+	root := loop.Anchor{ID: 3, Type: "memory-root", Name: "Neutral memory", Content: "immutable"}
 	step := loop.Anchor{ID: 2, Type: "process-step", Name: "end", Content: encode(process.Step{Version: 2, Kind: "return", Key: "end", Output: map[string]any{"reply": "PRIVATE_OUTPUT"}})}
 	d := process.Definition{Version: 2, Entry: 2, Inputs: map[string]process.Declaration{"snapshot": {Type: "string"}}, Outputs: map[string]process.Declaration{"reply": {Type: "string"}}, Members: []process.Member{{ID: 2, SHA256: process.Hash(step.Content)}, {ID: 3, SHA256: process.Hash(root.Content)}}, TransitionsSHA256: process.TransitionHash(nil)}
 	n := loop.Anchor{ID: 1, Type: "process", Name: "private", Content: encode(d)}
@@ -106,7 +108,55 @@ func TestStrictInput(t *testing.T) {
 		t.Fatal("valid request refused")
 	}
 }
-func TestModelCeilingAndThinking(t *testing.T) {
+
+func TestNativeUnrelatedGraphsAndAbsentDomainEvidence(t *testing.T) {
+	for _, name := range []string{"Neutral inventory", "Integer calculation"} {
+		g, o := fixture(t)
+		root := g.nodes[3]
+		root.Name = "Unrelated immutable root"
+		g.nodes[3] = root
+		var d process.Definition
+		if err := json.Unmarshal([]byte(g.nodes[1].Content), &d); err != nil {
+			t.Fatal(err)
+		}
+		d.Inputs = map[string]process.Declaration{"number": {Type: "integer"}}
+		if name == "Integer calculation" {
+			d.Outputs = map[string]process.Declaration{"reply": {Type: "integer"}}
+			end := g.nodes[2]
+			stepBytes, _ := json.Marshal(process.Step{Version: 2, Kind: "return", Key: "end", Output: map[string]any{"reply": 42}})
+			end.Content = string(stepBytes)
+			g.nodes[2] = end
+			d.Members[0].SHA256 = process.Hash(end.Content)
+		}
+
+		raw, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := g.nodes[1]
+		n.Name = name
+		n.Content = string(raw)
+		g.nodes[1] = n
+		o.processHash = process.Hash(n.Content)
+		m := &fakeModel{}
+		r := execute(context.Background(), o, process.Request{ProcessID: 1, Arguments: map[string]any{"number": 42}}, g, m, boot.LimitsConfig{})
+		if r.Outcome != "completed" || r.Hold || r.DomainMeasurementsAvailable || m.calls != 0 || g.writes != 0 {
+			t.Fatal("neutral pinned execution failed", r)
+		}
+		encoded, _ := json.Marshal(r)
+		var wire map[string]any
+		if json.Unmarshal(encoded, &wire) != nil || wire["domainMeasurementsAvailable"] != false {
+			t.Fatal("absence marker lost")
+		}
+		if _, ok := wire["domain"]; ok {
+			t.Fatal("application projection retained")
+		}
+		if bytes.Contains(encoded, []byte("PRIVATE")) {
+			t.Fatal("opaque argument/output escaped")
+		}
+	}
+}
+func TestConfiguredModelCeilingAndDeclaredThinking(t *testing.T) {
 	m := &fakeModel{}
 	c := &countedModel{model: m, cap: 1}
 	r := completion.Request{Thinking: completion.NamedThinking("medium")}
@@ -119,11 +169,14 @@ func TestModelCeilingAndThinking(t *testing.T) {
 	if m.calls != 1 || c.attempts != 1 || c.success != 1 {
 		t.Fatal("count")
 	}
+	if selected, err := c.SelectModel(context.Background(), "configured-neutral"); err != nil || selected != c {
+		t.Fatal("configured adapter was not reused")
+	}
 	if _, e := c.SelectModel(context.Background(), "other"); e == nil {
 		t.Fatal("switch")
 	}
-	if _, e := c.Complete(context.Background(), completion.Request{}); e == nil {
-		t.Fatal("thinking")
+	if _, e := (&countedModel{model: m, cap: 1}).Complete(context.Background(), completion.Request{Thinking: completion.BoolThinking(false)}); e != nil {
+		t.Fatal("graph-declared thinking refused", e)
 	}
 }
 func TestWriterRootRecheckAndUnknown(t *testing.T) {
@@ -164,9 +217,7 @@ func TestSanitizedBoundary(t *testing.T) {
 func TestPreflightGuards(t *testing.T) {
 	for _, change := range []func(*process.Snapshot){func(s *process.Snapshot) { s.Definition.Version = 1 }, func(s *process.Snapshot) { s.Hashes[3] = "wrong" }, func(s *process.Snapshot) { s.Tools[5] = process.Tool{Builtin: "memorize"} }, func(s *process.Snapshot) {
 		s.Tools[5] = process.Tool{Builtin: "graphList", GraphRead: &process.GraphReadScope{Root: 999}}
-	}, func(s *process.Snapshot) {
-		s.Steps[2] = process.Step{Kind: "judgement", Thinking: completion.BoolThinking(true)}
-	}, func(s *process.Snapshot) { s.Steps[2] = process.Step{Model: "other"} }} {
+	}} {
 		g, o := fixture(t)
 		s, e := process.Load(context.Background(), g, process.Request{ProcessID: 1})
 		if e != nil {
@@ -224,7 +275,7 @@ func TestNativeNormalizedWriteAndUnknownHold(t *testing.T) {
 }
 
 func TestPinsAndNativeMemberHashesBeforeEffects(t *testing.T) {
-	for _, which := range []string{"process", "memory", "member", "transition", "root-type", "root-name"} {
+	for _, which := range []string{"process", "memory", "member", "transition", "root-type"} {
 		t.Run(which, func(t *testing.T) {
 			g, o := fixture(t)
 			switch which {
@@ -249,10 +300,7 @@ func TestPinsAndNativeMemberHashesBeforeEffects(t *testing.T) {
 				n := g.nodes[3]
 				n.Type = "foreign"
 				g.nodes[3] = n
-			case "root-name":
-				n := g.nodes[3]
-				n.Name = "foreign"
-				g.nodes[3] = n
+
 			}
 			m := &fakeModel{}
 			r := execute(context.Background(), o, process.Request{ProcessID: 1, Arguments: map[string]any{"snapshot": "PRIVATE"}}, g, m, boot.LimitsConfig{})

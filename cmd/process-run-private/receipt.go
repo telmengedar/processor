@@ -1,7 +1,6 @@
 package main
 
 type receipt struct {
-	Domain                      *domainResult  `json:"domain,omitempty"`
 	Reads                       int            `json:"reads"`
 	ReadBytes                   int            `json:"readBytes"`
 	DomainMeasurementsAvailable bool           `json:"domainMeasurementsAvailable"`
@@ -16,9 +15,6 @@ type receipt struct {
 	ElapsedMS                   int64          `json:"elapsedMS"`
 	Attempts                    int            `json:"attempts"`
 	SuccessfulCompletions       int            `json:"successfulCompletions"`
-	Model                       string         `json:"model"`
-	ModelSource                 string         `json:"modelSource"`
-	Thinking                    string         `json:"thinking"`
 	Lists                       int            `json:"lists"`
 	Rows                        int            `json:"rows"`
 	ListBytes                   int            `json:"listBytes"`
