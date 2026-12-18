@@ -20,23 +20,27 @@ jobs:
     outputs:
       inventory_digest: ${{ steps.go.outputs.inventory_digest }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
-      - name: Require python3
+      - &require-python
+        name: Require python3
         run: python3 --version
 
       - name: Go unit tests
         id: go
         run: python3 .github/scripts/go-partition.py go-protocol
 
-      - name: Slow Go tests (>= 1 s)
+      - &slow-go-report
+        name: Slow Go tests (>= 1 s)
         if: always()
         shell: bash
         run: |
@@ -50,28 +54,17 @@ jobs:
     outputs:
       inventory_digest: ${{ steps.go.outputs.inventory_digest }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - *setup-go
 
-      - name: Require python3
-        run: python3 --version
+      - *require-python
 
       - name: Go unit tests
         id: go
         run: python3 .github/scripts/go-partition.py go-capacity
 
-      - name: Slow Go tests (>= 1 s)
-        if: always()
-        shell: bash
-        run: |
-          python3 .github/scripts/go-test-report.py "$RUNNER_TEMP/go-test.log" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+      - *slow-go-report
 
   go-rest:
     name: Go remaining tests and UI
@@ -80,14 +73,9 @@ jobs:
     outputs:
       inventory_digest: ${{ steps.go.outputs.inventory_digest }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - *setup-go
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -99,8 +87,7 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Require python3
-        run: python3 --version
+      - *require-python
 
       - name: Runner profile and bounded sandbox probe (diagnostic)
         continue-on-error: true
@@ -111,12 +98,7 @@ jobs:
         id: go
         run: python3 .github/scripts/go-partition.py go-rest
 
-      - name: Slow Go tests (>= 1 s)
-        if: always()
-        shell: bash
-        run: |
-          python3 .github/scripts/go-test-report.py "$RUNNER_TEMP/go-test.log" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+      - *slow-go-report
 
       - name: UI JS tests
         run: node --test internal/server/ui/jstest/*.test.mjs
@@ -128,9 +110,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: Require successful exhaustive workers
         env:
