@@ -54,7 +54,6 @@ func bindExisting(ctx context.Context, p Publisher, b Blueprint, bindings []Exis
 			return refuse()
 		}
 	} else {
-		// An existing member cannot depend on identities allocated by this import.
 		body, err := resolveSymbols(jsonValue(member.Body), func(string) (int64, bool) { return 0, false })
 		if err != nil {
 			return refuse()

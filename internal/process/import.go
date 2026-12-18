@@ -62,7 +62,6 @@ type Publication struct {
 }
 
 // ExistingMember binds one declared member to an immutable destination node.
-// This is publication metadata, never invocation data or a name lookup.
 type ExistingMember struct {
 	Symbol string
 	ID     int64
