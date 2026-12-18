@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 MATRICES = {'TestFeedbackUnitWriteBoundaryMatrix', 'TestFeedbackUnitReadBoundaryReconciliation'}
+CAPACITY = {'TestFeedbackConsolidationAdversarialCapacityPlannedBeforeFirstCall'}
 SKIP = '^(TestSIGTERMDrainsAnInFlightRunInsteadOfDroppingIt|TestPositiveExperienceRejectsUncertainOrForeignEvidence)$'
 
 
@@ -34,18 +35,19 @@ def inventory():
             raise ValueError('duplicate executable entry')
         entries[package] = sorted(names)
     process = [p for p in packages if p.endswith('/internal/process')]
-    if len(process) != 1 or not MATRICES <= set(entries[process[0]]):
-        raise ValueError('required matrix parents absent')
+    if len(process) != 1 or not (MATRICES | CAPACITY) <= set(entries[process[0]]):
+        raise ValueError('required partition parents absent')
     return entries, process[0]
 
 
 def partition(entries, process):
     whole = {(p, n) for p, names in entries.items() for n in names}
     protocol = {(process, n) for n in MATRICES}
-    rest = whole - protocol
-    if protocol & rest or protocol | rest != whole:
+    capacity = {(process, n) for n in CAPACITY}
+    rest = whole - protocol - capacity
+    if protocol & capacity or protocol & rest or capacity & rest or protocol | capacity | rest != whole:
         raise ValueError('partition coverage mismatch')
-    return {'go-protocol': protocol, 'go-rest': rest}
+    return {'go-protocol': protocol, 'go-capacity': capacity, 'go-rest': rest}
 
 
 class Audit:
@@ -125,10 +127,10 @@ def execute(args, packages, selected, log):
 
 
 def aggregate(results):
-    if len(results) != 4:
+    if len(results) != 6:
         raise ValueError('missing worker results')
-    a, b, da, db = results
-    if a != 'success' or b != 'success' or not re.fullmatch('[0-9a-f]{64}', da) or da != db:
+    a, b, c, da, db, dc = results
+    if any(result != 'success' for result in (a, b, c)) or not re.fullmatch('[0-9a-f]{64}', da) or da != db or da != dc:
         raise ValueError('workers not successful or inventories missing/different')
 
 
@@ -137,18 +139,18 @@ def main():
         aggregate(sys.argv[2:])
         return
     worker = sys.argv[1]
-    if worker not in ('go-protocol', 'go-rest'):
+    if worker not in ('go-protocol', 'go-capacity', 'go-rest'):
         raise ValueError('unknown worker')
     entries, process = inventory()
     shards = partition(entries, process)
     digest = hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    summary = {'inventory_digest': digest, 'packages': len(entries), 'protocol': len(shards['go-protocol']), 'rest': len(shards['go-rest']), 'excluded': sorted([list(x) for x in shards['go-rest'] if re.fullmatch(SKIP, x[1])])}
+    summary = {'inventory_digest': digest, 'packages': len(entries), 'protocol': len(shards['go-protocol']), 'capacity': len(shards['go-capacity']), 'rest': len(shards['go-rest']), 'excluded': sorted([list(x) for x in shards['go-rest'] if re.fullmatch(SKIP, x[1])])}
     print(json.dumps(summary), flush=True)
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary_file:
         summary_file.write(json.dumps(summary) + '\n')
     with open(Path(os.environ['RUNNER_TEMP']) / 'go-test.log', 'w') as log:
-        if worker == 'go-protocol':
-            execute(['-run', selector(MATRICES), './internal/process'], [process], shards[worker], log)
+        if worker in ('go-protocol', 'go-capacity'):
+            execute(['-run', selector({n for _, n in shards[worker]}), './internal/process'], [process], shards[worker], log)
         else:
             others = sorted(set(entries) - {process})
             if others:

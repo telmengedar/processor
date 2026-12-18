@@ -43,6 +43,36 @@ jobs:
           python3 .github/scripts/go-test-report.py "$RUNNER_TEMP/go-test.log" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
+  go-capacity:
+    name: Go adversarial capacity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      inventory_digest: ${{ steps.go.outputs.inventory_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Require python3
+        run: python3 --version
+
+      - name: Go unit tests
+        id: go
+        run: python3 .github/scripts/go-partition.py go-capacity
+
+      - name: Slow Go tests (>= 1 s)
+        if: always()
+        shell: bash
+        run: |
+          python3 .github/scripts/go-test-report.py "$RUNNER_TEMP/go-test.log" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
   go-rest:
     name: Go remaining tests and UI
     runs-on: ubuntu-latest
@@ -93,7 +123,7 @@ jobs:
 
   test:
     name: test
-    needs: [go-protocol, go-rest]
+    needs: [go-protocol, go-rest, go-capacity]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -106,8 +136,10 @@ jobs:
         env:
           PROTOCOL_RESULT: ${{ needs.go-protocol.result }}
           REST_RESULT: ${{ needs.go-rest.result }}
+          CAPACITY_RESULT: ${{ needs.go-capacity.result }}
+          CAPACITY_DIGEST: ${{ needs.go-capacity.outputs.inventory_digest }}
           PROTOCOL_DIGEST: ${{ needs.go-protocol.outputs.inventory_digest }}
           REST_DIGEST: ${{ needs.go-rest.outputs.inventory_digest }}
         run: >-
           python3 .github/scripts/go-partition.py aggregate
-          "$PROTOCOL_RESULT" "$REST_RESULT" "$PROTOCOL_DIGEST" "$REST_DIGEST"
+          "$PROTOCOL_RESULT" "$REST_RESULT" "$CAPACITY_RESULT" "$PROTOCOL_DIGEST" "$REST_DIGEST" "$CAPACITY_DIGEST"
