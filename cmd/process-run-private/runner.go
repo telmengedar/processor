@@ -22,6 +22,8 @@ type nativeGraph interface {
 var errPin = errors.New("pin_refused")
 
 type pinnedGraph struct {
+	setup            *setupScalars
+	applyInvocations int
 	nativeGraph
 	o                                                                             options
 	reads, readBytes                                                              int
@@ -68,6 +70,7 @@ func (g *pinnedGraph) ListGraph(ctx context.Context, s process.GraphReadScope, q
 	return r, e
 }
 func (g *pinnedGraph) ApplyGraph(ctx context.Context, s process.GraphWriteScope, p process.GraphPlan) process.GraphApplyReport {
+	g.applyInvocations++
 	if s.Root != g.o.rootID {
 		g.drift = true
 		return process.GraphApplyReport{Status: "REJECTED"}
@@ -77,6 +80,9 @@ func (g *pinnedGraph) ApplyGraph(ctx context.Context, s process.GraphWriteScope,
 	}
 	g.applies++
 	r := g.nativeGraph.ApplyGraph(ctx, s, p)
+	if g.o.domainProfile == "setup-v1" {
+		g.setup = &setupScalars{r.Status, r.NodesCreated, r.NodesUpdated, r.NodesUnchanged, r.EdgesAdded, r.EdgesUpdated, r.EdgesRemoved}
+	}
 	switch r.Status {
 	case "UNKNOWN":
 		g.unknown = true
@@ -178,6 +184,9 @@ func (m *countedModel) SelectModel(_ context.Context, id string) (completion.Mod
 func execute(ctx context.Context, o options, request process.Request, graph nativeGraph, model completion.Model, limits boot.LimitsConfig) receipt {
 	started := time.Now()
 	r := receipt{HelperBuild: build, ProcessID: o.processID, ProcessSHA256: o.processHash, MemoryRootID: o.rootID, NativeStatus: "failed", NativeErrorCode: "pin_refused", Outcome: "failed", Hold: true, Model: approvedModel, ModelSource: "configured", Thinking: "medium"}
+	if !validDomainBinding(o, compiledDomainBindings) {
+		return r
+	}
 	ctx, cancel := context.WithTimeout(ctx, o.deadline)
 	defer cancel()
 	g := &pinnedGraph{nativeGraph: graph, o: o}
@@ -221,11 +230,25 @@ func execute(ctx context.Context, o options, request process.Request, graph nati
 	r.EdgesUpdated = g.edgesUpdated
 	r.EdgesRemoved = g.edgesRemoved
 	r.Affected = g.affected
+	if o.domainProfile != "" {
+		var hold bool
+		output := response.Output
+		if o.domainProfile == "setup-v1" {
+			var valid bool
+			output, valid = setupProjection(s, g, response, m.attempts)
+			if !valid || cancelled {
+				output = nil
+				r.Hold = true
+			}
+		}
+		r.Domain, r.DomainMeasurementsAvailable, hold = projectDomain(o.domainProfile, output)
+		r.Hold = r.Hold || hold
+	}
 	r.ReceiptStatuses = g.statuses
 	for id := range g.resolved {
 		if len(r.ResolvedIDs) < 256 {
 			r.ResolvedIDs = append(r.ResolvedIDs, id)
 		}
 	}
-	return r
+	return boundDomainReceipt(r)
 }
