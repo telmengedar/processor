@@ -15,9 +15,13 @@ spec.loader.exec_module(m)
 
 class PartitionChecks(unittest.TestCase):
     def test_inventory_selection_future_entries(self):
-        entries = {'p/internal/process': sorted(m.MATRICES | {'TestFuture', 'FuzzFuture', 'Example_future'}), 'empty': []}
+        entries = {'p/internal/process': sorted(m.MATRICES | m.CAPACITY | {'TestFuture', 'FuzzFuture', 'Example_future'}), 'empty': []}
         shards = m.partition(entries, 'p/internal/process')
         self.assertEqual(len(shards['go-protocol']), 2)
+        self.assertEqual(shards['go-capacity'], {('p/internal/process', n) for n in m.CAPACITY})
+        groups = list(shards.values())
+        self.assertEqual(set.union(*groups), {(p,n) for p,names in entries.items() for n in names})
+        self.assertEqual(sum(map(len, groups)), len(set.union(*groups)))
         self.assertEqual({n for _, n in shards['go-rest']}, {'TestFuture', 'FuzzFuture', 'Example_future'})
         with patch.object(m.subprocess, 'check_output', side_effect=['p/internal/process\n', 'TestFuture\nok\tp/internal/process\n']):
             with self.assertRaises(ValueError):
@@ -28,22 +32,53 @@ class PartitionChecks(unittest.TestCase):
             self.assertTrue(all(re.fullmatch(pattern, n) for n in names))
             self.assertFalse(re.fullmatch(pattern, 'TestAB'))
 
+    def test_required_capacity_parent_and_three_workers(self):
+        parents = sorted(m.MATRICES | m.CAPACITY)
+        with patch.object(m.subprocess, 'check_output', side_effect=['p/internal/process\n', '\n'.join(sorted(m.MATRICES)) + '\nok\tp/internal/process\n']):
+            with self.assertRaises(ValueError):
+                m.inventory()
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            (p/'go.mod').write_text('module fixture\n\ngo 1.27\n')
+            (p/'internal/process').mkdir(parents=True)
+            (p/'internal/process/fixture_test.go').write_text('package process\nimport "testing"\n' + ''.join('func '+n+'(t *testing.T){ t.Run("whole",func(t *testing.T){}) }\n' for n in parents + ['TestFuture']))
+            script = Path(__file__).with_name('go-partition.py').resolve()
+            digests, reached = [], []
+            for worker in ('go-protocol', 'go-capacity', 'go-rest'):
+                output = p/(worker+'.output')
+                env = dict(os.environ, RUNNER_TEMP=d, GITHUB_STEP_SUMMARY=str(p/'summary'), GITHUB_OUTPUT=str(output))
+                run = subprocess.run(['python3',str(script),worker], cwd=d, env=env, text=True, capture_output=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                digests.append(output.read_text().strip().split('=')[1])
+                events = [json.loads(line) for line in (p/'go-test.log').read_text().splitlines()]
+                reached.extend(e['Test'] for e in events if e['Action']=='run' and e.get('Test') and '/' not in e['Test'])
+                self.assertTrue(any(e.get('Test','').endswith('/whole') for e in events))
+            self.assertEqual(len(set(digests)),1)
+            self.assertCountEqual(reached, parents + ['TestFuture'])
+            m.aggregate(['success'] * 3 + digests)
+
     def test_narrowed_selector_rejected(self):
         with self.assertRaises(ValueError):
             m.execute(["-run", "^(TestA)/one$", "./internal/process"], ["p"], {("p", "TestA")}, io.StringIO())
 
     def test_aggregate(self):
         digest = 'a' * 64
-        m.aggregate(['success', 'success', digest, digest])
+        m.aggregate(['success'] * 3 + [digest] * 3)
         for result in ('failure', 'cancelled', 'skipped', '', 'Success'):
-            for i in (0, 1):
-                args = ['success', 'success', digest, digest]
+            for i in range(3):
+                args = ['success'] * 3 + [digest] * 3
                 args[i] = result
                 with self.assertRaises(ValueError):
                     m.aggregate(args)
         for other in ('', 'b' * 64, 'x' * 64, 'a' * 63):
+            for i in range(3, 6):
+                args = ['success'] * 3 + [digest] * 3
+                args[i] = other
+                with self.assertRaises(ValueError):
+                    m.aggregate(args)
+        for args in ([], ['success', 'success', digest, digest]):
             with self.assertRaises(ValueError):
-                m.aggregate(['success', 'success', digest, other])
+                m.aggregate(args)
 
     def test_coverage(self):
         def event(action, name='', **fields):
