@@ -230,7 +230,7 @@ func TestGraphListBudgetDoesNotReachPrompt(t *testing.T) {
 	g := &budgetGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, result: GraphListResult{Nodes: []GraphListNode{{ID: 1, Type: "fact", Content: strings.Repeat("x", 100000)}}, Count: 1}}
 	b := budgetForwardBlueprint(&budget, "", false)
 	b.Nodes = append(b.Nodes, DraftNode{Symbol: "prompt", Type: "process-prompt-template", Name: "prompt", Body: "Constant small prompt"})
-	b.Nodes[3].Body = Step{Version: 2, Key: "consume", Kind: "judgement", Input: map[string]any{}}
+	b.Nodes[3].Body = Step{Version: 2, Key: "consume", Kind: "judgement", Input: map[string]any{"listing": budgetBinding("transport", "listing")}}
 	b.Edges = append(b.Edges, DraftEdge{From: "prompt", To: "consume", Role: "prompt"}, DraftEdge{From: "consume", To: "done", Default: true})
 	b.Nodes = append(b.Nodes, DraftNode{Symbol: "done", Type: "process-step", Name: "done", Body: Step{Version: 2, Key: "done", Kind: "return", Output: map[string]any{"summary": map[string]any{"done": true}}}})
 	pub, err := Import(context.Background(), g, b)
@@ -248,8 +248,8 @@ func TestGraphListBudgetDoesNotReachPrompt(t *testing.T) {
 	}
 	g.result.Nodes[0].Content = "small"
 	_ = (&Engine{Graph: g, Model: model}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}}})
-	if calls != 1 || g.reads != 2 {
-		t.Fatalf("small transport did not reach fake provider: calls%d reads%d", calls, g.reads)
+	if calls != 0 || g.reads != 2 {
+		t.Fatalf("small native selection was not refused: calls%d reads%d", calls, g.reads)
 	}
 }
 

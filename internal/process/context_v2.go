@@ -58,6 +58,13 @@ func v2Messages(step Step, input any, args map[string]any, s *Snapshot, r *trans
 		}
 	}
 	build := func() ([]completion.Message, int, error) {
+		if containsGraphListPayload(data) {
+			return nil, 0, failure("context_bound", "native listing payload requires deterministic projection")
+		}
+		retained, err := retainedModelBytes(r.data)
+		if err != nil {
+			return nil, 0, failure("context_bound", err.Error())
+		}
 		prompt, err := renderTemplate(step.Prompt, data)
 		if err != nil {
 			return nil, 0, failure("invalid_template", err.Error())
@@ -74,7 +81,7 @@ func v2Messages(step Step, input any, args map[string]any, s *Snapshot, r *trans
 		}
 		messages := append([]completion.Message{{Role: "system", Content: prompt}, {Role: "user", Content: string(encoded)}}, round...)
 		wire, _ := json.Marshal(messages)
-		return messages, len(wire) + transportBytes(r.data), nil
+		return messages, len(wire) + retained, nil
 	}
 	messages, size, err := build()
 	if err != nil {

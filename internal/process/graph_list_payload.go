@@ -100,3 +100,27 @@ func materializeGraphListPayload(value any) any {
 		return value
 	}
 }
+
+func retainedModelBytes(value any) (int, error) {
+	return deterministicExportBytes(value)
+}
+
+func containsGraphListPayload(value any) bool {
+	switch v := value.(type) {
+	case *graphListPayload:
+		return true
+	case map[string]any:
+		for _, item := range v {
+			if containsGraphListPayload(item) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if containsGraphListPayload(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
