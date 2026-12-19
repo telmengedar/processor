@@ -44,6 +44,7 @@ type Member struct {
 type Declaration struct {
 	Type     string `json:"type"`
 	NodeType string `json:"nodeType,omitempty"`
+	Disclose bool   `json:"disclose,omitempty"`
 }
 
 type Definition struct {

@@ -27,6 +27,7 @@ var build = "development"
 type options struct {
 	processID, rootID     int64
 	processHash, rootHash string
+	invocation            string
 	deadline              time.Duration
 	calls                 int
 }
@@ -42,10 +43,10 @@ func command(ctx context.Context, args []string, in io.Reader, out io.Writer) (e
 }
 
 func commandWithGuard(ctx context.Context, args []string, in io.Reader, out io.Writer, guard func() error) (exit int) {
-	r := receipt{HelperBuild: build, NativeStatus: "failed", NativeErrorCode: "invalid_request", Outcome: "failed", Hold: true}
+	r := receipt{HelperBuild: build, NativeStatus: "failed", NativeErrorCode: "invalid_request", Outcome: "failed", Hold: true, ResultStatus: "withheld"}
 	defer func() {
 		if recover() != nil {
-			r = receipt{HelperBuild: build, NativeStatus: "failed", NativeErrorCode: "internal_failure", Outcome: "unknown", Hold: true}
+			r = receipt{HelperBuild: build, NativeStatus: "failed", NativeErrorCode: "internal_failure", Outcome: "unknown", Hold: true, InvocationID: r.InvocationID, ResultStatus: "withheld"}
 			exit = 1
 		}
 		if json.NewEncoder(out).Encode(r) != nil {
@@ -65,9 +66,11 @@ func commandWithGuard(ctx context.Context, args []string, in io.Reader, out io.W
 	f.StringVar(&o.rootHash, "memory-root-sha256", "", "")
 	f.DurationVar(&o.deadline, "deadline", 0, "")
 	f.IntVar(&o.calls, "max-model-calls", 0, "")
+	f.StringVar(&o.invocation, "invocation-id", "", "")
 	if f.Parse(args) != nil || f.NArg() != 0 || !o.valid() {
 		return 1
 	}
+	r.InvocationID = o.invocation
 	ctx, stop := context.WithTimeout(ctx, o.deadline)
 	defer stop()
 	request, ok := readRequestContext(ctx, in, o.processID)
@@ -100,18 +103,22 @@ func commandWithGuard(ctx context.Context, args []string, in io.Reader, out io.W
 		return 1
 	}
 	r = execute(ctx, o, request, divoid.NewClient(gc.URL, gc.Key, nil, nil), native, limits)
-	if r.Outcome != "completed" || r.Hold {
+	return exitCode(r)
+}
+
+func exitCode(r receipt) int {
+	if r.Outcome != "completed" || r.Hold || r.ResultStatus != "carried" && r.ResultStatus != "none_declared" {
 		return 1
 	}
 	return 0
 }
 
 func (o options) valid() bool {
-	validHash := func(s string) bool {
+	validHex := func(s string, n int) bool {
 		b, e := hex.DecodeString(s)
-		return e == nil && len(b) == 32 && len(s) == 64 && s == strings.ToLower(s)
+		return e == nil && len(b) == n && s == strings.ToLower(s)
 	}
-	return o.processID > 0 && o.rootID > 0 && o.processID != o.rootID && o.calls > 0 && o.deadline > 0 && validHash(o.processHash) && validHash(o.rootHash)
+	return o.processID > 0 && o.rootID > 0 && o.processID != o.rootID && o.calls > 0 && o.deadline > 0 && validHex(o.processHash, 32) && validHex(o.rootHash, 32) && validHex(o.invocation, 16)
 }
 func readRequest(in io.Reader, id int64) (process.Request, bool) {
 	b, err := io.ReadAll(io.LimitReader(in, runhttp.MaxBodyBytes+1))

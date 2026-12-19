@@ -109,7 +109,7 @@ func TestInstalledRuntimeCommandAuthoredCodeNormalizedGraphOnly(t *testing.T) {
 	t.Setenv("PROCESSOR_MODEL_ID", "configured-neutral")
 	t.Setenv("PROCESSOR_CONTROL_CAPTURE_MANIFEST", "/does-not-exist/unused-capture")
 	var out bytes.Buffer
-	args := []string{"--process-id", "1", "--process-sha256", o.processHash, "--memory-root-id", "3", "--memory-root-sha256", o.rootHash, "--deadline", "30s", "--max-model-calls", "1"}
+	args := []string{"--process-id", "1", "--process-sha256", o.processHash, "--memory-root-id", "3", "--memory-root-sha256", o.rootHash, "--deadline", "30s", "--max-model-calls", "1", "--invocation-id", o.invocation}
 	body := `{"processId":1,"arguments":{"snapshot":"AUTHORIZED_NORMALIZED_COMMENT|FORBIDDEN_RAW_ENVELOPE_ONLY"}}`
 	exit := command(context.Background(), args, strings.NewReader(body), &out)
 	var result receipt
