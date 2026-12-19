@@ -69,7 +69,6 @@ func newHandler(ctx context.Context, o options) (*fixtureHandler, error) {
 	return handler, nil
 }
 
-// late lets next do its work, then holds its answer back until delay has passed or the client has gone.
 func late(delay time.Duration, next http.Handler) http.Handler {
 	if delay <= 0 {
 		return next

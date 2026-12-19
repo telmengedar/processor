@@ -54,12 +54,10 @@ func BoundCause(cause string) string {
 	return string(runes[:CarriedCauseRunes-1]) + "…"
 }
 
-// ErrSubjectNotFound is returned when the subject id resolves to nothing —
-// the graph's empty-result shape (design C30), not a transport error.
+// ErrSubjectNotFound is returned when the subject id resolves to nothing.
 var ErrSubjectNotFound = errors.New("subject not found")
 
-// ErrGraphUnavailable wraps any failure reading the graph: transport,
-// authentication, or a non-2xx status.
+// ErrGraphUnavailable wraps any failure reading the graph: transport, authentication, or a non-2xx status.
 var ErrGraphUnavailable = errors.New("graph unavailable")
 
 // ErrModelUnavailable wraps any failure completing the model call itself.
@@ -86,8 +84,7 @@ type RecallRequest struct {
 	Filter             Filter
 }
 
-// GraphPort is the seam between the loop and the graph. Declared here,
-// implemented by internal/divoid, constructed in main (design §5.2, §8.3).
+// GraphPort is the seam between the loop and the graph.
 type GraphPort interface {
 	// Node fetches a node by id, with its content; filter, nil for none, is applied by the graph, and found is false when the id resolves to nothing or to a node the filter excludes.
 	Node(ctx context.Context, id int64, filter Filter) (anchor Anchor, found bool, err error)

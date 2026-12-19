@@ -260,7 +260,6 @@ func (g *memGraph) matches(q workflow.RunQuery, id int64, row workflow.RunRow) b
 	return false
 }
 
-// inWindow applies the creation window the way the DiVoid store does: from is inclusive, to is exclusive, and an empty bound is open.
 func inWindow(created time.Time, from, to string) bool {
 	if from != "" {
 		if bound, err := time.Parse(time.RFC3339, from); err == nil && created.Before(bound) {
