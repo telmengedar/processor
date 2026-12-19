@@ -12,27 +12,16 @@ Arm SUBSTRATE is POST /runs against the built binary: retrieve, assemble, judge,
 Arm TRANSCRIPT is the same model and the same task text posted straight to /chat/completions as a
 single user message, with no system message, no context block and no recall tool.
 
-This is not the A/B of DiVoid #11092. That protocol varies one configuration difference and both of
-its arms are this system; it answers whether a change helped and says in its own section 5.2 that it
-cannot answer whether the harness is worth having. This asks the blunter question first, so it prints
-no verdict: there is no rubric, no blinding and no repeat, and a script that scored these outputs
-would be inventing a measurement. It prints the evidence; a human reads it.
+It prints no verdict: there is no rubric, no blinding and no repeat. It prints the evidence; a human
+reads it.
 
-The evidence includes a stage, because losing is the expected outcome and a bare loss names nothing to
-fix. Each task in the set names the nodes carrying its answer, and the record says of each whether
-recall returned it and whether assembly admitted it -- so a loss lands on retrieval, on the byte
-budget, or past the block entirely. The stage stops at the block: whether an admitted node was any use
-is the reader's call on the two answers, and it is the case no instrument in this project can see.
+Each task in the set names the nodes carrying its answer, and the report gives each one a stage:
+whether recall returned it and whether assembly admitted it. The stage stops at the context block.
 
 Every task's substrate arm writes one run record to the graph, which this names on exit and never
-deletes, and which nothing needs to delete. The graph is asked to leave run records out of every
-recall by name before it counts, and the loop drops any that leak, so recall never returns one
-and a repeated task text is a fresh run: the same set can be run again as often as wanted. For an
-archived record made before that, the per-task RETRIEVAL-SLOT DISPLACEMENT line reports each run
-record that took a recall slot. A run may also store substances on the nodes it retrieved, and
-later runs see them; that is product behaviour, not contamination. The loader refuses a task set
-that carries the same task text twice in one file, as an authoring error: it would charge two
-model calls per arm for one question.
+deletes. Run records are excluded from recall, so the same set can be run again as often as wanted.
+For an archived record, the per-task RETRIEVAL-SLOT DISPLACEMENT line reports each run record that
+took a recall slot. The loader refuses a task set that carries the same task text twice in one file.
 
 Costs one model call per arm at minimum -- more where the substrate arm asks for supplementary recall
 -- and one graph write per task. Exit 0 every task ran both arms; 1 a task's substrate arm admitted
@@ -67,7 +56,7 @@ PROBE_TIMEOUT_S = 60
 RUN_TIMEOUT_S = 11 * 60 + 30
 TRANSCRIPT_TIMEOUT_S = 5 * 60
 IDLE_GRACE_S = 15
-SHUTDOWN_GRACE_S = 675  # mirrors internal/server/server.go's shutdownGrace
+SHUTDOWN_GRACE_S = 675
 DRAIN_GRACE_S = SHUTDOWN_GRACE_S + 30
 
 RULE = "=" * 88
@@ -107,14 +96,11 @@ def load_tasks(path, only):
         ):
             raise CompareFailure(
                 f"{where} has answerNodes {answer_nodes!r}; it must be a JSON list of integers. Run "
-                f"records carry node ids as numbers, so a quoted id such as \"11141\" never matches "
+                f"records carry node ids as numbers, so a quoted id such as \"42\" never matches "
                 f"one and this tool would silently report every one of that task's answer nodes as "
                 f"'not retrieved'"
             )
         if answer_nodes:
-            # dict.fromkeys dedupes while keeping first-occurrence order -- the same fix --only
-            # already applies below. Left undeduped, a repeated id prints twice in answer_node_report
-            # and inflates both halves of the found/len(hits) ratio print_table shows (W3).
             row["answerNodes"] = list(dict.fromkeys(answer_nodes))
 
     seen_ids = duplicates(row["id"] for row in rows)
@@ -134,9 +120,6 @@ def load_tasks(path, only):
     if only is None:
         selected = rows
     else:
-        # dict.fromkeys dedupes while keeping first-occurrence order: "--only t1,t1" must run t1
-        # once, not twice, or the in-file duplicate-task check above is defeated by a repeated id
-        # rather than a repeated file row.
         wanted = list(dict.fromkeys(name.strip() for name in only.split(",") if name.strip()))
         by_id = {row["id"]: row for row in rows}
         missing = [name for name in wanted if name not in by_id]
@@ -152,17 +135,7 @@ def load_tasks(path, only):
 
 
 def warn_self_referential(tasks):
-    """DiVoid #11333 S4: a task whose own subject appears in its answerNodes has bought part of
-    its answer for free. That node is this run's anchor -- it reaches the model unconditionally,
-    before any candidate and with no budget check -- so route() (below) excludes it from the
-    task's retrieval-eligible population; for that node the task tests nothing about retrieval.
-
-    A warning, not a refusal: the run this produces is still an honest arm comparison (arm
-    TRANSCRIPT is unaffected either way, and the anchor is real product behaviour, not an
-    instrument artefact), and refusing outright would break continuity with the runs DiVoid
-    #11319 already records. Revising the task set so no task's subject is among its own answer
-    nodes is separate, future work -- not this script's job.
-    """
+    """Warn, once, about every task that names its own subject among its answerNodes; never refuse."""
     offenders = [t["id"] for t in tasks if t["subject"] in (t.get("answerNodes") or [])]
     if offenders:
         singular = len(offenders) == 1
@@ -173,7 +146,7 @@ def warn_self_referential(tasks):
             f"WARN: {noun} {', '.join(offenders)} {verb} {possessive} own subject as an answer node. "
             f"That node is this run's anchor: it reaches the model unconditionally, so it is "
             f"excluded from that task's retrieval-eligible population (route anchor, not a "
-            f"retrieval stage -- see route() in this file, DiVoid #11333). This is a warning, "
+            f"retrieval stage -- see route() in this file). This is a warning, "
             f"not a refusal; the comparison still runs."
         )
 
@@ -395,17 +368,13 @@ def candidates(record):
 
 
 def admitted(record):
-    """Count of candidates the *initial* recall round admitted. Paired everywhere it is printed with
-    len(candidates(record)), which is also initial-round-only -- this is deliberately not the total
-    admitted across the run; see total_admitted for that."""
+    """Count of candidates the initial recall round admitted; total_admitted counts the whole run."""
     return sum(1 for c in candidates(record) if c.get("included"))
 
 
 def total_admitted(record):
-    """Count of distinct nodes admitted anywhere in the run -- the initial block or any supplementary
-    recall round. Use this, not admitted(), for any question of the shape "did the model receive
-    anything" (e.g. starvation): a node the initial round cut and a later supplementary round
-    recovered was still received (N2, DiVoid #11141 follow-up)."""
+    """Count of distinct nodes admitted anywhere in the run: the initial block or any supplementary
+    recall round."""
     return len(admitted_ids(record))
 
 
@@ -430,18 +399,7 @@ def one_line(value, width):
 
 
 class Stage(str):
-    """A task/answer-node stage name that carries its own indictment text.
-
-    Subclassing str keeps every existing use working unchanged: dict keys, f"{stage}",
-    f"{stage!r}" (str.__repr__ renders the string content, not the subclass name), equality
-    against a plain disposition value, and `stage in (...)` membership checks. What changes is
-    that the narration is now an attribute of the stage value itself (`stage.indictment`)
-    instead of a second table (formerly a module-level INDICTMENT dict) keyed by the same
-    string a few dozen lines away from the branch that picks it. Every defect raised across
-    this script's review rounds was exactly that: a branch condition and its narration edited
-    in different places until they disagreed. Collapsing the two into one object removes the
-    second place -- there is nothing left to edit apart.
-    """
+    """A task/answer-node stage name, a str, that carries its own indictment text."""
 
     def __new__(cls, label, indictment):
         self = super().__new__(cls, label)
@@ -449,11 +407,6 @@ class Stage(str):
         return self
 
     def __getnewargs__(self):
-        # str's default pickle/copy protocol reconstructs an instance via __new__(cls, str(self))
-        # alone -- one positional argument -- and Stage.__new__ requires two. Without this, both
-        # copy.copy/deepcopy and pickle.loads raise TypeError on any Stage value. Not reachable
-        # through the CLI today (nothing here copies or pickles a Stage), but it is the latent
-        # edge: the moment something serializes a run's stage tally, this is what fires.
         return (str(self), self.indictment)
 
 
@@ -520,15 +473,9 @@ ANCHOR_ONLY = Stage(
     "every answer node this task names is its own subject, so the run sent them all "
     "unconditionally and this task measures nothing about retrieval. This is constant by "
     "construction -- it reports a property of the task set, not of this run -- which is why it "
-    "is a distinct task-level value rather than a seventh retrieval stage (DiVoid #11333 S1)",
+    "is a distinct task-level value rather than a seventh retrieval stage",
 )
 
-# Route, not stage (DiVoid #11333): the instrument has one axis -- how far did this node get? --
-# and a node that never entered the race does not belong on it. Every named answer node is on
-# exactly one of these two routes; route() below is the one comparison that decides which, and
-# nothing about it can fail. A node on ROUTE_ANCHOR is not ranked against the six Stage values
-# above -- it is removed from the population they describe. found() already applied that rule;
-# task_stage's precedence and print_table's nodes ratio did not, and both were wrong the same way.
 ROUTE_ANCHOR = "anchor"
 ROUTE_RETRIEVAL = "retrieval"
 
@@ -547,8 +494,7 @@ ANCHOR_ROUTE_NOTE = (
 def _supplementary_by_id(record):
     """Union every disposition any supplementary-recall round returned, keyed by node id.
 
-    A node can appear in more than one round; an included disposition wins over a cut one for the
-    same id, since 'was it ever admitted' is what the stage cares about.
+    An included disposition wins over a cut one for the same id.
     """
     by_id = {}
     for call in record.get("toolCalls") or []:
@@ -561,13 +507,7 @@ def _supplementary_by_id(record):
 
 
 def route(node, record):
-    """`ROUTE_ANCHOR` if `node` is this run's own anchor id, else `ROUTE_RETRIEVAL`.
-
-    One comparison, `node == record.anchor.id`; nothing about it can fail. This is the entire
-    axis split DiVoid #11333 turns on: arrival route (did this node enter the race at all?) and
-    retrieval stage (how far did it get, given that it did?) are two different questions, and a
-    node on the anchor route is not a candidate answer to the second one.
-    """
+    """`ROUTE_ANCHOR` if `node` is this run's own anchor id, else `ROUTE_RETRIEVAL`."""
     anchor_id = (record.get("anchor") or {}).get("id")
     return ROUTE_ANCHOR if anchor_id is not None and node == anchor_id else ROUTE_RETRIEVAL
 
@@ -575,39 +515,14 @@ def route(node, record):
 def answer_node_report(task, record):
     """One (node, route, stage, rank, detail) row per answer node the task set names.
 
-    `route` comes from route() and is checked first, short-circuiting everything else: an answer
-    node on ROUTE_ANCHOR reached the model regardless of what candidates(record) or a
-    supplementary round separately say about that same id, so `stage` is None for it -- it is not
-    a retrieval outcome of any kind, admitted or otherwise. Checking candidates/supplementary
-    first for such a node would report it as NOT_RETRIEVED, RETRIEVED_CUT, or even admitted-by-luck
-    depending on whether scoped recall also happened to return it (F1) -- every one of those
-    readings is a retrieval verdict about a node that never went through retrieval to reach the
-    model. This is deliberately re-checked even when the node is ALSO an admitted candidate, a cut
-    candidate, or a supplementary hit: route wins regardless, because arrival and stage are
-    different axes and a node's presence on one says nothing about its place on the other
-    (DiVoid #11333).
+    A row on ROUTE_ANCHOR has `stage` None, whatever candidates(record) or a supplementary round
+    say about the same id: route is decided first.
 
     For a ROUTE_RETRIEVAL row, `rank` is the rank at the round the stage is reported from (the
-    initial round for ADMITTED_PRIMARY and a cut reported as RETRIEVED_CUT, the supplementary
-    round for a supplementary stage or RETRIEVED_CUT_SUPPLEMENTARY). `detail` carries the fact the
-    top-line stage can't: which round's candidates a cut happened in and why, or -- for
-    ADMITTED_SUPPLEMENTARY_RECOVERED -- the initial round's own rank and cutReason, the fact that
-    makes the initial query's success and the subsequent cut both real.
-
-    The three-way split on "supplementary is included" exists because that is not one outcome: a
-    node absent from the initial candidate list entirely (`primary is None`) means the initial
-    recall query never returned it in a form assembly ever saw -- that indicts the query or the
-    candidate limit, never the byte budget. A node present in the initial candidate list but not
-    included (`primary is not None`) means the initial query found it and assembly cut it -- that
-    indicts assembly's admission (byte budget, or self-produced in an archived record), never the candidate limit, since
-    survival into candidates(record) already proves the candidate limit did not cut it (N1, DiVoid
-    #11141 follow-up; the limit-vs-budget attribution corrected here is F2).
-
-    The same split applies to the two ways a node is retrieved-but-never-admitted: found and cut at
-    the initial round (RETRIEVED_CUT) is not the same finding as never found initially but found and
-    cut at a supplementary round (RETRIEVED_CUT_SUPPLEMENTARY) -- the latter went through a
-    different budget (SupplementaryByteBudget, not assemblyByteBudget) and a different candidate
-    list. Collapsing either pair reads one outcome as the other (W1, alongside the original N1).
+    initial round for ADMITTED_PRIMARY and RETRIEVED_CUT, the supplementary round for a
+    supplementary stage or RETRIEVED_CUT_SUPPLEMENTARY). `detail` names the round a cut happened in
+    and its cutReason, or, for ADMITTED_SUPPLEMENTARY_RECOVERED, the initial round's own rank and
+    cutReason.
     """
     wanted = task.get("answerNodes") or []
     if not wanted:
@@ -661,12 +576,8 @@ ADMITTED_STAGES = (ADMITTED_PRIMARY, ADMITTED_SUPPLEMENTARY, ADMITTED_SUPPLEMENT
 
 
 def arrived(row):
-    """True if this answer-node row reached the model at all -- by the anchor route, or by any of
-    the three admitted retrieval stages. Gates the two-line split in DiVoid #11333 S2: `any(...)`
-    over a task's rows for the arrival line ("at least one named node reached the model, worth
-    reading the answers for"), `all(...)` for the completion line ("nothing mechanical is left
-    unreported"). A row on RETRIEVED_CUT, RETRIEVED_CUT_SUPPLEMENTARY, or NOT_RETRIEVED did not
-    arrive -- those are exactly the stages that mean the node never reached the model."""
+    """True if this answer-node row reached the model by the anchor route or by any of the three
+    admitted retrieval stages."""
     _, node_route, stage, _, _ = row
     return node_route == ROUTE_ANCHOR or stage in ADMITTED_STAGES
 
@@ -674,10 +585,7 @@ def arrived(row):
 def node_ratio(rows):
     """(found, eligible) over the retrieval-eligible rows only, or None if that population is
     empty. `eligible` counts every row on ROUTE_RETRIEVAL, admitted or not; `found` counts those
-    with an admitted stage. Anchor rows leave both halves -- DiVoid #11333 S3: an anchor was never
-    in a position for retrieval to succeed or fail on it, so it is not a numerator any more than a
-    denominator. An empty retrieval-eligible population (a task naming only its own anchor(s), or
-    naming no answer nodes at all) has no ratio to report; callers must print that as a dash, never
+    with an admitted stage. Anchor rows count in neither half. Callers print None as a dash, never
     as 0/0 or 0/1."""
     eligible = [r for r in rows if r[1] == ROUTE_RETRIEVAL]
     if not eligible:
@@ -687,20 +595,10 @@ def node_ratio(rows):
 
 
 def anchor_arrivals(rows):
-    """Count of named answer nodes that are the run's own anchor -- DiVoid #11333 S3's narrow
-    column, printed beside the nodes ratio rather than folded into either half of it."""
+    """Count of named answer nodes that are the run's own anchor."""
     return sum(1 for r in rows if r[1] == ROUTE_ANCHOR)
 
 
-# Best-first precedence for task_stage: the earliest entry found among a task's *retrieval-eligible*
-# answer-node dispositions wins -- an anchor row carries no stage at all (route() removed it from
-# this population entirely, DiVoid #11333) and so cannot appear here or win anything.
-# ADMITTED_SUPPLEMENTARY_RECOVERED outranks the genuine-miss ADMITTED_SUPPLEMENTARY: a node the
-# initial query found and the budget cut, later recovered, is a working query plus a tight budget;
-# a node the initial query never found at all is a query miss papered over by a second, unscoped
-# round -- the first is the milder finding. The same reasoning orders RETRIEVED_CUT (initial query
-# found it) ahead of RETRIEVED_CUT_SUPPLEMENTARY (initial query never found it; only a
-# supplementary round did, and that too was cut).
 STAGE_PRECEDENCE = (
     ADMITTED_PRIMARY,
     ADMITTED_SUPPLEMENTARY_RECOVERED,
@@ -712,11 +610,9 @@ STAGE_PRECEDENCE = (
 
 
 def task_stage(task, record):
-    """The furthest point any of the task's retrieval-eligible answer nodes reached; see
-    STAGE_PRECEDENCE for order. Anchor rows are excluded from the population this precedence runs
-    over (route(), not stage) -- a task whose answer nodes are ALL anchors therefore has no
-    retrieval-eligible row at all and reports ANCHOR_ONLY instead, a task-set property rather than
-    a run outcome (DiVoid #11333 S1)."""
+    """The furthest point any of the task's retrieval-eligible answer nodes reached, by
+    STAGE_PRECEDENCE; ANCHOR_ONLY when every answer node the task names is its own anchor.
+    """
     rows = answer_node_report(task, record)
     if not rows:
         return UNLABELLED
@@ -727,26 +623,13 @@ def task_stage(task, record):
     for stage in STAGE_PRECEDENCE:
         if stage in dispositions:
             return stage
-    return NOT_RETRIEVED  # unreachable: STAGE_PRECEDENCE ends in NOT_RETRIEVED, the report's only other value
+    return NOT_RETRIEVED
 
 
 def transcript_output_budget(task_id, limits):
-    """The output-token bound arm TRANSCRIPT is sent with, matched to the bound arm SUBSTRATE's own
-    visible answer was generated under -- so the two arms differ by memory substrate and not by how
-    much either was allowed to say. A run that sent no output limit carries no judgementBudget, and
-    arm TRANSCRIPT is then sent no max_tokens either: None means unbounded.
-
-    internal/loop/turn.go's judge loop sets judged.answer from t.Model.Judge's result, and Judge is
-    called with MaxOutputTokens: JudgementBudget -- so limits.judgementBudget is the bound the
-    answer text actually came out of. derive.go's call only turns the input into recall queries
-    (derivation carries no bound of its own and is not the answer), so limits.derivationBudget sits right next
-    to the right field in the same object and would be the wrong one to read.
-
-    `limits` here is always this invocation's own fresh /runs response, never an archived graph
-    record read back (compare.py never re-reads limits off the graph), so there is no older shape
-    to stay lenient for: an absent limits object or one in the older shape that carried
-    maxOutputTokens instead must stop the run rather than let the two arms be bounded differently
-    while looking like a comparison."""
+    """The output-token bound for arm TRANSCRIPT: the run's limits.judgementBudget, the bound arm
+    SUBSTRATE's answer was generated under. None means unbounded. An absent limits object, or one
+    carrying maxOutputTokens instead, stops the run."""
     if not isinstance(limits, dict) or "maxOutputTokens" in limits:
         raise CompareFailure(
             f"task {task_id}'s run record carries no recognisable limits object, so arm TRANSCRIPT "
@@ -763,21 +646,15 @@ def charged_size(entry, default=0):
 
 
 def remaining_after_anchor(budget, anchor_size):
-    """The byte budget actually left for candidates once the anchor is charged against it --
-    internal/loop/assemble.go: the budget less the anchor's rendered bytes, floored at zero. The
-    anchor's bytes are spent before any candidate is considered, so this is the ceiling a
-    candidate faces, not the raw assemblyByteBudget. Returns None if either figure is unknown --
-    an unknown anchor size must not be silently treated as zero, which would hand back the raw
-    budget as if the anchor cost nothing."""
+    """The byte budget left for candidates once the anchor is charged: assemblyByteBudget less the
+    anchor's charged bytes, floored at zero; None if either figure is unknown."""
     if budget is None or anchor_size is None:
         return None
     return max(budget - anchor_size, 0)
 
 
 def describe_cut(row, remaining_budget):
-    """One line describing why a non-admitted candidate was cut, from its own cutReason -- never an
-    inferred mechanism. Assembly now cuts for byte budget exceeded alone, covering both an individually
-    oversized row and a cumulative overflow; self-produced is the reason an archived record may carry."""
+    """One line describing why a non-admitted candidate was cut, from its own cutReason."""
     reason = row.get("cutReason") or "no reason given"
     size = charged_size(row)
 
@@ -889,12 +766,6 @@ def print_task(task, record, transcript):
     if any(node_route == ROUTE_ANCHOR for _, node_route, _, _, _ in rows):
         print(f"       {ANCHOR_ROUTE_NOTE}")
 
-    # DiVoid #11333 S2: the old single "attribution stops here" sentence asserted two different
-    # things gated on neither -- that SOMETHING arrived (worth reading the answers for) and that
-    # NOTHING mechanical is left unreported (no answer node still sitting at not-retrieved). Those
-    # are an any() and an all() over the same rows, and a task can satisfy one without the other
-    # (the t4 shape: one node is the anchor, the other was never retrieved -- arrival fires,
-    # completion does not).
     if rows and any(arrived(row) for row in rows):
         print(
             "       At least one named answer node reached the model (see above for which, and "
@@ -902,10 +773,6 @@ def print_task(task, record, transcript):
         )
     if rows and all(arrived(row) for row in rows):
         if all(node_route == ROUTE_ANCHOR for _, node_route, _, _, _ in rows):
-            # ANCHOR_ONLY shape (no shipped task today, but latent): every named node arrived by
-            # the anchor route, none by retrieval, so there is no admitted node for the usual
-            # completion text to point at -- printing it unhedged would claim retrieval was
-            # tested here when it never was.
             print(
                 "       The mechanical attribution stops here for every named node, but none of "
                 "them was admitted by retrieval -- each is this task's own anchor, so it reached "
@@ -995,7 +862,7 @@ def print_table(rows):
         "  admit = candidates admitted of candidates returned; nodes = admitted / retrieval-eligible "
         "answer nodes named by the task set -- an answer node that is the task's own anchor leaves "
         "BOTH halves of this ratio, since it was never in a position for retrieval to succeed or "
-        "fail on it (route, not stage: DiVoid #11333); '-' means no retrieval-eligible answer node "
+        "fail on it (route, not stage); '-' means no retrieval-eligible answer node "
         "was named at all (never printed as 0/0 or 0/1); anchor = how many of the task's named "
         "answer nodes are its own anchor ('-' means none); subst B / trans B = answer sizes in "
         "bytes. Answer size is a length, not a quality, and the stage says where the answer got to, "
@@ -1089,11 +956,6 @@ def main():
 
             print_table(rows)
 
-            # Union of initial-round and supplementary-round admissions (total_admitted), not
-            # admitted() alone: admitted() only counts the initial round, so a task where the
-            # initial round admitted nothing but a supplementary round recovered a node would be
-            # misreported here as starved -- the model did receive that node, through a tool round
-            # (N2, DiVoid #11141 follow-up).
             starved = [(t, r) for t, r, _ in rows if not total_admitted(r)]
             if starved:
                 print()

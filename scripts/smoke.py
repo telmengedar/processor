@@ -9,7 +9,7 @@ among either turn's candidates or supplementary rounds, or if the server log sho
 returned rows it was asked to exclude.
 
     python scripts/smoke.py
-    python scripts/smoke.py --subject 10422 --input "the question you actually want to ask"
+    python scripts/smoke.py --subject <node-id> --input "the question you actually want to ask"
 
 The default input and subject match no row in internal/eval/corpus.json, deliberately: the smoke
 input stays distinct from the corpus rows.
@@ -49,13 +49,12 @@ DEFAULT_SUBJECT = 10192
 DEFAULT_MODEL_URL = "http://127.0.0.1:8099"
 DEFAULT_MODEL_ID = "qwen/qwen3-coder-480b-a35b-instruct-maas"
 RUN_NAME_PREFIX = "processor-run"
-# mirrors logLeakedRows in internal/loop/retrieve.go
 LEAK_MESSAGE = "the graph returned rows the recall asked it to exclude"
 
 HEALTH_TIMEOUT_S = 30
 RUN_TIMEOUT_S = 11 * 60 + 30
 IDLE_GRACE_S = 15
-SHUTDOWN_GRACE_S = 675  # mirrors internal/server/server.go's shutdownGrace
+SHUTDOWN_GRACE_S = 675
 DRAIN_GRACE_S = SHUTDOWN_GRACE_S + 30
 
 RULE = "=" * 88

@@ -2,44 +2,10 @@
 """Fill coverage gaps in internal/eval/derivations.json by generating derived
 queries for corpus rows the sidecar does not yet pin.
 
-Background
-----------
-internal/eval/derivations.json pins a set of alternate search queries per
-corpus row. LoadDerivations (internal/eval/derivations.go) validates that
-every *sidecar* row resolves to a corpus row, but not the reverse, so a
-corpus row the sidecar never mentions sweeps on its raw input alone, on
-every arm, and is identical between arms by construction. See DiVoid #11327.
-
-This script closes that gap for whichever rows are currently unpinned,
-without touching rows that are already pinned (the pinned rows are the
-comparability baseline for prior measurements and must not change).
-
-Blindness, enforced structurally
----------------------------------
-The model must never see a corpus row's `required` node ids, their content,
-or the `why` commentary explaining what the row is "really" asking -- doing
-so contaminates the derived arm's evaluation of itself (DiVoid #11235 S7 R2a,
-#11292). This script enforces that by construction rather than by care:
-
-  * `project_corpus_blind` reads corpus.json and immediately discards every
-    field except `id` and `input`, returning a list of `BlindRow`.
-  * Every function on the model-facing call path (`call_model`,
-    `generate_for_row`) takes a `BlindRow` (or its two string fields) as
-    its only row-shaped input. Nothing else in corpus.json ever reaches
-    them, because nothing else survives the projection.
-  * `main` is the only function that reads the full corpus.json structure,
-    and it does so only to build the id list and the blind projection --
-    it never passes the full row dict onward.
-
-The two few-shot examples embedded in the prompt are themselves rows that
-are NOT being regenerated (r01, r06) and are shown as (input, queries)
-pairs only -- their `required`/`subject`/`why` fields are not included --
-so they demonstrate the desired query *shape* without leaking any answer
-key for the rows this script actually generates. They are harmless only as
-long as r01/r06 stay untouched: were either ever regenerated, its own
-pinned queries would be sitting in its prompt history verbatim. `--only`
-refuses to overwrite an already-pinned row without `--force` precisely to
-keep that from happening silently.
+Rows that are already pinned are never touched unless named with --only and
+--force. The model sees only each row's `input`: never its `required` node
+ids, their content, or its `why`. The few-shot examples in the prompt are the
+pinned rows r01 and r06, shown as (input, queries) pairs only.
 
 Usage
 -----
@@ -81,10 +47,6 @@ QUERIES_PER_ROW = 5
 MAX_FILL_ATTEMPTS = 4
 REQUEST_TIMEOUT_SECONDS = 180
 
-# Few-shot exemplars: format only. Drawn from rows this script never
-# regenerates (r01, r06 are already pinned and out of scope), and stripped
-# down to (input, queries) -- no subject/required/why -- so they teach the
-# query *shape* without exposing any row's answer key.
 FEW_SHOT = [
     {
         "input": "Where is a Go test supposed to state what it is checking, and why not in a comment above it?",
@@ -152,9 +114,6 @@ def project_corpus_blind(corpus_path: Path) -> list[BlindRow]:
     data = json.loads(corpus_path.read_text(encoding="utf-8"))
     rows = []
     for entry in data:
-        # Only `id` and `input` are read here. `entry` (with `subject`,
-        # `required`, `stratum`, etc.) is discarded at the end of this loop
-        # iteration and never returned or passed to any caller.
         rows.append(BlindRow(id=entry["id"], input=entry["input"]))
     return rows
 
@@ -256,14 +215,7 @@ QUESTION_STARTERS = {
 
 
 def looks_like_a_question(line: str) -> bool:
-    """Ends in '?', or opens with a common interrogative/auxiliary word.
-
-    A trailing '?' alone under-detects: a line does not stop being a prose question just
-    because the model forgot the mark. A line reading "How does the ranking system prevent
-    item cycling in top positions" is unmistakably phrased as a question and not a dense
-    keyword line, even though it satisfies "does not end in '?'" -- exactly the gap that let
-    r15's fifth line through unnoticed before this check existed.
-    """
+    """Ends in '?', or opens with a common interrogative/auxiliary word."""
     stripped = line.strip()
     if stripped.endswith("?"):
         return True
@@ -274,10 +226,8 @@ def looks_like_a_question(line: str) -> bool:
 def shape_errors(queries: list[str]) -> list[str]:
     """Report ways `queries` misses the 4-question + 1-keyword-line shape the prompt asks for.
 
-    Judges only whether the model followed the requested shape, not whether a query is a *good*
-    derived question -- that judgment is off-limits here (tuning against a measurement is the
-    contamination this unit exists to avoid). Kept separate from dedupe_against because it
-    judges the assembled set's shape, not any one candidate in isolation.
+    Judges only whether the model followed the requested shape, not whether a query is a good
+    derived question.
     """
     if len(queries) != QUERIES_PER_ROW:
         return [f"expected {QUERIES_PER_ROW} queries, got {len(queries)}"]
@@ -340,9 +290,8 @@ def select_targets(
 ) -> tuple[list[BlindRow], str | None]:
     """Resolve which rows to generate. Returns (targets, error); error is None on success.
 
-    Without --only, targets are every unpinned row -- this path can never touch a pinned row.
-    With --only, a name that is already pinned is refused unless force is set, since silently
-    honoring it would overwrite the measured baseline that row was pinned against (F2).
+    Without --only, targets are every unpinned row. With --only, a name that is already pinned is
+    refused unless force is set.
     """
     if not only:
         return [row for row in blind_rows if row.id not in already_pinned], None
@@ -373,9 +322,7 @@ def merge_sidecar(
 ) -> list[dict]:
     """Replace/add `generated` rows into `sidecar_entries`, returned in corpus order.
 
-    Every row this script produces is stamped `source: blind-generated` at the point of
-    generation, since that is the only place the fact is known -- see internal/eval/derivations.go's
-    SourceBlindGenerated for the reader.
+    Every row this script produces is stamped `source: blind-generated`.
     """
     kept = [entry for entry in sidecar_entries if entry["row"] not in generated]
     new = [
@@ -444,9 +391,6 @@ def main() -> int:
 
     merged = merge_sidecar(sidecar_entries, generated, corpus_ids)
 
-    # newline="\n" pins LF regardless of platform: LoadDerivations hashes the
-    # working-tree bytes, not the git blob, so a platform-dependent newline here
-    # makes the recorded hash unreproducible from a fresh checkout (F1, DiVoid PR review).
     args.derivations.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8", newline="\n")
     log(f"wrote {args.derivations} ({len(merged)} rows pinned)")
     return 0
