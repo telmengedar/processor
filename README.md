@@ -146,7 +146,7 @@ Go builds need the same private runtime to execute the new hooks.
 
 For current behavior, limits and authoring syntax, read DiVoid **#34774** (engine overview),
 **#34997** (authoring guide), **#38921** (tool reference) and **#38922** (process registry). The
-`process-import` CLI includes counted-retry and visit-limit example blueprints. Source availability,
+`process-import` CLI publishes one blueprint read as JSON from stdin. Source availability,
 independent review, image qualification and deployment are separate stages; the running build's
 identity and deployment evidence determine which revision is installed.
 

@@ -206,7 +206,7 @@ func TestReadAndAdoptionCostOneLoopListingAndAddNoLinkReadsForTheRevision(t *tes
 	t.Parallel()
 	g := newLoopGraph()
 	f := forkedLoopIn(t, g, "Chat")
-	imported, err := process.Import(context.Background(), g, process.WorkflowRetryExample())
+	imported, err := process.Import(context.Background(), g, blueprintFixture(t, "workflow-retry"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestLoopFilterRowsEqualTheUnfilteredRowsInNameAndCreatedForAdoptedAndRename
 	t.Parallel()
 	g := newLoopGraph()
 	f := forkedLoopIn(t, g, "Chat")
-	imported, err := process.Import(context.Background(), g, process.WorkflowRetryExample())
+	imported, err := process.Import(context.Background(), g, blueprintFixture(t, "workflow-retry"))
 	if err != nil {
 		t.Fatal(err)
 	}

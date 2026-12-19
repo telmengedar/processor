@@ -50,7 +50,7 @@ func TestCreatingALoopFromABlueprintPublishesAStampedLoadableFirstRevisionAndCom
 			}
 		}
 	}
-	if stamped != len(process.WorkflowRetryExample().Nodes)+2 || len(created.Members) != len(process.WorkflowRetryExample().Nodes) {
+	if stamped != len(blueprintFixture(t, "workflow-retry").Nodes)+2 || len(created.Members) != len(blueprintFixture(t, "workflow-retry").Nodes) {
 		t.Fatalf("%d stamped nodes, members %v", stamped, created.Members)
 	}
 	loopID := created.Loop.ID
@@ -260,7 +260,7 @@ func TestARevisionTheLoaderDoesNotAcceptAfterItIsWrittenIsReportedUnverifiedAndN
 func TestAdoptingAnExistingRevisionFilesALoopAroundItWithoutTouchingIt(t *testing.T) {
 	t.Parallel()
 	g := newLoopGraph()
-	existing, err := process.Import(context.Background(), g, process.WorkflowRetryExample())
+	existing, err := process.Import(context.Background(), g, blueprintFixture(t, "workflow-retry"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestAnOperatorManagedRevisionCannotBeAdoptedAndNothingIsWritten(t *testing.
 		"by pinned id":    func(id int64) ([]int64, []int64) { return nil, []int64{id} },
 	} {
 		g := newLoopGraph()
-		existing, err := process.Import(context.Background(), g, process.WorkflowRetryExample())
+		existing, err := process.Import(context.Background(), g, blueprintFixture(t, "workflow-retry"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -315,7 +315,7 @@ func TestAnOperatorManagedRevisionCannotBeAdoptedAndNothingIsWritten(t *testing.
 func TestAdoptingAMissingOrBrokenRevisionIsRefused(t *testing.T) {
 	t.Parallel()
 	g := newLoopGraph()
-	existing, err := process.Import(context.Background(), g, process.WorkflowRetryExample())
+	existing, err := process.Import(context.Background(), g, blueprintFixture(t, "workflow-retry"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestRollingBackIsRefusedForAStaleBaseAForeignRevisionOrOneThatNoLongerLoads
 		t.Fatal(err)
 	}
 	current := second.Revision.ID
-	foreign, err := process.Import(context.Background(), g, process.WorkflowRetryExample())
+	foreign, err := process.Import(context.Background(), g, blueprintFixture(t, "workflow-retry"))
 	if err != nil {
 		t.Fatal(err)
 	}

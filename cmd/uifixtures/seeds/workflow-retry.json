@@ -1,0 +1,180 @@
+{
+  "version": 2,
+  "name": "Counted workflow retry",
+  "entry": "initialize",
+  "inputs": {
+    "failures": {
+      "type": "integer"
+    }
+  },
+  "outputs": {
+    "failures": {
+      "type": "integer"
+    }
+  },
+  "nodes": [
+    {
+      "symbol": "initialize",
+      "type": "process-step",
+      "name": "initialize",
+      "body": {
+        "version": 2,
+        "key": "initialize",
+        "kind": "code",
+        "input": {
+          "failures": {
+            "path": "failures",
+            "source": "argument"
+          }
+        },
+        "exports": {
+          "failures": {
+            "path": "failures",
+            "source": "local"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "attempt",
+      "type": "process-step",
+      "name": "attempt",
+      "body": {
+        "version": 2,
+        "key": "attempt",
+        "kind": "code",
+        "input": {
+          "failures": {
+            "path": "failures",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "failures": {
+            "path": "failures",
+            "source": "local"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "check",
+      "type": "process-step",
+      "name": "check",
+      "body": {
+        "version": 2,
+        "key": "check",
+        "kind": "code",
+        "input": {
+          "failures": {
+            "path": "failures",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "failures": {
+            "path": "failures",
+            "source": "local"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "retry",
+      "type": "process-step",
+      "name": "retry",
+      "body": {
+        "version": 2,
+        "key": "retry",
+        "kind": "code",
+        "input": {
+          "failures": {
+            "path": "failures",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "failures": {
+            "path": "failures",
+            "source": "local"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "pass_code",
+      "type": "process-step-code",
+      "name": "pass_code",
+      "body": "def execute(context): return {'mode':'result','value':None}"
+    },
+    {
+      "symbol": "check_code",
+      "type": "process-step-code",
+      "name": "check_code",
+      "body": "def execute(context):\n context.failures += 1\n return {'mode':'result','value':{'failed':True}}\ndef traversal(context):\n return 'retry' if context.failures \u003c 5 else 'exit'"
+    },
+    {
+      "symbol": "finish",
+      "type": "process-step",
+      "name": "finish",
+      "body": {
+        "version": 2,
+        "key": "finish",
+        "kind": "return",
+        "output": {
+          "failures": {
+            "path": "failures",
+            "source": "transport"
+          }
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "pass_code",
+      "to": "initialize",
+      "role": "code"
+    },
+    {
+      "from": "pass_code",
+      "to": "attempt",
+      "role": "code"
+    },
+    {
+      "from": "pass_code",
+      "to": "retry",
+      "role": "code"
+    },
+    {
+      "from": "check_code",
+      "to": "check",
+      "role": "code"
+    },
+    {
+      "from": "initialize",
+      "to": "attempt",
+      "default": true
+    },
+    {
+      "from": "attempt",
+      "to": "check",
+      "default": true
+    },
+    {
+      "name": "retry",
+      "from": "check",
+      "to": "retry"
+    },
+    {
+      "from": "retry",
+      "to": "attempt",
+      "default": true
+    },
+    {
+      "name": "exit",
+      "from": "check",
+      "to": "finish"
+    }
+  ]
+}

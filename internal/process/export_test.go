@@ -15,16 +15,12 @@ import (
 	"github.com/telmengedar/processor/internal/process"
 )
 
-func shippedBlueprints(t *testing.T) map[string]process.Blueprint {
+func fixtureBlueprints(t *testing.T) map[string]process.Blueprint {
 	t.Helper()
 	thinking := completion.NamedThinking("medium")
-	v2, err := process.GangolfV2("knowledge")
-	if err != nil {
-		t.Fatal(err)
-	}
 	return map[string]process.Blueprint{
 		"gangolf-chat-v1":    gangolfChat("knowledge"),
-		"gangolf-chat-v2":    v2,
+		"gangolf-chat-v2":    v2Blueprint(t),
 		"python":             process.PythonExample(),
 		"workflow-retry":     process.WorkflowRetryExample(),
 		"workflow-exception": process.WorkflowExceptionExample(),
@@ -33,7 +29,6 @@ func shippedBlueprints(t *testing.T) map[string]process.Blueprint {
 		"operator-grounded":  process.OperatorBlueprintGrounded(thinking),
 		"generator":          process.GeneratorBlueprint(thinking),
 		"generator-ask":      process.GeneratorBlueprintV3(thinking),
-		"generator-grounded": process.GeneratorBlueprintGrounded(thinking),
 		"memorize-fixture":   memoryBlueprint(),
 		"v1-context-node":    v1ContextNodeBlueprint(),
 		"v2-context-node":    v2ContextNodeBlueprint(),
@@ -162,9 +157,9 @@ func oldToNewLater(number string, old, fresh map[string]process.Provenance) (str
 	return "", false
 }
 
-func TestExportRoundTripsEveryShippedBlueprint(t *testing.T) {
+func TestExportRoundTripsEveryFixtureBlueprint(t *testing.T) {
 	t.Parallel()
-	for name, blueprint := range shippedBlueprints(t) {
+	for name, blueprint := range fixtureBlueprints(t) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			first, second := exportRoundTrip(t, blueprint)

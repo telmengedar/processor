@@ -13,6 +13,11 @@ type BuiltinTool struct {
 	Schema       *Schema  `json:"schema,omitempty"`
 }
 
+// AskTool is the native ask builtin contract every authored ask tool must match.
+func AskTool() Tool {
+	return Tool{Version: 2, Name: "ask", Description: "Ask the authenticated caller to clarify a task; answers grant no effect authority", Builtin: "ask", Schema: objectSchema(map[string]Schema{"question": {Type: "string"}}, "question")}
+}
+
 // BuiltinTools lists the native tool names the loader admits, in a stable order.
 func BuiltinTools() []BuiltinTool {
 	ask := AskTool().Schema

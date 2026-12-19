@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/workflow"
 )
 
@@ -18,7 +17,7 @@ func TestProcessRoutesCarryLoopPredecessorAndSuccessorsAndTheLoopFilterListsItsR
 	created := createdLoop(t, h, "Chat")
 	first := created.Revision.ID
 	var next workflow.Published
-	response := loopCall(h, "POST", loopPath(created.Loop.ID, "/revisions"), map[string]any{"baseRevision": first, "blueprint": process.WorkflowRetryExample()})
+	response := loopCall(h, "POST", loopPath(created.Loop.ID, "/revisions"), map[string]any{"baseRevision": first, "blueprint": blueprintFixture(t, "workflow-retry")})
 	if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &next) != nil || len(next.Loop.History) != 2 {
 		t.Fatalf("scenario broken: %d %s", response.Code, response.Body.String())
 	}

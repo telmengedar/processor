@@ -215,7 +215,7 @@ func newLoops(g *loopGraph, operatorRoots, operatorPins []int64) *workflow.Loops
 
 func retryBlueprint(t *testing.T) process.Blueprint {
 	t.Helper()
-	return clone(t, process.WorkflowRetryExample())
+	return clone(t, blueprintFixture(t, "workflow-retry"))
 }
 
 func raceAgainstHeldWrite(t *testing.T, g *loopGraph, op string, id int64, first, second func() error) (firstErr, secondErr error) {

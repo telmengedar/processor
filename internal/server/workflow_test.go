@@ -135,7 +135,7 @@ func errorCode(t *testing.T, response *httptest.ResponseRecorder) string {
 
 func publishedWorkflow(t *testing.T, g *workflowGraph) process.Publication {
 	t.Helper()
-	p, err := process.Import(context.Background(), g, process.WorkflowRetryExample())
+	p, err := process.Import(context.Background(), g, blueprintFixture(t, "workflow-retry"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func TestWorkflowValidateAnswersTheVerdictAndTouchesNoGraph(t *testing.T) {
 	h := workflowHandler(g, workflowToken)
 	bearer := "Bearer " + workflowToken
 
-	valid := workflowGet(h, "POST", "/workflow/validate", bearer, validateBody(t, process.WorkflowRetryExample()))
+	valid := workflowGet(h, "POST", "/workflow/validate", bearer, validateBody(t, blueprintFixture(t, "workflow-retry")))
 	var verdict workflow.Validation
 	if valid.Code != http.StatusOK || json.Unmarshal(valid.Body.Bytes(), &verdict) != nil || !verdict.Valid || verdict.Error != nil {
 		t.Fatalf("valid: %d %s", valid.Code, valid.Body.String())
@@ -331,7 +331,7 @@ func TestWorkflowValidateAnswersTheVerdictAndTouchesNoGraph(t *testing.T) {
 		t.Fatalf("empty findings are not arrays: %s", valid.Body.String())
 	}
 
-	broken := process.WorkflowRetryExample()
+	broken := blueprintFixture(t, "workflow-retry")
 	broken.Edges = append(broken.Edges, process.DraftEdge{From: broken.Entry, To: broken.Entry, Default: true})
 	invalid := workflowGet(h, "POST", "/workflow/validate", bearer, validateBody(t, broken))
 	verdict = workflow.Validation{}
@@ -351,7 +351,7 @@ func TestWorkflowValidateRejectsAMalformedRequestWithTheEnvelope(t *testing.T) {
 	t.Parallel()
 	h := workflowHandler(newWorkflowGraph(), workflowToken)
 	bearer := "Bearer " + workflowToken
-	valid := validateBody(t, process.WorkflowRetryExample())
+	valid := validateBody(t, blueprintFixture(t, "workflow-retry"))
 	described := strings.Replace(valid, `{`, `{"description":"whole process text",`, 1)
 	for name, body := range map[string]string{
 		"not json":                      "not JSON",

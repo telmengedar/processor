@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/server/workflowapi"
 	"github.com/telmengedar/processor/internal/workflow"
 )
@@ -114,7 +113,7 @@ func errorOf(t *testing.T, response *httptest.ResponseRecorder) errorDetails {
 
 func createdLoop(t *testing.T, h http.Handler, name string) workflow.Published {
 	t.Helper()
-	response := loopCall(h, "POST", "/workflow/loops", map[string]any{"name": name, "description": "d", "blueprint": process.WorkflowRetryExample()})
+	response := loopCall(h, "POST", "/workflow/loops", map[string]any{"name": name, "description": "d", "blueprint": blueprintFixture(t, "workflow-retry")})
 	var created workflow.Published
 	if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &created) != nil || created.Revision == nil {
 		t.Fatalf("create: %d %s", response.Code, response.Body.String())
@@ -148,7 +147,7 @@ func TestLoopCreationAnswers201WithTheLoopRevisionMembersAndWarningsAndTheLoopRe
 	t.Parallel()
 	h := loopsHandler(&loopsGraph{workflowGraph: newWorkflowGraph()})
 	created := createdLoop(t, h, "Chat")
-	if created.Loop.Name != "Chat" || created.Loop.Current.ID != created.Revision.ID || len(created.Members) != len(process.WorkflowRetryExample().Nodes) || created.Warnings == nil {
+	if created.Loop.Name != "Chat" || created.Loop.Current.ID != created.Revision.ID || len(created.Members) != len(blueprintFixture(t, "workflow-retry").Nodes) || created.Warnings == nil {
 		t.Fatalf("%+v", created)
 	}
 	var read workflow.LoopView
@@ -168,7 +167,7 @@ func TestPublishingAnswers201ThenAStaleBaseAnswers409WithTheCurrentRevisionInThe
 	h := loopsHandler(&loopsGraph{workflowGraph: newWorkflowGraph()})
 	created := createdLoop(t, h, "Chat")
 	base := created.Revision.ID
-	request := map[string]any{"baseRevision": base, "blueprint": process.WorkflowRetryExample(), "note": "n"}
+	request := map[string]any{"baseRevision": base, "blueprint": blueprintFixture(t, "workflow-retry"), "note": "n"}
 	var next workflow.Published
 	response := loopCall(h, "POST", loopPath(created.Loop.ID, "/revisions"), request)
 	if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &next) != nil || next.Loop.Current.ID != next.Revision.ID || len(next.Loop.History) != 2 {
@@ -185,7 +184,7 @@ func TestAnInvalidBlueprintAnswers422WithTheValidationResult(t *testing.T) {
 	t.Parallel()
 	h := loopsHandler(&loopsGraph{workflowGraph: newWorkflowGraph()})
 	created := createdLoop(t, h, "Chat")
-	old := process.WorkflowRetryExample()
+	old := blueprintFixture(t, "workflow-retry")
 	old.Version = 1
 	response := loopCall(h, "POST", loopPath(created.Loop.ID, "/revisions"), map[string]any{"baseRevision": created.Revision.ID, "blueprint": old})
 	var validation workflow.Validation
@@ -204,7 +203,7 @@ func TestAStoppedPublicationAnswers502WithTheIdsItLeftBehind(t *testing.T) {
 	h := loopsHandler(g)
 	created := createdLoop(t, h, "Chat")
 	g.failContent = true
-	response := loopCall(h, "POST", loopPath(created.Loop.ID, "/revisions"), map[string]any{"baseRevision": created.Revision.ID, "blueprint": process.WorkflowRetryExample()})
+	response := loopCall(h, "POST", loopPath(created.Loop.ID, "/revisions"), map[string]any{"baseRevision": created.Revision.ID, "blueprint": blueprintFixture(t, "workflow-retry")})
 	got := errorOf(t, response)
 	if response.Code != http.StatusBadGateway || got.Error.Code != "publication_incomplete" || len(got.Error.Details.Allocated) == 0 {
 		t.Fatalf("%d %s", response.Code, response.Body.String())
@@ -216,7 +215,7 @@ func TestLoopNamesAndOperatorRevisionsAnswer409(t *testing.T) {
 	g := &loopsGraph{workflowGraph: newWorkflowGraph()}
 	h := loopsHandler(g, 77)
 	createdLoop(t, h, "Chat")
-	response := loopCall(h, "POST", "/workflow/loops", map[string]any{"name": "Chat", "blueprint": process.WorkflowRetryExample()})
+	response := loopCall(h, "POST", "/workflow/loops", map[string]any{"name": "Chat", "blueprint": blueprintFixture(t, "workflow-retry")})
 	if response.Code != http.StatusConflict || errorOf(t, response).Error.Code != "loop_name_taken" {
 		t.Fatalf("name: %d %s", response.Code, response.Body.String())
 	}
@@ -246,7 +245,7 @@ func TestAdoptionPatchAndRollbackAnswerTheLoop(t *testing.T) {
 		t.Fatalf("patch: %d %s", response.Code, response.Body.String())
 	}
 	var next workflow.Published
-	response = loopCall(h, "POST", loopPath(adopted.Loop.ID, "/revisions"), map[string]any{"baseRevision": existing.ProcessID, "blueprint": process.WorkflowRetryExample()})
+	response = loopCall(h, "POST", loopPath(adopted.Loop.ID, "/revisions"), map[string]any{"baseRevision": existing.ProcessID, "blueprint": blueprintFixture(t, "workflow-retry")})
 	if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &next) != nil {
 		t.Fatalf("publish: %d %s", response.Code, response.Body.String())
 	}
@@ -264,7 +263,7 @@ func TestMalformedLoopRequestsAnswer400AndMissingLoopsAnswer404(t *testing.T) {
 	t.Parallel()
 	g := &loopsGraph{workflowGraph: newWorkflowGraph()}
 	h := loopsHandler(g)
-	blueprint := process.WorkflowRetryExample()
+	blueprint := blueprintFixture(t, "workflow-retry")
 	cases := []struct {
 		name, method, path string
 		body               any

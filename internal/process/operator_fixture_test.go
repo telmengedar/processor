@@ -1,26 +1,22 @@
 package process
 
 import (
-	"embed"
+	"maps"
+	"os"
+	"slices"
+
 	"github.com/telmengedar/processor/internal/completion"
 )
 
-//go:embed artifacts/operator/*
-var operatorArtifacts embed.FS
-
-func operatorText(name string) string {
-	raw, err := operatorArtifacts.ReadFile("artifacts/operator/" + name)
+func operatorControl(name string) string {
+	raw, err := os.ReadFile("testdata/operator/" + name)
 	if err != nil {
 		panic(err)
 	}
 	return string(raw)
 }
-func objectSchema(properties map[string]Schema, required ...string) Schema {
-	return Schema{Type: "object", Properties: properties, Required: required}
-}
+
 func unrestrictedObject() Schema { return Schema{Type: "object", AdditionalProperties: true} }
-func argument(path string) any   { return map[string]any{"source": "argument", "path": path} }
-func carried(path string) any    { return map[string]any{"source": "transport", "path": path} }
 func observed(path string) any   { return map[string]any{"source": "result", "path": path} }
 func localValue(path string) any { return map[string]any{"source": "local", "path": path} }
 
@@ -69,20 +65,14 @@ func operatorBlueprint(thinking completion.Thinking, caller bool, grounding ...b
 			controlFile = "control_grounded.py"
 		}
 	}
-	node("control", "process-step-code", operatorText(controlFile))
+	node("control", "process-step-code", operatorControl(controlFile))
 	baseInput := map[string]any{"task": argument("task"), "parameters": argument("parameters")}
 	if caller {
 		baseInput["clarifications"] = argument("clarifications")
 	}
-	judgement := func(key, prompt, submission string, input any, exports any) {
+	judgement := func(key, submission string, input any, exports any) {
 		node(key, "process-step", Step{Version: 2, Key: key, Kind: "judgement", Thinking: thinking, Input: input, Exports: exports})
-		if caller && (prompt == "query.md" || prompt == "choose.md" || prompt == "assess.md") {
-			prompt = prompt[:len(prompt)-3] + "3.md"
-		}
-		if grounded && key == "assess" {
-			prompt = "assess_grounded.md"
-		}
-		node(key+"_prompt", "process-prompt-template", operatorText(prompt))
+		node(key+"_prompt", "process-prompt-template", "Placeholder instruction for "+key+"_prompt.")
 		ref(key+"_prompt", key, "prompt")
 		ref(submission, key, "tool")
 	}
@@ -92,14 +82,14 @@ func operatorBlueprint(thinking completion.Thinking, caller bool, grounding ...b
 	}
 	selection := map[string]any{"selection": selectedResult(), "capability": observed("capability")}
 	dispatchInput := map[string]any{"selection": carried("selection"), "capability": carried("capability")}
-	judgement("query", "query.md", "query_submission", baseInput, selection)
+	judgement("query", "query_submission", baseInput, selection)
 	action("query_dispatch", "dispatch", dispatchInput, map[string]any{"query": observed("observation.query")})
 	action("discover", "find", map[string]any{"query": carried("query")}, map[string]any{"candidates": observed("")})
 	chooserInput := map[string]any{"task": argument("task"), "parameters": argument("parameters"), "candidates": carried("candidates")}
 	if caller {
 		chooserInput["clarifications"] = argument("clarifications")
 	}
-	judgement("choose", "choose.md", "choice_submission", chooserInput, selection)
+	judgement("choose", "choice_submission", chooserInput, selection)
 	action("choice_dispatch", "dispatch", dispatchInput, map[string]any{"value": observed("observation")})
 	state := func(source func(string) any) map[string]any {
 		m := map[string]any{}
@@ -151,7 +141,7 @@ func operatorBlueprint(thinking completion.Thinking, caller bool, grounding ...b
 	assessExports := state(carried)
 	assessExports["selection"] = selectedResult()
 	assessExports["capability"] = observed("capability")
-	judgement("assess", "assess.md", "assessment_submission", assessmentInput, assessExports)
+	judgement("assess", "assessment_submission", assessmentInput, assessExports)
 	assessDispatchExports := state(carried)
 	assessDispatchExports["value"] = observed("observation")
 	action("assessment_dispatch", "dispatch", dispatchInput, assessDispatchExports)
@@ -163,8 +153,11 @@ func operatorBlueprint(thinking completion.Thinking, caller bool, grounding ...b
 	for _, pair := range [][2]string{{"query", "query_dispatch"}, {"query_dispatch", "discover"}, {"discover", "choose"}, {"choose", "choice_dispatch"}, {"choice_dispatch", "choice_route"}, {"generate", "generation_route"}, {"publish_draft", "publication_route"}, {"run_child", "child_route"}, {"assess", "assessment_dispatch"}, {"assessment_dispatch", "assessment_route"}, {"reject_revision", "generate"}} {
 		edge(pair[0], pair[1])
 	}
-	for from, targets := range map[string]map[string]string{"choice_route": {"call": "run_child", "generate": "generate", "finish": "finish"}, "generation_route": {"publish": "publish_draft", "generate": "retry_generation", "finish": "finish"}, "retry_generation": {"generate": "generate"}, "publication_route": {"call": "run_child", "generate": "generate", "finish": "finish"}, "child_route": {"assess": "assess", "generate": "generate", "finish": "finish"}, "assessment_route": {"reject": "reject_revision", "finish": "finish"}} {
-		for name, to := range targets {
+	routes := map[string]map[string]string{"choice_route": {"call": "run_child", "generate": "generate", "finish": "finish"}, "generation_route": {"publish": "publish_draft", "generate": "retry_generation", "finish": "finish"}, "retry_generation": {"generate": "generate"}, "publication_route": {"call": "run_child", "generate": "generate", "finish": "finish"}, "child_route": {"assess": "assess", "generate": "generate", "finish": "finish"}, "assessment_route": {"reject": "reject_revision", "finish": "finish"}}
+	for _, from := range slices.Sorted(maps.Keys(routes)) {
+		targets := routes[from]
+		for _, name := range slices.Sorted(maps.Keys(targets)) {
+			to := targets[name]
 			b.Edges = append(b.Edges, DraftEdge{From: from, To: to, Name: name})
 		}
 	}
@@ -195,16 +188,11 @@ func GeneratorBlueprint(thinking completion.Thinking) Blueprint {
 func GeneratorBlueprintV3(thinking completion.Thinking) Blueprint {
 	return generatorBlueprint(thinking, true)
 }
-func GeneratorBlueprintGrounded(thinking completion.Thinking) Blueprint {
-	b := generatorBlueprint(thinking, true)
-	b.Nodes[1].Body = operatorText("generate_grounded.md")
-	return b
-}
 func generatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 	submission := Tool{Version: 2, Name: "workflow_submission", Description: "Submit a workflow proposal or honest capability gap", Builtin: "select", Schema: objectSchema(map[string]Schema{"outcome": {Type: "string"}, "explanation": {Type: "string"}, "taskClass": {Type: "string"}, "applicability": {Type: "string"}, "exclusions": {Type: "string"}, "examples": {Type: "array", Items: &Schema{Type: "string"}}, "parameters": unrestrictedObject(), "blueprint": unrestrictedObject()}, "outcome", "explanation", "taskClass", "applicability", "exclusions", "examples", "parameters")}
 	b := Blueprint{Version: 2, Name: "Task workflow generator", Entry: "propose", Inputs: map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}, "materials": {Type: "object"}, "failure": {Type: "object"}}, Outputs: map[string]Declaration{"proposal": {Type: "object"}}, Nodes: []DraftNode{
 		{Symbol: "propose", Type: "process-step", Name: "propose", Body: Step{Version: 2, Key: "propose", Kind: "judgement", Thinking: thinking, Input: map[string]any{"task": argument("task"), "parameters": argument("parameters"), "materials": argument("materials"), "failure": argument("failure")}, Exports: map[string]any{"selection": selectedResult(), "capability": observed("capability")}}},
-		{Symbol: "prompt", Type: "process-prompt-template", Name: "prompt", Body: operatorText("generate.md")},
+		{Symbol: "prompt", Type: "process-prompt-template", Name: "prompt", Body: "Placeholder instruction for prompt."},
 		{Symbol: "submission", Type: "process-tool", Name: "submission", Body: submission},
 		{Symbol: "dispatch_tool", Type: "process-tool", Name: "dispatch", Body: Tool{Version: 2, Name: "execute_selected_tool", Description: "Execute the selected submission", Builtin: "execute_selected_tool", Schema: objectSchema(map[string]Schema{"selection": unrestrictedObject(), "capability": {Type: "string"}}, "selection", "capability")}},
 		{Symbol: "dispatch", Type: "process-step", Name: "dispatch", Body: Step{Version: 2, Key: "dispatch", Kind: "action", Input: map[string]any{"selection": carried("selection"), "capability": carried("capability")}, Exports: map[string]any{"proposal": observed("observation")}}},
@@ -215,10 +203,6 @@ func generatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 		step := b.Nodes[0].Body.(Step)
 		step.Input.(map[string]any)["clarifications"] = argument("clarifications")
 		b.Nodes[0].Body = step
-		b.Nodes[1].Body = operatorText("generate3.md")
 	}
 	return b
-}
-func AskTool() Tool {
-	return Tool{Version: 2, Name: "ask", Description: "Ask the authenticated caller to clarify a task; answers grant no effect authority", Builtin: "ask", Schema: objectSchema(map[string]Schema{"question": {Type: "string"}}, "question")}
 }

@@ -1,11 +1,13 @@
 package process_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -22,9 +24,26 @@ func (g *graph) SetProcessTextContent(ctx context.Context, id int64, body string
 
 func v2Blueprint(t *testing.T) process.Blueprint {
 	t.Helper()
-	b, err := process.GangolfV2("knowledge")
+	raw, err := os.ReadFile("testdata/blueprints/gangolf-v2.json")
 	if err != nil {
 		t.Fatal(err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	decoder.UseNumber()
+	var b process.Blueprint
+	if err := decoder.Decode(&b); err != nil {
+		t.Fatal(err)
+	}
+	b.Inputs["persona"] = process.Declaration{Type: "nodeRef", NodeType: "knowledge"}
+	for i, node := range b.Nodes {
+		if node.Type == "process-prompt-template" {
+			template, err := os.ReadFile("testdata/blueprints/" + node.Body.(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.Nodes[i].Body = string(template)
+		}
 	}
 	return b
 }

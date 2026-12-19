@@ -16,7 +16,6 @@ const (
 	loopRoot      = 9100
 	fillerCount   = 52
 	extraRunCount = 22
-	personaType   = "persona"
 )
 
 type seeder struct {
@@ -28,7 +27,10 @@ type seeder struct {
 func seed(ctx context.Context, g *memGraph, runs *workflow.Runs, loops *workflow.Loops, seedLoops bool) error {
 	s := &seeder{graph: g, runs: runs, clock: epoch.Add(24 * time.Hour)}
 	for i := 1; i <= fillerCount; i++ {
-		filler := process.WorkflowRetryExample()
+		filler, err := seedBlueprint("workflow-retry")
+		if err != nil {
+			return err
+		}
 		filler.Name = fmt.Sprintf("Fixture batch process %02d", i)
 		published, err := process.Import(ctx, g, filler)
 		if err != nil {
@@ -40,11 +42,18 @@ func seed(ctx context.Context, g *memGraph, runs *workflow.Runs, loops *workflow
 			g.nodes[published.ProcessID] = root
 		}
 	}
-	python, err := process.Import(ctx, g, process.PythonExample())
+	pythonSeed, err := seedBlueprint("python")
 	if err != nil {
 		return err
 	}
-	drifted := process.WorkflowRetryExample()
+	python, err := process.Import(ctx, g, pythonSeed)
+	if err != nil {
+		return err
+	}
+	drifted, err := seedBlueprint("workflow-retry")
+	if err != nil {
+		return err
+	}
 	drifted.Name = "Counted workflow retry with a drifted member"
 	driftedPublication, err := process.Import(ctx, g, drifted)
 	if err != nil {
@@ -53,19 +62,27 @@ func seed(ctx context.Context, g *memGraph, runs *workflow.Runs, loops *workflow
 	member := g.nodes[driftedPublication.Members["attempt"]]
 	member.Content += " "
 	g.nodes[member.ID] = member
-	limit, err := process.Import(ctx, g, process.WorkflowExceptionExample())
+	limitSeed, err := seedBlueprint("workflow-exception")
 	if err != nil {
 		return err
 	}
-	retry, err := process.Import(ctx, g, process.WorkflowRetryExample())
+	limit, err := process.Import(ctx, g, limitSeed)
 	if err != nil {
 		return err
 	}
-	blueprint, err := process.GangolfV2(personaType)
+	retrySeed, err := seedBlueprint("workflow-retry")
 	if err != nil {
 		return err
 	}
-	gangolf, err := process.Import(ctx, g, blueprint)
+	retry, err := process.Import(ctx, g, retrySeed)
+	if err != nil {
+		return err
+	}
+	chatSeed, err := seedBlueprint("chat")
+	if err != nil {
+		return err
+	}
+	chat, err := process.Import(ctx, g, chatSeed)
 	if err != nil {
 		return err
 	}
@@ -74,12 +91,12 @@ func seed(ctx context.Context, g *memGraph, runs *workflow.Runs, loops *workflow
 		return err
 	}
 	if loops != nil && seedLoops {
-		if err := seedLoopNodes(ctx, loops, gangolf.ProcessID, retry.ProcessID, python.ProcessID, forms.ProcessID); err != nil {
+		if err := seedLoopNodes(ctx, loops, chat.ProcessID, retry.ProcessID, python.ProcessID, forms.ProcessID); err != nil {
 			return err
 		}
 	}
 	if runs != nil {
-		s.record(gangolf, "completed", nil, "recall_context", "action", "assess_situation", "judgement", "execute_tool", "action", "refresh_context", "action", "assess_again", "judgement", "execute_tool", "action", "refresh_context", "action", "assess_again", "judgement", "load_persona", "action", "compose_response", "judgement", "check_draft", "judgement", "return_draft", "return")
+		s.record(chat, "completed", nil, "recall_context", "action", "assess_situation", "judgement", "execute_tool", "action", "refresh_context", "action", "assess_again", "judgement", "execute_tool", "action", "refresh_context", "action", "assess_again", "judgement", "load_persona", "action", "compose_response", "judgement", "check_draft", "judgement", "return_draft", "return")
 		s.record(retry, "completed", nil, "initialize", "code", "attempt", "code", "check", "code", "retry", "code", "attempt", "code", "check", "code", "retry", "code", "attempt", "code", "check", "code", "finish", "return")
 		s.record(retry, "failed", &process.Error{Code: "script_failed", Message: "the synthetic script raised an error"}, "initialize", "code", "attempt", "code")
 		s.record(limit, "completed", nil, "initialize", "code", "attempt", "code", "check", "code", "retry", "code", "attempt", "code", "limit", "return")
@@ -176,7 +193,7 @@ func (s *seeder) finish(arguments map[string]any, response process.Response) {
 	s.runs.Record(workflow.Finished{RunID: workflow.NewRunID(), Via: workflow.ViaWorkflow, Started: s.clock, Elapsed: time.Duration(len(response.Trace)) * 450 * time.Millisecond, Request: process.Request{Arguments: arguments}, Response: response})
 }
 
-func seedLoopNodes(ctx context.Context, loops *workflow.Loops, gangolf, retry, python, forms int64) error {
+func seedLoopNodes(ctx context.Context, loops *workflow.Loops, chatProcess, retry, python, forms int64) error {
 	if _, err := loops.Create(ctx, workflow.NewLoop{Name: "Forms showcase", Description: "A loop with a tool that remembers (effectful), a tool that asks the caller, and a code step, to look at the step and tool forms.", Adopt: &forms, Note: "adopted"}); err != nil {
 		return err
 	}
@@ -186,7 +203,7 @@ func seedLoopNodes(ctx context.Context, loops *workflow.Loops, gangolf, retry, p
 	if _, err := loops.Create(ctx, workflow.NewLoop{Name: "Retry counter", Description: "A loop with a single revision.", Adopt: &retry, Note: "adopted"}); err != nil {
 		return err
 	}
-	chat, err := loops.Create(ctx, workflow.NewLoop{Name: "Gangolf chat", Description: "The chat loop with three revisions, the newest not current.", Adopt: &gangolf, Note: "adopted from the running revision"})
+	chat, err := loops.Create(ctx, workflow.NewLoop{Name: "Fixture chat", Description: "The chat loop with three revisions, the newest not current.", Adopt: &chatProcess, Note: "adopted from the running revision"})
 	if err != nil {
 		return err
 	}
@@ -194,7 +211,7 @@ func seedLoopNodes(ctx context.Context, loops *workflow.Loops, gangolf, retry, p
 	var view workflow.LoopView
 	for _, wording := range []string{"Keep answers short.", "Answer in the language of the user."} {
 		added += "\n\n" + wording
-		blueprint, err := process.GangolfV2(personaType)
+		blueprint, err := seedBlueprint("chat")
 		if err != nil {
 			return err
 		}

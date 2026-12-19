@@ -3,26 +3,65 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/telmengedar/processor/internal/process"
 )
 
-func TestPrintAuthoredExamplesDoesNotRequireGraphConfiguration(t *testing.T) {
+func TestPrintEchoesTheStdinBlueprintWithoutGraphConfiguration(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"gangolf-chat", "python", "workflow-retry", "workflow-exception", "task-operator", "task-generator"} {
+	for _, name := range []string{"python", "workflow-exception", "operator-grounded"} {
+		raw, err := os.ReadFile("../../internal/process/testdata/blueprints/" + name + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
 		var output, diagnostic bytes.Buffer
-		if exit := run([]string{"-example", name, "-persona-type", "knowledge", "-print"}, strings.NewReader(""), &output, &diagnostic); exit != 0 {
-			t.Fatal(diagnostic.String())
+		if exit := run([]string{"-print"}, bytes.NewReader(raw), &output, &diagnostic); exit != 0 {
+			t.Fatal(name, diagnostic.String())
 		}
-		var b process.Blueprint
-		if json.Unmarshal(output.Bytes(), &b) != nil || len(b.Nodes) < 3 || len(b.Edges) == 0 {
-			t.Fatal("blueprint not usable")
+		var sent, printed any
+		if json.Unmarshal(raw, &sent) != nil || json.Unmarshal(output.Bytes(), &printed) != nil || !reflect.DeepEqual(sent, printed) {
+			t.Fatalf("%s: printed blueprint differs from the one on stdin:\n%s", name, output.String())
 		}
-		if name == "gangolf-chat" && b.Inputs["persona"].NodeType != "knowledge" {
-			t.Fatal("persona node type changed")
+	}
+}
+
+func TestRunRefusesTheRemovedExampleFlags(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"-example", "python", "-print"}, {"-persona-type", "knowledge", "-print"}} {
+		var output, diagnostic bytes.Buffer
+		if exit := run(args, strings.NewReader(`{"name":"x"}`), &output, &diagnostic); exit != 2 || output.Len() != 0 || !strings.Contains(diagnostic.String(), "flag provided but not defined") {
+			t.Fatalf("%v answered %d with %q", args, exit, output.String())
 		}
+	}
+}
+
+func TestRunRefusesStdinThatIsNotExactlyOneBlueprint(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{"", "{", `{"name":"x","unknown":1}`, `{"name":"x"} {"name":"y"}`} {
+		var output, diagnostic bytes.Buffer
+		if exit := run([]string{"-print"}, strings.NewReader(input), &output, &diagnostic); exit != 2 || output.Len() != 0 || diagnostic.String() != "invalid blueprint JSON\n" {
+			t.Fatalf("%q answered %d with %q and %q", input, exit, output.String(), diagnostic.String())
+		}
+	}
+}
+
+func TestRunRefusesStdinTwiceTheDefinitionLimitAndPrintsOneThatFits(t *testing.T) {
+	t.Parallel()
+	blueprint := func(size int) string {
+		return `{"name":"` + strings.Repeat("n", size-len(`{"name":""}`)) + `"}`
+	}
+	var output, diagnostic bytes.Buffer
+	if exit := run([]string{"-print"}, strings.NewReader(blueprint(process.MaxDefinitionBytes)), &output, &diagnostic); exit != 0 || output.Len() == 0 {
+		t.Fatalf("a blueprint of exactly the limit answered %d with %q", exit, diagnostic.String())
+	}
+	output.Reset()
+	diagnostic.Reset()
+	if exit := run([]string{"-print"}, strings.NewReader(blueprint(2*process.MaxDefinitionBytes)), &output, &diagnostic); exit != 2 || output.Len() != 0 || diagnostic.String() != "invalid blueprint JSON\n" {
+		t.Fatalf("a blueprint twice the limit answered %d with %q and %d printed bytes", exit, diagnostic.String(), output.Len())
 	}
 }
 
