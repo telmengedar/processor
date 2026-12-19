@@ -77,6 +77,15 @@ type runPage struct {
 	Recording struct{ Enqueued, Written, Failed int }
 }
 
+func seededBlueprint(t *testing.T, name string) process.Blueprint {
+	t.Helper()
+	b, err := seedBlueprint(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func processNamed(t *testing.T, server *httptest.Server, name string) int64 {
 	t.Helper()
 	var page processPage
@@ -140,17 +149,17 @@ func TestFixtureServerListsProcessesInPagesWithAnOperatorManagedRow(t *testing.T
 	}
 }
 
-func TestFixtureServerExportsTheGangolfLoopAndDescribesTheDriftedRevision(t *testing.T) {
+func TestFixtureServerExportsTheChatLoopAndDescribesTheDriftedRevision(t *testing.T) {
 	t.Parallel()
 
 	server := fixtureServer(t, options{token: "fixture"})
-	var gangolf struct {
+	var chat struct {
 		Integrity struct{ Status string }
 		Blueprint struct{ Nodes, Edges []json.RawMessage }
 	}
-	id := processNamed(t, server, "Gangolf Chat v2")
-	if status := call(t, server, "fixture", "/workflow/processes/"+strconv.FormatInt(id, 10), &gangolf); status != http.StatusOK || gangolf.Integrity.Status != "loadable" || len(gangolf.Blueprint.Nodes) != 20 || len(gangolf.Blueprint.Edges) != 27 {
-		t.Fatalf("gangolf: status %d, %q, %d nodes, %d edges; want a loadable 20 nodes and 27 edges", status, gangolf.Integrity.Status, len(gangolf.Blueprint.Nodes), len(gangolf.Blueprint.Edges))
+	id := processNamed(t, server, "Fixture chat v2")
+	if status := call(t, server, "fixture", "/workflow/processes/"+strconv.FormatInt(id, 10), &chat); status != http.StatusOK || chat.Integrity.Status != "loadable" || len(chat.Blueprint.Nodes) != 20 || len(chat.Blueprint.Edges) != 27 {
+		t.Fatalf("chat: status %d, %q, %d nodes, %d edges; want a loadable 20 nodes and 27 edges", status, chat.Integrity.Status, len(chat.Blueprint.Nodes), len(chat.Blueprint.Edges))
 	}
 	var drifted struct {
 		Integrity struct{ Status, Code string }
@@ -195,11 +204,11 @@ func TestFixtureServerRecordsRunsInPagesWithEveryStatusAndALoopingTrace(t *testi
 	if len(failed.Runs) != 1 || failed.Runs[0].ErrorCode != "script_failed" || len(unknown.Runs) != 1 || unknown.Runs[0].Status != "unknown" {
 		t.Fatalf("failed %+v and unknown %+v, want one each", failed.Runs, unknown.Runs)
 	}
-	gangolf := processNamed(t, server, "Gangolf Chat v2")
+	chat := processNamed(t, server, "Fixture chat v2")
 	var own runPage
-	call(t, server, "fixture", "/workflow/runs?process="+strconv.FormatInt(gangolf, 10), &own)
+	call(t, server, "fixture", "/workflow/runs?process="+strconv.FormatInt(chat, 10), &own)
 	if len(own.Runs) != 1 {
-		t.Fatalf("%d runs of the gangolf process, want 1", len(own.Runs))
+		t.Fatalf("%d runs of the chat process, want 1", len(own.Runs))
 	}
 	var record struct {
 		Process struct{ Hash string }
@@ -224,9 +233,9 @@ func TestFixtureServerRecordsRunsInPagesWithEveryStatusAndALoopingTrace(t *testi
 	var revision struct {
 		Process struct{ Hash string }
 	}
-	call(t, server, "fixture", "/workflow/processes/"+strconv.FormatInt(gangolf, 10), &revision)
+	call(t, server, "fixture", "/workflow/processes/"+strconv.FormatInt(chat, 10), &revision)
 	if record.Process.Hash != revision.Process.Hash {
-		t.Fatal("the recorded hash of the gangolf run differs from its revision")
+		t.Fatal("the recorded hash of the chat run differs from its revision")
 	}
 }
 
@@ -439,10 +448,10 @@ func TestFixtureServerSeedsLoopsNewestFirstWithACurrentRevisionBehindTheNewest(t
 		t.Fatalf("loop list: status %d, %d loops, want 4", status, len(list.Loops))
 	}
 	names := []string{list.Loops[0].Name, list.Loops[1].Name, list.Loops[2].Name, list.Loops[3].Name}
-	if strings.Join(names, "|") != "Gangolf chat|Retry counter|Python transformation|Forms showcase" || list.Loops[0].Revisions != 3 || list.Loops[1].Revisions != 1 {
+	if strings.Join(names, "|") != "Fixture chat|Retry counter|Python transformation|Forms showcase" || list.Loops[0].Revisions != 3 || list.Loops[1].Revisions != 1 {
 		t.Fatalf("loops %v with %d and %d revisions, want the seeded order and 3 and 1", names, list.Loops[0].Revisions, list.Loops[1].Revisions)
 	}
-	chat := loopNamed(t, server, "Gangolf chat")
+	chat := loopNamed(t, server, "Fixture chat")
 	var newest, current int64
 	for _, h := range chat.History {
 		newest = max(newest, h.Revision)
@@ -450,7 +459,7 @@ func TestFixtureServerSeedsLoopsNewestFirstWithACurrentRevisionBehindTheNewest(t
 			current = h.Revision
 		}
 	}
-	if len(chat.History) != 3 || current == 0 || current == newest || chat.Current.ID != current || chat.Current.Name != "Gangolf chat \u00b7 r2" || chat.Integrity.Status != "loadable" {
+	if len(chat.History) != 3 || current == 0 || current == newest || chat.Current.ID != current || chat.Current.Name != "Fixture chat \u00b7 r2" || chat.Integrity.Status != "loadable" {
 		t.Fatalf("history %+v current %+v: want 3 revisions, current r2 loadable and not the newest", chat.History, chat.Current)
 	}
 	first := chat.History[0]
@@ -459,8 +468,8 @@ func TestFixtureServerSeedsLoopsNewestFirstWithACurrentRevisionBehindTheNewest(t
 			first = h
 		}
 	}
-	if first.Revision != processNamed(t, server, "Gangolf Chat v2") {
-		t.Fatalf("the first revision %d is not the seeded Gangolf process", first.Revision)
+	if first.Revision != processNamed(t, server, "Fixture chat v2") {
+		t.Fatalf("the first revision %d is not the seeded chat process", first.Revision)
 	}
 }
 
@@ -482,7 +491,7 @@ func TestFixtureServerMakesAnOlderRevisionCurrentAndRefusesAStaleBase(t *testing
 	t.Parallel()
 
 	server := fixtureServer(t, options{token: "fixture"})
-	chat := loopNamed(t, server, "Gangolf chat")
+	chat := loopNamed(t, server, "Fixture chat")
 	var newest int64
 	for _, h := range chat.History {
 		newest = max(newest, h.Revision)
@@ -506,11 +515,11 @@ func TestFixtureServerAdoptsAFreeRevisionAndRefusesTheOthers(t *testing.T) {
 
 	server := fixtureServer(t, options{token: "fixture"})
 	free := processNamed(t, server, "Counted workflow visit limit")
-	if status, refused := adopt(t, server, "Gangolf chat", free); status != http.StatusConflict || refused.Error.Code != "loop_name_taken" {
+	if status, refused := adopt(t, server, "Fixture chat", free); status != http.StatusConflict || refused.Error.Code != "loop_name_taken" {
 		t.Fatalf("a taken name answered %d %q, want 409 loop_name_taken", status, refused.Error.Code)
 	}
 	var created struct{ Loop loopView }
-	if status := send(t, server, http.MethodPost, "/workflow/loops", `{"name":"Gangolf","adopt":`+strconv.FormatInt(free, 10)+`}`, &created); status != http.StatusCreated || created.Loop.Current.ID != free {
+	if status := send(t, server, http.MethodPost, "/workflow/loops", `{"name":"Fixture","adopt":`+strconv.FormatInt(free, 10)+`}`, &created); status != http.StatusCreated || created.Loop.Current.ID != free {
 		t.Fatalf("adopting a free revision under a name another loop only starts with answered %d, want 201", status)
 	}
 	cases := []struct {
@@ -560,7 +569,7 @@ func TestPublishingAFirstRevisionSkipsAnExistingRevisionName(t *testing.T) {
 
 	g := newMemGraph()
 	g.allocate("process", "Mint \u00b7 r1")
-	blueprint := process.WorkflowRetryExample()
+	blueprint := seededBlueprint(t, "workflow-retry")
 	created, err := workflow.NewLoops(g, &workflow.Reader{Graph: g, Lister: g}, loopRoot).Create(context.Background(), workflow.NewLoop{Name: "Mint", Blueprint: &blueprint})
 	if err != nil || created.Loop.Current.Name != "Mint \u00b7 r2" {
 		t.Fatalf("created %q, %v; want the first free name Mint \u00b7 r2", created.Loop.Current.Name, err)
@@ -574,7 +583,7 @@ type editable struct {
 
 func editableChat(t *testing.T, server *httptest.Server) editable {
 	t.Helper()
-	chat := loopNamed(t, server, "Gangolf chat")
+	chat := loopNamed(t, server, "Fixture chat")
 	var revision struct {
 		Version   int
 		Blueprint json.RawMessage
@@ -645,7 +654,7 @@ func TestFixtureServerFailsAPublicationIncompleteOrUnverifiedAndMovesNothing(t *
 		if status := chat.publish(t, server, &refused); status != http.StatusBadGateway || refused.Error.Code != c.code || len(refused.Error.Details.Allocated) == 0 {
 			t.Fatalf("-fail-publish=%s answered %d %q with %d allocated ids, want 502 %s naming what it left behind", c.flag, status, refused.Error.Code, len(refused.Error.Details.Allocated), c.code)
 		}
-		after := loopNamed(t, server, "Gangolf chat")
+		after := loopNamed(t, server, "Fixture chat")
 		if after.Current.ID != chat.loop.Current.ID || len(after.History) != len(chat.loop.History) {
 			t.Errorf("-fail-publish=%s moved the loop: current %d with %d entries, was %d with %d", c.flag, after.Current.ID, len(after.History), chat.loop.Current.ID, len(chat.loop.History))
 		}
@@ -697,7 +706,7 @@ func TestFixtureServerHoldsWorkflowAnswersBackButNotTheUIAndStillAppliesAnAbando
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		after := loopNamed(t, server, "Gangolf chat")
+		after := loopNamed(t, server, "Fixture chat")
 		if len(after.History) == 4 {
 			return
 		}
@@ -711,7 +720,7 @@ func TestFixtureServerCarriesTheLoopLineageOnProcessReadsAndListRows(t *testing.
 	t.Parallel()
 
 	server := fixtureServer(t, options{token: "fixture"})
-	chat := loopNamed(t, server, "Gangolf chat")
+	chat := loopNamed(t, server, "Fixture chat")
 	if len(chat.History) != 3 {
 		t.Fatalf("the chat loop has %d revisions, want 3", len(chat.History))
 	}

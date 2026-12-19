@@ -74,7 +74,7 @@ func callerFixture(t *testing.T, override func(completion.Request) (completion.R
 	p.LocalManifest = Member{ID: id, SHA256: Hash(string(raw))}
 	p.SourceRelease = ArtifactOrigin{Authority: "fixture", ID: 1, SHA256: p.LocalManifest.SHA256}
 	owner := &Operator{Store: store, Profile: p, contractVersion: 3}
-	for i, b := range []Blueprint{placeholderPrompts(OperatorBlueprintV3(p.Thinking)), placeholderPrompts(GeneratorBlueprintV3(p.Thinking))} {
+	for i, b := range []Blueprint{OperatorBlueprintV3(p.Thinking), GeneratorBlueprintV3(p.Thinking)} {
 		publication, err := Import(context.Background(), &taskPublisher{operator: owner, allocated: map[int64]bool{}}, b)
 		if err != nil {
 			t.Fatal(err)

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/workflow"
 )
 
@@ -154,7 +153,7 @@ func TestPuttingALayoutOnARevisionThatDoesNotLoadAnswers422InvalidRequest(t *tes
 
 func blueprintWithPosition(t *testing.T, position string) map[string]any {
 	t.Helper()
-	raw, err := json.Marshal(process.WorkflowRetryExample())
+	raw, err := json.Marshal(blueprintFixture(t, "workflow-retry"))
 	if err != nil {
 		t.Fatal(err)
 	}

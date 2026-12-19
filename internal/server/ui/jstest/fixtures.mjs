@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const artifact = fileURLToPath(new URL("../../../process/artifacts/gangolf-v2.json", import.meta.url));
+const artifact = fileURLToPath(new URL("../../../process/testdata/blueprints/gangolf-v2.json", import.meta.url));
 
 /** Wraps the repository's Gangolf v2 artifact as the revision read the API returns. */
 export function gangolfRevision() {

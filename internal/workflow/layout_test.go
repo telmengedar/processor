@@ -414,7 +414,7 @@ func TestAdoptingARevisionWhoseRootCarriesALayoutNodeIsNotRefusedAsOwned(t *test
 	t.Parallel()
 	g := newLoopGraph()
 	loops := newLoops(g, nil, nil)
-	p, err := process.Import(context.Background(), g, process.WorkflowRetryExample())
+	p, err := process.Import(context.Background(), g, blueprintFixture(t, "workflow-retry"))
 	if err != nil {
 		t.Fatal(err)
 	}

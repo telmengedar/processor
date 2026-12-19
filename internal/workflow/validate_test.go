@@ -9,29 +9,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/workflow"
 )
 
-func shippedV2(t *testing.T) map[string]process.Blueprint {
+func fixtureV2(t *testing.T) map[string]process.Blueprint {
 	t.Helper()
-	thinking := completion.NamedThinking("medium")
-	gangolf, err := process.GangolfV2("knowledge")
-	if err != nil {
-		t.Fatal(err)
+	corpus := map[string]process.Blueprint{"gangolf-chat-v2": gangolfChatV2(t)}
+	for _, name := range []string{"workflow-retry", "workflow-exception", "operator", "operator-ask", "operator-grounded", "generator", "generator-ask"} {
+		corpus[name] = blueprintFixture(t, name)
 	}
-	return map[string]process.Blueprint{
-		"gangolf-chat-v2":    gangolf,
-		"workflow-retry":     process.WorkflowRetryExample(),
-		"workflow-exception": process.WorkflowExceptionExample(),
-		"operator":           process.OperatorBlueprint(thinking),
-		"operator-ask":       process.OperatorBlueprintV3(thinking),
-		"operator-grounded":  process.OperatorBlueprintGrounded(thinking),
-		"generator":          process.GeneratorBlueprint(thinking),
-		"generator-ask":      process.GeneratorBlueprintV3(thinking),
-		"generator-grounded": process.GeneratorBlueprintGrounded(thinking),
-	}
+	return corpus
 }
 
 func clone(t *testing.T, b process.Blueprint) process.Blueprint {
@@ -71,9 +59,9 @@ func validate(b process.Blueprint) workflow.Validation {
 	return workflow.Validate(context.Background(), b)
 }
 
-func TestEveryShippedVersionTwoBlueprintIsValidAndDrawsNoLint(t *testing.T) {
+func TestEveryFixtureVersionTwoBlueprintIsValidAndDrawsNoLint(t *testing.T) {
 	t.Parallel()
-	for name, b := range shippedV2(t) {
+	for name, b := range fixtureV2(t) {
 		if err := accepted(b); err != nil {
 			t.Fatalf("%s: scenario broken, the staged import refuses it: %v", name, err)
 		}
@@ -119,7 +107,7 @@ func mutations() []mutation {
 
 func TestValidIsExactlyWhetherTheStagedImportSucceeds(t *testing.T) {
 	t.Parallel()
-	corpus := shippedV2(t)
+	corpus := fixtureV2(t)
 	cases := make([]process.Blueprint, 0, len(corpus)+len(mutations()))
 	for _, b := range corpus {
 		cases = append(cases, clone(t, b))
@@ -146,7 +134,7 @@ func TestValidIsExactlyWhetherTheStagedImportSucceeds(t *testing.T) {
 
 func TestLintNamesTheSymbolEachStructuralMutationBreaks(t *testing.T) {
 	t.Parallel()
-	corpus := shippedV2(t)
+	corpus := fixtureV2(t)
 	for _, m := range mutations() {
 		t.Run(m.name, func(t *testing.T) {
 			t.Parallel()
@@ -172,7 +160,7 @@ func TestLintNamesTheSymbolEachStructuralMutationBreaks(t *testing.T) {
 
 func TestLintCannotTurnAStagedFailureIntoValidNorAStagedSuccessIntoInvalid(t *testing.T) {
 	t.Parallel()
-	b := clone(t, shippedV2(t)["operator"])
+	b := clone(t, fixtureV2(t)["operator"])
 	nodeOf(&b, "query_dispatch").Body.(map[string]any)["thinking"] = "medium"
 	staged := accepted(b)
 	got := validate(b)
@@ -198,7 +186,7 @@ func asProcessError(err error, target **process.Error) bool {
 
 func TestVersionOneBlueprintsAreRefusedAsUnsupportedWhetherOrNotTheLoaderWouldTakeThem(t *testing.T) {
 	t.Parallel()
-	for name, b := range map[string]process.Blueprint{"judgement-v1": baseBlueprint(1, "judgement"), "python": process.PythonExample()} {
+	for name, b := range map[string]process.Blueprint{"judgement-v1": baseBlueprint(1, "judgement"), "python": blueprintFixture(t, "python")} {
 		if err := accepted(b); err != nil {
 			t.Fatalf("%s: scenario broken: %v", name, err)
 		}

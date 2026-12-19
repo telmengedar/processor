@@ -311,7 +311,7 @@ func TestBindingSourcesMatchTheLoader(t *testing.T) {
 			t.Errorf("v2 %s %s %s: want legal=%v, got %v", row.kind, row.field, row.source, row.legal, err)
 		}
 	}
-	handler := process.WorkflowExceptionExample()
+	handler := blueprintFixture(t, "workflow-exception")
 	if err := accepted(handler); err != nil {
 		t.Fatalf("scenario broken: the exception handler example is refused: %v", err)
 	}

@@ -1,0 +1,1693 @@
+{
+  "version": 2,
+  "name": "Task operator",
+  "entry": "query",
+  "inputs": {
+    "clarifications": {
+      "type": "object"
+    },
+    "parameters": {
+      "type": "object"
+    },
+    "task": {
+      "type": "string"
+    }
+  },
+  "outputs": {
+    "answer": {
+      "type": "string"
+    },
+    "explanation": {
+      "type": "string"
+    },
+    "outcome": {
+      "type": "string"
+    }
+  },
+  "nodes": [
+    {
+      "symbol": "query_submission",
+      "type": "process-tool",
+      "name": "query_submission",
+      "body": {
+        "version": 2,
+        "name": "query_submission",
+        "description": "query_submission",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false
+        },
+        "builtin": "select"
+      }
+    },
+    {
+      "symbol": "choice_submission",
+      "type": "process-tool",
+      "name": "choice_submission",
+      "body": {
+        "version": 2,
+        "name": "choice_submission",
+        "description": "choice_submission",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "decision": {
+              "type": "string",
+              "additionalProperties": false
+            },
+            "descriptorId": {
+              "type": "integer",
+              "additionalProperties": false
+            },
+            "question": {
+              "type": "string",
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "decision",
+            "descriptorId",
+            "question"
+          ],
+          "additionalProperties": false
+        },
+        "builtin": "select"
+      }
+    },
+    {
+      "symbol": "assessment_submission",
+      "type": "process-tool",
+      "name": "assessment_submission",
+      "body": {
+        "version": 2,
+        "name": "assessment_submission",
+        "description": "assessment_submission",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "accepted": {
+              "type": "boolean",
+              "additionalProperties": false
+            },
+            "explanation": {
+              "type": "string",
+              "additionalProperties": false
+            },
+            "grounded": {
+              "type": "boolean",
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "accepted",
+            "grounded",
+            "explanation"
+          ],
+          "additionalProperties": false
+        },
+        "builtin": "select"
+      }
+    },
+    {
+      "symbol": "dispatch",
+      "type": "process-tool",
+      "name": "dispatch",
+      "body": {
+        "version": 2,
+        "name": "dispatch",
+        "description": "dispatch",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "capability": {
+              "type": "string",
+              "additionalProperties": false
+            },
+            "selection": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "selection",
+            "capability"
+          ],
+          "additionalProperties": false
+        },
+        "builtin": "execute_selected_tool"
+      }
+    },
+    {
+      "symbol": "find",
+      "type": "process-tool",
+      "name": "find",
+      "body": {
+        "version": 2,
+        "name": "find",
+        "description": "find",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false
+        },
+        "builtin": "find_process"
+      }
+    },
+    {
+      "symbol": "publish",
+      "type": "process-tool",
+      "name": "publish",
+      "body": {
+        "version": 2,
+        "name": "publish",
+        "description": "publish",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "additionalProperties": false
+            },
+            "descriptorId": {
+              "type": "integer",
+              "additionalProperties": false
+            },
+            "proposal": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "reason": {
+              "type": "string",
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        "builtin": "publish_process"
+      }
+    },
+    {
+      "symbol": "call",
+      "type": "process-tool",
+      "name": "call",
+      "body": {
+        "version": 2,
+        "name": "call",
+        "description": "call",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "descriptorId": {
+              "type": "integer",
+              "additionalProperties": false
+            },
+            "generator": {
+              "type": "boolean",
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "builtin": "call_process"
+      }
+    },
+    {
+      "symbol": "control",
+      "type": "process-step-code",
+      "name": "control",
+      "body": "def execute(c):\n    c.route = 'finish'\n    c.outcome = 'failed'\n    c.answer = c.get('answer', '')\n    c.evidence = c.get('evidence', {})\n    c.execution = c.get('execution', 0)\n    c.explanation = ''\n    c.descriptorId = c.get('descriptorId', 0)\n    c.generated = c.get('generated', False)\n    c.attempt = c.get('attempt', 0)\n    c.proposal = {}\n    stage = c.stage\n    value = c.value\n    if stage == 'retry':\n        c.route = 'generate'\n    elif stage == 'choice':\n        decision = value.get('decision')\n        if decision == 'reuse':\n            c.descriptorId = value['descriptorId']\n            c.route = 'call'\n        elif decision == 'generate':\n            c.generated = True\n            c.route = 'generate'\n        elif decision == 'needs_input' and value.get('question', '').strip():\n            c.outcome = 'needs_input'\n            c.explanation = value['question']\n            c.route = 'ask'\n        else:\n            raise ValueError('invalid chooser submission')\n    elif stage == 'generation':\n        c.attempt += 1\n        if value.get('ok') and value['value'].get('status') == 'completed':\n            c.proposal = value['value']['output']['proposal']\n            c.route = 'publish'\n        else:\n            c.explanation = 'The generator did not produce a valid proposal.'\n            if c.attempt \u003c 2:\n                c.route = 'generate'\n    elif stage == 'publication':\n        if value.get('ok'):\n            observed = value['value']\n            if observed.get('outcome') == 'published':\n                c.descriptorId = observed['capability']['descriptorId']\n                c.route = 'call'\n            elif observed.get('outcome') in ('missing_capability', 'needs_authority', 'needs_input'):\n                c.outcome = observed['outcome']\n                c.explanation = observed['explanation']\n                if c.outcome == 'needs_input': c.route = 'ask'\n            else:\n                raise ValueError('unknown publication receipt')\n        else:\n            c.explanation = 'The proposal did not pass publication admission.'\n            if c.attempt \u003c 2:\n                c.route = 'generate'\n    elif stage == 'call':\n        if value.get('ok') and value['value'].get('outcome') == 'needs_input':\n            c.outcome = 'needs_input'\n            c.explanation = value['value']['explanation']\n            c.route = 'ask'\n        elif value.get('ok') and value['value'].get('status') == 'completed':\n            c.answer = value['value']['output'].get('answer', '')\n            c.evidence = value['value']['evidence']\n            c.execution = c.evidence['execution']\n            if not isinstance(c.answer, str) or not c.answer.strip():\n                c.explanation = 'The workflow did not produce a nonblank answer.'\n                if c.generated and c.attempt \u003c 2:\n                    c.route = 'generate'\n            else:\n                c.route = 'assess'\n        else:\n            c.explanation = 'The selected workflow failed during execution.'\n            if c.generated and c.attempt \u003c 2:\n                c.route = 'generate'\n    elif stage == 'assessment':\n        if value.get('accepted') is True:\n            c.outcome = 'answered'\n        elif value.get('accepted') is False:\n            c.explanation = value.get('explanation', 'The generated answer did not satisfy the task.')\n            if c.execution \u003c 2 and c.attempt \u003c 2:\n                c.route = 'reject'\n        else:\n            raise ValueError('assessment must submit a boolean')\n    elif stage == 'rejection':\n        c.answer = ''\n        c.evidence = {}\n        if c.execution \u003c 2 and c.attempt \u003c 2:\n            c.generated = True\n            c.route = 'generate'\n    else:\n        raise ValueError('unknown operator stage')\n    return {'mode': 'result', 'value': None}\n\n\ndef traversal(c):\n    return c.route\n"
+    },
+    {
+      "symbol": "query",
+      "type": "process-step",
+      "name": "query",
+      "body": {
+        "version": 2,
+        "thinking": "medium",
+        "key": "query",
+        "kind": "judgement",
+        "input": {
+          "clarifications": {
+            "path": "clarifications",
+            "source": "argument"
+          },
+          "parameters": {
+            "path": "parameters",
+            "source": "argument"
+          },
+          "task": {
+            "path": "task",
+            "source": "argument"
+          }
+        },
+        "exports": {
+          "capability": {
+            "path": "capability",
+            "source": "result"
+          },
+          "selection": {
+            "args": {
+              "path": "args",
+              "source": "result"
+            },
+            "kind": {
+              "path": "kind",
+              "source": "result"
+            },
+            "toolId": {
+              "path": "toolId",
+              "source": "result"
+            }
+          }
+        }
+      }
+    },
+    {
+      "symbol": "query_prompt",
+      "type": "process-prompt-template",
+      "name": "query_prompt",
+      "body": "Placeholder instruction for query_prompt."
+    },
+    {
+      "symbol": "query_dispatch",
+      "type": "process-step",
+      "name": "query_dispatch",
+      "body": {
+        "version": 2,
+        "key": "query_dispatch",
+        "kind": "action",
+        "input": {
+          "capability": {
+            "path": "capability",
+            "source": "transport"
+          },
+          "selection": {
+            "path": "selection",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "query": {
+            "path": "observation.query",
+            "source": "result"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "discover",
+      "type": "process-step",
+      "name": "discover",
+      "body": {
+        "version": 2,
+        "key": "discover",
+        "kind": "action",
+        "input": {
+          "query": {
+            "path": "query",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "candidates": {
+            "path": "",
+            "source": "result"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "choose",
+      "type": "process-step",
+      "name": "choose",
+      "body": {
+        "version": 2,
+        "thinking": "medium",
+        "key": "choose",
+        "kind": "judgement",
+        "input": {
+          "candidates": {
+            "path": "candidates",
+            "source": "transport"
+          },
+          "clarifications": {
+            "path": "clarifications",
+            "source": "argument"
+          },
+          "parameters": {
+            "path": "parameters",
+            "source": "argument"
+          },
+          "task": {
+            "path": "task",
+            "source": "argument"
+          }
+        },
+        "exports": {
+          "capability": {
+            "path": "capability",
+            "source": "result"
+          },
+          "selection": {
+            "args": {
+              "path": "args",
+              "source": "result"
+            },
+            "kind": {
+              "path": "kind",
+              "source": "result"
+            },
+            "toolId": {
+              "path": "toolId",
+              "source": "result"
+            }
+          }
+        }
+      }
+    },
+    {
+      "symbol": "choose_prompt",
+      "type": "process-prompt-template",
+      "name": "choose_prompt",
+      "body": "Placeholder instruction for choose_prompt."
+    },
+    {
+      "symbol": "choice_dispatch",
+      "type": "process-step",
+      "name": "choice_dispatch",
+      "body": {
+        "version": 2,
+        "key": "choice_dispatch",
+        "kind": "action",
+        "input": {
+          "capability": {
+            "path": "capability",
+            "source": "transport"
+          },
+          "selection": {
+            "path": "selection",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "value": {
+            "path": "observation",
+            "source": "result"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "choice_route",
+      "type": "process-step",
+      "name": "choice_route",
+      "body": {
+        "version": 2,
+        "key": "choice_route",
+        "kind": "code",
+        "input": {
+          "stage": "choice",
+          "value": {
+            "path": "value",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "local"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "local"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "local"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "local"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "local"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "local"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "local"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "local"
+          },
+          "proposal": {
+            "path": "proposal",
+            "source": "local"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "generate",
+      "type": "process-step",
+      "name": "generate",
+      "body": {
+        "version": 2,
+        "key": "generate",
+        "kind": "action",
+        "input": {
+          "generator": true
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "transport"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          },
+          "value": {
+            "path": "",
+            "source": "result"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "generation_route",
+      "type": "process-step",
+      "name": "generation_route",
+      "body": {
+        "version": 2,
+        "key": "generation_route",
+        "kind": "code",
+        "input": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "transport"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          },
+          "stage": "generation",
+          "value": {
+            "path": "value",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "local"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "local"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "local"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "local"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "local"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "local"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "local"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "local"
+          },
+          "proposal": {
+            "path": "proposal",
+            "source": "local"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "retry_generation",
+      "type": "process-step",
+      "name": "retry_generation",
+      "body": {
+        "version": 2,
+        "key": "retry_generation",
+        "kind": "code",
+        "input": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "transport"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          },
+          "stage": "retry",
+          "value": {}
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "local"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "local"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "local"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "local"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "local"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "local"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "local"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "local"
+          },
+          "proposal": {
+            "path": "proposal",
+            "source": "local"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "publish_draft",
+      "type": "process-step",
+      "name": "publish_draft",
+      "body": {
+        "version": 2,
+        "key": "publish_draft",
+        "kind": "action",
+        "input": {
+          "action": "publish",
+          "proposal": {
+            "path": "proposal",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "transport"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          },
+          "value": {
+            "path": "",
+            "source": "result"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "publication_route",
+      "type": "process-step",
+      "name": "publication_route",
+      "body": {
+        "version": 2,
+        "key": "publication_route",
+        "kind": "code",
+        "input": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "transport"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          },
+          "stage": "publication",
+          "value": {
+            "path": "value",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "local"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "local"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "local"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "local"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "local"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "local"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "local"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "local"
+          },
+          "proposal": {
+            "path": "proposal",
+            "source": "local"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "run_child",
+      "type": "process-step",
+      "name": "run_child",
+      "body": {
+        "version": 2,
+        "key": "run_child",
+        "kind": "action",
+        "input": {
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "transport"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          },
+          "value": {
+            "path": "",
+            "source": "result"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "child_route",
+      "type": "process-step",
+      "name": "child_route",
+      "body": {
+        "version": 2,
+        "key": "child_route",
+        "kind": "code",
+        "input": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "transport"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          },
+          "stage": "call",
+          "value": {
+            "path": "value",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "local"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "local"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "local"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "local"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "local"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "local"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "local"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "local"
+          },
+          "proposal": {
+            "path": "proposal",
+            "source": "local"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "assess",
+      "type": "process-step",
+      "name": "assess",
+      "body": {
+        "version": 2,
+        "thinking": "medium",
+        "key": "assess",
+        "kind": "judgement",
+        "input": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "clarifications": {
+            "path": "clarifications",
+            "source": "argument"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "parameters": {
+            "path": "parameters",
+            "source": "argument"
+          },
+          "task": {
+            "path": "task",
+            "source": "argument"
+          }
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "transport"
+          },
+          "capability": {
+            "path": "capability",
+            "source": "result"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          },
+          "selection": {
+            "args": {
+              "path": "args",
+              "source": "result"
+            },
+            "kind": {
+              "path": "kind",
+              "source": "result"
+            },
+            "toolId": {
+              "path": "toolId",
+              "source": "result"
+            }
+          }
+        }
+      }
+    },
+    {
+      "symbol": "assess_prompt",
+      "type": "process-prompt-template",
+      "name": "assess_prompt",
+      "body": "Placeholder instruction for assess_prompt."
+    },
+    {
+      "symbol": "assessment_dispatch",
+      "type": "process-step",
+      "name": "assessment_dispatch",
+      "body": {
+        "version": 2,
+        "key": "assessment_dispatch",
+        "kind": "action",
+        "input": {
+          "capability": {
+            "path": "capability",
+            "source": "transport"
+          },
+          "selection": {
+            "path": "selection",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "transport"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          },
+          "value": {
+            "path": "observation",
+            "source": "result"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "assessment_route",
+      "type": "process-step",
+      "name": "assessment_route",
+      "body": {
+        "version": 2,
+        "key": "assessment_route",
+        "kind": "code",
+        "input": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "transport"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          },
+          "stage": "assessment",
+          "value": {
+            "path": "value",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "local"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "local"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "local"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "local"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "local"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "local"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "local"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "local"
+          },
+          "proposal": {
+            "path": "proposal",
+            "source": "local"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "reject_revision",
+      "type": "process-step",
+      "name": "reject_revision",
+      "body": {
+        "version": 2,
+        "key": "reject_revision",
+        "kind": "action",
+        "input": {
+          "action": "reject",
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "reason": {
+            "path": "explanation",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "transport"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "finish",
+      "type": "process-step",
+      "name": "finish",
+      "body": {
+        "version": 2,
+        "key": "finish",
+        "kind": "return",
+        "output": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "rejection_route",
+      "type": "process-step",
+      "name": "rejection_route",
+      "body": {
+        "version": 2,
+        "key": "rejection_route",
+        "kind": "code",
+        "input": {
+          "answer": {
+            "path": "answer",
+            "source": "transport"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "transport"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "transport"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "transport"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "transport"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "transport"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "transport"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "transport"
+          },
+          "stage": "rejection",
+          "value": {}
+        },
+        "exports": {
+          "answer": {
+            "path": "answer",
+            "source": "local"
+          },
+          "attempt": {
+            "path": "attempt",
+            "source": "local"
+          },
+          "descriptorId": {
+            "path": "descriptorId",
+            "source": "local"
+          },
+          "evidence": {
+            "path": "evidence",
+            "source": "local"
+          },
+          "execution": {
+            "path": "execution",
+            "source": "local"
+          },
+          "explanation": {
+            "path": "explanation",
+            "source": "local"
+          },
+          "generated": {
+            "path": "generated",
+            "source": "local"
+          },
+          "outcome": {
+            "path": "outcome",
+            "source": "local"
+          },
+          "proposal": {
+            "path": "proposal",
+            "source": "local"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "ask_tool",
+      "type": "process-tool",
+      "name": "ask",
+      "body": {
+        "version": 2,
+        "name": "ask",
+        "description": "Ask the authenticated caller to clarify a task; answers grant no effect authority",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "question": {
+              "type": "string",
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "question"
+          ],
+          "additionalProperties": false
+        },
+        "builtin": "ask"
+      }
+    },
+    {
+      "symbol": "ask_caller",
+      "type": "process-step",
+      "name": "ask_caller",
+      "body": {
+        "version": 2,
+        "key": "ask_caller",
+        "kind": "action",
+        "input": {
+          "question": {
+            "path": "explanation",
+            "source": "transport"
+          }
+        },
+        "exports": {}
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "query_prompt",
+      "to": "query",
+      "role": "prompt"
+    },
+    {
+      "from": "query_submission",
+      "to": "query",
+      "role": "tool"
+    },
+    {
+      "from": "dispatch",
+      "to": "query_dispatch",
+      "role": "tool"
+    },
+    {
+      "from": "find",
+      "to": "discover",
+      "role": "tool"
+    },
+    {
+      "from": "choose_prompt",
+      "to": "choose",
+      "role": "prompt"
+    },
+    {
+      "from": "choice_submission",
+      "to": "choose",
+      "role": "tool"
+    },
+    {
+      "from": "dispatch",
+      "to": "choice_dispatch",
+      "role": "tool"
+    },
+    {
+      "from": "control",
+      "to": "choice_route",
+      "role": "code"
+    },
+    {
+      "from": "call",
+      "to": "generate",
+      "role": "tool"
+    },
+    {
+      "from": "control",
+      "to": "generation_route",
+      "role": "code"
+    },
+    {
+      "from": "control",
+      "to": "retry_generation",
+      "role": "code"
+    },
+    {
+      "from": "publish",
+      "to": "publish_draft",
+      "role": "tool"
+    },
+    {
+      "from": "control",
+      "to": "publication_route",
+      "role": "code"
+    },
+    {
+      "from": "call",
+      "to": "run_child",
+      "role": "tool"
+    },
+    {
+      "from": "control",
+      "to": "child_route",
+      "role": "code"
+    },
+    {
+      "from": "assess_prompt",
+      "to": "assess",
+      "role": "prompt"
+    },
+    {
+      "from": "assessment_submission",
+      "to": "assess",
+      "role": "tool"
+    },
+    {
+      "from": "dispatch",
+      "to": "assessment_dispatch",
+      "role": "tool"
+    },
+    {
+      "from": "control",
+      "to": "assessment_route",
+      "role": "code"
+    },
+    {
+      "from": "publish",
+      "to": "reject_revision",
+      "role": "tool"
+    },
+    {
+      "from": "query",
+      "to": "query_dispatch",
+      "default": true
+    },
+    {
+      "from": "query_dispatch",
+      "to": "discover",
+      "default": true
+    },
+    {
+      "from": "discover",
+      "to": "choose",
+      "default": true
+    },
+    {
+      "from": "choose",
+      "to": "choice_dispatch",
+      "default": true
+    },
+    {
+      "from": "choice_dispatch",
+      "to": "choice_route",
+      "default": true
+    },
+    {
+      "from": "generate",
+      "to": "generation_route",
+      "default": true
+    },
+    {
+      "from": "publish_draft",
+      "to": "publication_route",
+      "default": true
+    },
+    {
+      "from": "run_child",
+      "to": "child_route",
+      "default": true
+    },
+    {
+      "from": "assess",
+      "to": "assessment_dispatch",
+      "default": true
+    },
+    {
+      "from": "assessment_dispatch",
+      "to": "assessment_route",
+      "default": true
+    },
+    {
+      "from": "reject_revision",
+      "to": "rejection_route",
+      "default": true
+    },
+    {
+      "name": "finish",
+      "from": "assessment_route",
+      "to": "finish"
+    },
+    {
+      "name": "reject",
+      "from": "assessment_route",
+      "to": "reject_revision"
+    },
+    {
+      "name": "assess",
+      "from": "child_route",
+      "to": "assess"
+    },
+    {
+      "name": "finish",
+      "from": "child_route",
+      "to": "finish"
+    },
+    {
+      "name": "generate",
+      "from": "child_route",
+      "to": "generate"
+    },
+    {
+      "name": "call",
+      "from": "choice_route",
+      "to": "run_child"
+    },
+    {
+      "name": "finish",
+      "from": "choice_route",
+      "to": "finish"
+    },
+    {
+      "name": "generate",
+      "from": "choice_route",
+      "to": "generate"
+    },
+    {
+      "name": "finish",
+      "from": "generation_route",
+      "to": "finish"
+    },
+    {
+      "name": "generate",
+      "from": "generation_route",
+      "to": "retry_generation"
+    },
+    {
+      "name": "publish",
+      "from": "generation_route",
+      "to": "publish_draft"
+    },
+    {
+      "name": "call",
+      "from": "publication_route",
+      "to": "run_child"
+    },
+    {
+      "name": "finish",
+      "from": "publication_route",
+      "to": "finish"
+    },
+    {
+      "name": "generate",
+      "from": "publication_route",
+      "to": "generate"
+    },
+    {
+      "name": "generate",
+      "from": "retry_generation",
+      "to": "generate"
+    },
+    {
+      "from": "control",
+      "to": "rejection_route",
+      "role": "code"
+    },
+    {
+      "name": "generate",
+      "from": "rejection_route",
+      "to": "generate"
+    },
+    {
+      "name": "finish",
+      "from": "rejection_route",
+      "to": "finish"
+    },
+    {
+      "from": "ask_tool",
+      "to": "ask_caller",
+      "role": "tool"
+    },
+    {
+      "from": "ask_caller",
+      "to": "query",
+      "default": true
+    },
+    {
+      "name": "ask",
+      "from": "choice_route",
+      "to": "ask_caller"
+    },
+    {
+      "name": "ask",
+      "from": "publication_route",
+      "to": "ask_caller"
+    },
+    {
+      "name": "ask",
+      "from": "child_route",
+      "to": "ask_caller"
+    }
+  ]
+}

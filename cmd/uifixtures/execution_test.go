@@ -238,7 +238,7 @@ func TestFixtureJudgementUsesInProcessCompletionAndRecordsNativeTrace(t *testing
 
 func TestFixtureRefusalStopsNativeLoadWithoutExecutingAnyMember(t *testing.T) {
 	t.Parallel()
-	for _, b := range []process.Blueprint{process.PythonExample(), process.WorkflowRetryExample()} {
+	for _, b := range []process.Blueprint{seededBlueprint(t, "python"), seededBlueprint(t, "workflow-retry")} {
 		g := newMemGraph()
 		published, err := process.Import(context.Background(), g, b)
 		if err != nil {
@@ -273,7 +273,7 @@ func TestFixtureUnauthorizedRunNeverEnqueuesAnExecution(t *testing.T) {
 
 func TestFixtureHandlerRefusesScriptsBeforeACancelledRunCanExecute(t *testing.T) {
 	t.Parallel()
-	for _, blueprint := range []process.Blueprint{process.PythonExample(), process.WorkflowRetryExample()} {
+	for _, blueprint := range []process.Blueprint{seededBlueprint(t, "python"), seededBlueprint(t, "workflow-retry")} {
 		t.Run(blueprint.Name, func(t *testing.T) {
 			arguments := map[string]any{"text": "Synthetic cancellation"}
 			if blueprint.Version == 2 {

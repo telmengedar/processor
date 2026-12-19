@@ -84,7 +84,7 @@ func (g *memGraph) ListProcesses(_ context.Context, q workflow.ProcessQuery) (wo
 
 func published(t *testing.T, g *memGraph) process.Publication {
 	t.Helper()
-	p, err := process.Import(context.Background(), g, process.WorkflowRetryExample())
+	p, err := process.Import(context.Background(), g, blueprintFixture(t, "workflow-retry"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestRevisionOfALoadableProcessCarriesBlueprintAndProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if revision.Integrity.Status != "loadable" || revision.Blueprint == nil || len(revision.Blueprint.Nodes) != len(process.WorkflowRetryExample().Nodes) || revision.Members != nil {
+	if revision.Integrity.Status != "loadable" || revision.Blueprint == nil || len(revision.Blueprint.Nodes) != len(blueprintFixture(t, "workflow-retry").Nodes) || revision.Members != nil {
 		t.Fatalf("unexpected revision: %+v", revision)
 	}
 	if !revision.OperatorManaged || revision.Process.ID != p.ProcessID || revision.Process.Hash != process.Hash(root.Content) || revision.Version != 2 {

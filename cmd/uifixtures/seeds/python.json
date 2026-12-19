@@ -1,0 +1,82 @@
+{
+  "name": "Python transformation",
+  "entry": "transform",
+  "inputs": {
+    "text": {
+      "type": "string"
+    }
+  },
+  "outputs": {
+    "reply": {
+      "type": "string"
+    }
+  },
+  "nodes": [
+    {
+      "symbol": "uppercase",
+      "type": "process-tool",
+      "name": "Uppercase",
+      "body": {
+        "version": 1,
+        "name": "uppercase",
+        "description": "Uppercase supplied text.",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        "python": "import json,sys\nvalue=json.load(sys.stdin)\njson.dump({'reply':value['text'].upper()},sys.stdout)"
+      }
+    },
+    {
+      "symbol": "transform",
+      "type": "process-step",
+      "name": "Transform",
+      "body": {
+        "input": {
+          "text": {
+            "path": "text",
+            "source": "input"
+          }
+        },
+        "key": "transform",
+        "kind": "action",
+        "tool": {
+          "nodeRef": "uppercase"
+        },
+        "version": 1
+      }
+    },
+    {
+      "symbol": "return_reply",
+      "type": "process-step",
+      "name": "Return",
+      "body": {
+        "version": 1,
+        "key": "return_reply",
+        "kind": "return",
+        "output": {
+          "reply": {
+            "path": "transform.value.reply",
+            "source": "state"
+          }
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "transform",
+      "to": "return_reply",
+      "default": true
+    }
+  ]
+}

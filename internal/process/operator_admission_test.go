@@ -10,16 +10,6 @@ import (
 	"github.com/telmengedar/processor/internal/completion"
 )
 
-func placeholderPrompts(b Blueprint) Blueprint {
-	b.Nodes = slices.Clone(b.Nodes)
-	for i, n := range b.Nodes {
-		if n.Type == "process-prompt-template" {
-			b.Nodes[i].Body = "Placeholder instruction for " + n.Symbol + "."
-		}
-	}
-	return b
-}
-
 func withNode[T any](b Blueprint, symbol string, change func(*T)) Blueprint {
 	b.Nodes = slices.Clone(b.Nodes)
 	for i, n := range b.Nodes {
@@ -93,7 +83,7 @@ func groundedAdmission(t *testing.T, operator, generator Blueprint, change func(
 
 func groundedRoles() (Blueprint, Blueprint) {
 	thinking := completion.NamedThinking("medium")
-	return placeholderPrompts(OperatorBlueprintGrounded(thinking)), placeholderPrompts(GeneratorBlueprintGrounded(thinking))
+	return OperatorBlueprintGrounded(thinking), GeneratorBlueprintV3(thinking)
 }
 
 func TestNewOperatorAdmitsGroundedRolesWhateverTheirPromptText(t *testing.T) {

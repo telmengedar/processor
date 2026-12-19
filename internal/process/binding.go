@@ -8,6 +8,9 @@ import (
 
 var pathKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
+func argument(path string) any { return map[string]any{"source": "argument", "path": path} }
+func carried(path string) any  { return map[string]any{"source": "transport", "path": path} }
+
 func pathValue(v any, path string) (any, error) {
 	if path == "" {
 		return v, nil

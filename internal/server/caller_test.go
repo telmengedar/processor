@@ -87,7 +87,7 @@ func callerHTTPFixture(t *testing.T) *process.Operator {
 		_, _ = s.CreateTaskNode(context.Background(), "project", "root", 0, 0)
 	}
 	p := process.OperatorProfile{Realm: "fixture", PrincipalID: 7, DefinitionRoot: 1, RegistryRoot: 2, ControlRoot: 3, DocumentationRoot: 4, DataRoots: []int64{5}, Model: "fixture", Thinking: completion.NamedThinking("medium"), Catalogue: []process.Tool{process.AskTool()}}
-	for i, b := range []process.Blueprint{process.OperatorBlueprintV3(p.Thinking), process.GeneratorBlueprintV3(p.Thinking)} {
+	for i, b := range []process.Blueprint{blueprintFixture(t, "operator-ask"), blueprintFixture(t, "generator-ask")} {
 		pub, err := process.Import(context.Background(), s, b)
 		if err != nil {
 			t.Fatal(err)

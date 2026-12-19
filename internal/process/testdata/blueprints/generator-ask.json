@@ -1,0 +1,248 @@
+{
+  "version": 2,
+  "name": "Task workflow generator",
+  "entry": "propose",
+  "inputs": {
+    "clarifications": {
+      "type": "object"
+    },
+    "failure": {
+      "type": "object"
+    },
+    "materials": {
+      "type": "object"
+    },
+    "parameters": {
+      "type": "object"
+    },
+    "task": {
+      "type": "string"
+    }
+  },
+  "outputs": {
+    "proposal": {
+      "type": "object"
+    }
+  },
+  "nodes": [
+    {
+      "symbol": "propose",
+      "type": "process-step",
+      "name": "propose",
+      "body": {
+        "version": 2,
+        "thinking": "medium",
+        "key": "propose",
+        "kind": "judgement",
+        "input": {
+          "clarifications": {
+            "path": "clarifications",
+            "source": "argument"
+          },
+          "failure": {
+            "path": "failure",
+            "source": "argument"
+          },
+          "materials": {
+            "path": "materials",
+            "source": "argument"
+          },
+          "parameters": {
+            "path": "parameters",
+            "source": "argument"
+          },
+          "task": {
+            "path": "task",
+            "source": "argument"
+          }
+        },
+        "exports": {
+          "capability": {
+            "path": "capability",
+            "source": "result"
+          },
+          "selection": {
+            "args": {
+              "path": "args",
+              "source": "result"
+            },
+            "kind": {
+              "path": "kind",
+              "source": "result"
+            },
+            "toolId": {
+              "path": "toolId",
+              "source": "result"
+            }
+          }
+        }
+      }
+    },
+    {
+      "symbol": "prompt",
+      "type": "process-prompt-template",
+      "name": "prompt",
+      "body": "Placeholder instruction for prompt."
+    },
+    {
+      "symbol": "submission",
+      "type": "process-tool",
+      "name": "submission",
+      "body": {
+        "version": 2,
+        "name": "workflow_submission",
+        "description": "Submit a workflow proposal or honest capability gap",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "applicability": {
+              "type": "string",
+              "additionalProperties": false
+            },
+            "blueprint": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "examples": {
+              "type": "array",
+              "additionalProperties": false,
+              "items": {
+                "type": "string",
+                "additionalProperties": false
+              }
+            },
+            "exclusions": {
+              "type": "string",
+              "additionalProperties": false
+            },
+            "explanation": {
+              "type": "string",
+              "additionalProperties": false
+            },
+            "outcome": {
+              "type": "string",
+              "additionalProperties": false
+            },
+            "parameters": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "taskClass": {
+              "type": "string",
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "outcome",
+            "explanation",
+            "taskClass",
+            "applicability",
+            "exclusions",
+            "examples",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        "builtin": "select"
+      }
+    },
+    {
+      "symbol": "dispatch_tool",
+      "type": "process-tool",
+      "name": "dispatch",
+      "body": {
+        "version": 2,
+        "name": "execute_selected_tool",
+        "description": "Execute the selected submission",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "capability": {
+              "type": "string",
+              "additionalProperties": false
+            },
+            "selection": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "selection",
+            "capability"
+          ],
+          "additionalProperties": false
+        },
+        "builtin": "execute_selected_tool"
+      }
+    },
+    {
+      "symbol": "dispatch",
+      "type": "process-step",
+      "name": "dispatch",
+      "body": {
+        "version": 2,
+        "key": "dispatch",
+        "kind": "action",
+        "input": {
+          "capability": {
+            "path": "capability",
+            "source": "transport"
+          },
+          "selection": {
+            "path": "selection",
+            "source": "transport"
+          }
+        },
+        "exports": {
+          "proposal": {
+            "path": "observation",
+            "source": "result"
+          }
+        }
+      }
+    },
+    {
+      "symbol": "finish",
+      "type": "process-step",
+      "name": "finish",
+      "body": {
+        "version": 2,
+        "key": "finish",
+        "kind": "return",
+        "output": {
+          "proposal": {
+            "path": "proposal",
+            "source": "transport"
+          }
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "prompt",
+      "to": "propose",
+      "role": "prompt"
+    },
+    {
+      "from": "submission",
+      "to": "propose",
+      "role": "tool"
+    },
+    {
+      "from": "dispatch_tool",
+      "to": "dispatch",
+      "role": "tool"
+    },
+    {
+      "from": "propose",
+      "to": "dispatch",
+      "default": true
+    },
+    {
+      "from": "dispatch",
+      "to": "finish",
+      "default": true
+    }
+  ]
+}

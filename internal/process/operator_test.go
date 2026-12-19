@@ -142,7 +142,7 @@ func operatorFixture(t *testing.T, override func(completion.Request) (completion
 	profile.SourceRelease = ArtifactOrigin{Authority: "https://source.example", ID: 803, SHA256: profile.LocalManifest.SHA256}
 
 	owner := &Operator{Store: store, Profile: profile}
-	for i, b := range []Blueprint{placeholderPrompts(OperatorBlueprint(profile.Thinking)), placeholderPrompts(GeneratorBlueprint(profile.Thinking))} {
+	for i, b := range []Blueprint{OperatorBlueprint(profile.Thinking), GeneratorBlueprint(profile.Thinking)} {
 		publisher := &taskPublisher{operator: owner, allocated: map[int64]bool{}}
 		pub, err := Import(context.Background(), publisher, b)
 		if err != nil {

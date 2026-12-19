@@ -18,6 +18,10 @@ type Schema struct {
 	Items                *Schema           `json:"items,omitempty"`
 }
 
+func objectSchema(properties map[string]Schema, required ...string) Schema {
+	return Schema{Type: "object", Properties: properties, Required: required}
+}
+
 func decode(data string, v any) error {
 	if !utf8.ValidString(data) {
 		return fmt.Errorf("JSON is not Unicode")
