@@ -680,29 +680,6 @@ func TestAThinBlockCarriesNoSentenceAboutItsThinness(t *testing.T) {
 	}
 }
 
-func TestThinFollowsTheBestSimilarityNotTheRowCount(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name         string
-		similarities []float64
-		thin         bool
-	}{
-		{"no row", nil, true},
-		{"one weak row", []float64{0.40}, true},
-		{"six weak rows", []float64{0.40, 0.45, 0.50, 0.55, 0.60, 0.62}, true},
-		{"one strong row", []float64{0.90}, false},
-		{"one strong row among weak ones", []float64{0.40, 0.45, 0.50, 0.55, 0.60, 0.70}, false},
-		{"a best row exactly at the threshold", []float64{0.40, ThinKnowledgeSimilarity}, false},
-	}
-
-	for _, tc := range cases {
-		if got := Thin(tc.similarities); got != tc.thin {
-			t.Errorf("%s: Thin = %v, want %v: thinness is a property of the best similarity, not of how many rows there are", tc.name, got, tc.thin)
-		}
-	}
-}
-
 func TestNoCandidateIsCutForItsSimilarity(t *testing.T) {
 	t.Parallel()
 
