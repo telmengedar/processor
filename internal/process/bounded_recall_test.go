@@ -285,7 +285,7 @@ func TestV2RecallBoundedActualAdapterRequestParity(t *testing.T) {
 
 func TestV2RecallBoundedV1BuiltinRejectedBeforePublication(t *testing.T) {
 	t.Parallel()
-	b := process.GangolfChat("knowledge")
+	b := gangolfChat("knowledge")
 	control := newGraph()
 	if _, err := process.Import(context.Background(), control, b); err != nil || len(control.nodes) <= 1 {
 		t.Fatalf("lawful v1 control did not import: err=%v nodes=%d", err, len(control.nodes))

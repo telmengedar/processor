@@ -172,7 +172,7 @@ func TestWorkflowRoutesFailClosedWhenUnconfigured(t *testing.T) {
 
 func TestTheLegacyHandlerAloneKnowsNoWorkflowRoute(t *testing.T) {
 	t.Parallel()
-	h := NewHandler(&loop.Turn{})
+	h := NewHandlerWithRuns(context.Background(), &loop.Turn{}, nil)
 	for _, route := range workflowPaths {
 		response := workflowGet(h, route.method, route.path, "Bearer "+workflowToken, "not JSON")
 		if response.Code != http.StatusNotFound || strings.Contains(response.Body.String(), "workflow") {
@@ -222,7 +222,7 @@ func TestWorkflowRoutesServeAValidCredentialAndRefuseUnknownRoutes(t *testing.T)
 func TestExistingRoutesBehaveTheSameWithAndWithoutTheWorkflowCredential(t *testing.T) {
 	t.Parallel()
 	with := workflowHandler(newWorkflowGraph(), workflowToken)
-	without := NewHandler(&loop.Turn{})
+	without := NewHandlerWithRuns(context.Background(), &loop.Turn{}, nil)
 	for _, route := range []struct{ method, path, body string }{{"GET", "/health", ""}, {"POST", "/process-runs", `{"processId":1,"arguments":{}}`}, {"POST", "/runs", "not JSON"}, {"POST", "/task-runs", "{}"}} {
 		a, b := workflowGet(with, route.method, route.path, "", route.body), workflowGet(without, route.method, route.path, "", route.body)
 		if a.Code != b.Code || a.Body.String() != b.Body.String() || a.Header().Get("Content-Type") != b.Header().Get("Content-Type") {

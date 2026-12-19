@@ -2,7 +2,6 @@ package openaicompat
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/telmengedar/processor/internal/loop"
@@ -97,29 +96,4 @@ func TestJudgeTreatsACallToAToolThatWasNeverOfferedAsUnrecognised(t *testing.T) 
 	if result.RawReason != "tool_calls" {
 		t.Fatalf("RawReason = %q, want the endpoint's raw value preserved", result.RawReason)
 	}
-}
-
-type replayedMessage struct {
-	Role       string `json:"role"`
-	Content    string `json:"content"`
-	ToolCallID string `json:"tool_call_id"`
-	ToolCalls  []struct {
-		ID       string `json:"id"`
-		Function struct {
-			Name      string `json:"name"`
-			Arguments string `json:"arguments"`
-		} `json:"function"`
-	} `json:"tool_calls"`
-}
-
-func decodeReplayedMessages(t *testing.T, body []byte) []replayedMessage {
-	t.Helper()
-
-	var got struct {
-		Messages []replayedMessage `json:"messages"`
-	}
-	if err := json.Unmarshal(body, &got); err != nil {
-		t.Fatalf("decode request body: %v; body=%s", err, body)
-	}
-	return got.Messages
 }

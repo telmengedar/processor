@@ -9,7 +9,7 @@ import (
 )
 
 func TestTaskRoutesAuthenticateBeforeReadingBody(t *testing.T) {
-	for _, handler := range []func(*process.Operator) http.HandlerFunc{handleTaskRuns, handleTaskFeedback} {
+	for _, handler := range []func(*process.Operator) http.HandlerFunc{func(o *process.Operator) http.HandlerFunc { return handleTaskRunsWithController(o, nil) }, handleTaskFeedback} {
 		for _, operator := range []*process.Operator{nil, {}} {
 			request := httptest.NewRequest("POST", "/task-runs", strings.NewReader("not JSON"))
 			request.Header.Set("Authorization", "Bearer untrusted")

@@ -105,7 +105,7 @@ func TestTraceRecordsWhatTheAdapterPutOnTheWire(t *testing.T) {
 }
 
 func TestV1JudgementStepTakesSampling(t *testing.T) {
-	b := process.GangolfChat("knowledge")
+	b := gangolfChat("knowledge")
 	draftBody(&b, "assess_situation")["temperature"] = 0.4
 	draftBody(&b, "assess_situation")["frequencyPenalty"] = 0.3
 	g, p := authored(t, b)
@@ -152,7 +152,7 @@ func TestSamplingFieldsAreValidatedOnImport(t *testing.T) {
 				t.Errorf("%s on %s escaped staging: %v", field, key, err)
 			}
 		}
-		v1 := process.GangolfChat("knowledge")
+		v1 := gangolfChat("knowledge")
 		draftBody(&v1, "load_message")[field] = 0.3
 		g := newGraph()
 		if _, err := process.Import(context.Background(), g, v1); err == nil || len(g.publications) != 0 {
@@ -239,7 +239,7 @@ func TestSamplingExplicitNullIsRejectedBeforePublication(t *testing.T) {
 		for _, kind := range []string{"action", "judgement", "return"} {
 			for _, field := range []string{"temperature", "frequencyPenalty"} {
 				t.Run(fmt.Sprintf("v%d/%s/%s", version, kind, field), func(t *testing.T) {
-					b := process.GangolfChat("knowledge")
+					b := gangolfChat("knowledge")
 					if version == 2 {
 						b = v2Blueprint(t)
 					}

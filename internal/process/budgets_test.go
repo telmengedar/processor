@@ -60,7 +60,7 @@ func TestLoadAcceptsBudgetOptionsWithoutAnUpperBoundAndNamesTheOneThatIsWrong(t 
 func TestLoadRefusesBudgetOptionsOnAVersionOneDefinition(t *testing.T) {
 	t.Parallel()
 	for _, key := range []string{"maxVisits", "maxJudgements", "maxDispatches"} {
-		g, p := authored(t, process.GangolfChat("knowledge"))
+		g, p := authored(t, gangolfChat("knowledge"))
 		withRootOption(t, g, p.ProcessID, key, 5)
 		if _, err := process.Load(context.Background(), g, process.Request{ProcessID: p.ProcessID}); err == nil {
 			t.Fatalf("a version-1 definition with %s loaded", key)
@@ -128,7 +128,7 @@ func TestExportKeepsEveryBudgetOption(t *testing.T) {
 
 func TestLoadRefusesAnExceptionHandlerOnAVersionOneDefinition(t *testing.T) {
 	t.Parallel()
-	g, p := authored(t, process.GangolfChat("knowledge"))
+	g, p := authored(t, gangolfChat("knowledge"))
 	scenario := process.Request{ProcessID: p.ProcessID}
 	loaded, err := process.Load(context.Background(), g, scenario)
 	if err != nil {

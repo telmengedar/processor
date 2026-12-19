@@ -65,7 +65,7 @@ func TestAuthoredPythonGraphReturnsTransformedReply(t *testing.T) {
 
 func TestContextCutsWholeOptionalItemsAndRejectsOversizedRequiredInput(t *testing.T) {
 	t.Parallel()
-	b := process.GangolfChat("knowledge")
+	b := gangolfChat("knowledge")
 	for i := range b.Nodes {
 		if b.Nodes[i].Symbol == "assess_situation" {
 			body := b.Nodes[i].Body.(map[string]any)

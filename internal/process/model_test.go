@@ -77,7 +77,7 @@ func TestNativeModelSelectionRoundTripAndInvalidAuthoredFields(t *testing.T) {
 			t.Fatalf("model on %s escaped staging", key)
 		}
 	}
-	bad := process.GangolfChat("knowledge")
+	bad := gangolfChat("knowledge")
 	draftBody(&bad, "assess_situation")["model"] = "selected"
 	target := newGraph()
 	if _, err := process.Import(context.Background(), target, bad); err == nil || len(target.publications) != 0 {
@@ -455,7 +455,7 @@ func TestNativeModelSelectionFailedChatHasAttemptTraceWithoutFallback(t *testing
 }
 
 func TestNativeModelSelectionRunDefaultSupportsV1WithoutAuthoredOverride(t *testing.T) {
-	g, p := authored(t, process.GangolfChat("knowledge"))
+	g, p := authored(t, gangolfChat("knowledge"))
 	shows, chats := 0, 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

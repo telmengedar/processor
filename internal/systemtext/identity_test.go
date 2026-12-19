@@ -44,14 +44,14 @@ func TestTheIdentityIsSeparatedFromTheRealProductTextByTheSeparatorComposeUsesBe
 		t.Fatalf("RunWithOptions: %v", err)
 	}
 
-	product := systemtext.Compose([]string{loop.ToolRecall, loop.ToolReadNode}, false, false, loop.FormSubstance)
+	product := systemtext.ComposeForMode([]string{loop.ToolRecall, loop.ToolReadNode}, false, false, loop.FormSubstance, "")
 	paragraphs := strings.Split(product, "\n\n")
 	if len(paragraphs) < 2 {
 		t.Fatalf("the product text has %d paragraphs, want several joined by one separator", len(paragraphs))
 	}
 	for i, paragraph := range paragraphs {
 		if paragraph == "" || strings.HasPrefix(paragraph, "\n") || strings.HasSuffix(paragraph, "\n") {
-			t.Fatalf("paragraph %d of the product text is %q: Compose joins its paragraphs by more than one blank line, so the identity separator no longer matches", i, paragraph)
+			t.Fatalf("paragraph %d of the product text is %q: ComposeForMode joins its paragraphs by more than one blank line, so the identity separator no longer matches", i, paragraph)
 		}
 	}
 
@@ -75,8 +75,8 @@ func TestARunThatCarriesBothTheIdentityAndSilenceGetsTheIdentityThenTheProductTe
 	}
 
 	offered := []string{loop.ToolRecall, loop.ToolReadNode}
-	silent := systemtext.Compose(offered, false, true, loop.FormSubstance)
-	if silent == systemtext.Compose(offered, false, false, loop.FormSubstance) {
+	silent := systemtext.ComposeForMode(offered, false, true, loop.FormSubstance, "")
+	if silent == systemtext.ComposeForMode(offered, false, false, loop.FormSubstance, "") {
 		t.Fatal("the silence paragraph does not change the product text, so this test cannot tell it present from absent")
 	}
 

@@ -120,7 +120,7 @@ func TestHealth(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
 
-	NewHandler(newTestTurn(stubGraph{})).ServeHTTP(rec, req)
+	NewHandlerWithRuns(context.Background(), newTestTurn(stubGraph{}), nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -140,7 +140,7 @@ func TestHealthOfAStampedTurnCarriesTheBuild(t *testing.T) {
 	turn.Build = buildSentinel
 	rec := httptest.NewRecorder()
 
-	NewHandler(turn).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+	NewHandlerWithRuns(context.Background(), turn, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -160,7 +160,7 @@ func TestHealthUnregisteredPath(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/nope", nil)
 
-	NewHandler(newTestTurn(stubGraph{})).ServeHTTP(rec, req)
+	NewHandlerWithRuns(context.Background(), newTestTurn(stubGraph{}), nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
@@ -173,7 +173,7 @@ func TestHealthWrongMethod(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/health", nil)
 
-	NewHandler(newTestTurn(stubGraph{})).ServeHTTP(rec, req)
+	NewHandlerWithRuns(context.Background(), newTestTurn(stubGraph{}), nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)
@@ -197,7 +197,7 @@ func postRunsAt(t *testing.T, ctx context.Context, turn *loop.Turn, target, body
 	t.Helper()
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, target, bytes.NewBufferString(body)).WithContext(ctx)
-	NewHandler(turn).ServeHTTP(rec, req)
+	NewHandlerWithRuns(context.Background(), turn, nil).ServeHTTP(rec, req)
 	return rec
 }
 

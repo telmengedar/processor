@@ -90,7 +90,7 @@ func authored(t *testing.T, b process.Blueprint) (*graph, process.Publication) {
 
 func request(t *testing.T, g *graph, m completion.Model, body string) (int, process.Response) {
 	t.Helper()
-	h := server.NewHandler(&loop.Turn{}, &process.Engine{Graph: g, Model: m})
+	h := server.NewHandlerWithRuns(context.Background(), &loop.Turn{}, nil, &process.Engine{Graph: g, Model: m})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/process-runs", strings.NewReader(body)))
 	var result process.Response
@@ -102,7 +102,7 @@ func request(t *testing.T, g *graph, m completion.Model, body string) (int, proc
 
 func TestGangolfChatProcessReturnsReplyFromMessageAndPersona(t *testing.T) {
 	t.Parallel()
-	g, _ := authored(t, process.GangolfChat("knowledge"))
+	g, _ := authored(t, gangolfChat("knowledge"))
 	calls := 0
 	m := modelFunc(func(_ context.Context, r completion.Request) (completion.Result, error) {
 		calls++
@@ -140,7 +140,7 @@ func TestGangolfChatProcessReturnsReplyFromMessageAndPersona(t *testing.T) {
 
 func TestSelectedToolLoopPreservesOriginAndLatestResult(t *testing.T) {
 	t.Parallel()
-	g, _ := authored(t, process.GangolfChat("knowledge"))
+	g, _ := authored(t, gangolfChat("knowledge"))
 	calls := 0
 	m := modelFunc(func(_ context.Context, r completion.Request) (completion.Result, error) {
 		calls++
@@ -164,7 +164,7 @@ func TestSelectedToolLoopPreservesOriginAndLatestResult(t *testing.T) {
 
 func TestOrdinaryContextDoesNotImplicitlyRestoreToolCallArguments(t *testing.T) {
 	t.Parallel()
-	b := process.GangolfChat("knowledge")
+	b := gangolfChat("knowledge")
 	for _, node := range b.Nodes {
 		if node.Symbol == "assess_situation" {
 			items := node.Body.(map[string]any)["context"].([]any)
@@ -194,7 +194,7 @@ func TestUnofferedAndMultipleToolsNeverExecute(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"not_offered", "multiple"} {
 		t.Run(name, func(t *testing.T) {
-			g, _ := authored(t, process.GangolfChat("knowledge"))
+			g, _ := authored(t, gangolfChat("knowledge"))
 			m := modelFunc(func(context.Context, completion.Request) (completion.Result, error) {
 				calls := []completion.Call{{ID: "x", Name: "unknown", Arguments: json.RawMessage(`{}`)}}
 				if name == "multiple" {
@@ -214,7 +214,7 @@ func TestDefinitionHashOrTransitionChangeStopsBeforeEffects(t *testing.T) {
 	t.Parallel()
 	for _, change := range []string{"member", "transition"} {
 		t.Run(change, func(t *testing.T) {
-			g, p := authored(t, process.GangolfChat("knowledge"))
+			g, p := authored(t, gangolfChat("knowledge"))
 			if change == "member" {
 				id := p.Members["assess_situation"]
 				n := g.nodes[id]
@@ -237,7 +237,7 @@ func TestDefinitionHashOrTransitionChangeStopsBeforeEffects(t *testing.T) {
 
 func TestRunningSnapshotIgnoresLaterDefinitionChanges(t *testing.T) {
 	t.Parallel()
-	g, p := authored(t, process.GangolfChat("knowledge"))
+	g, p := authored(t, gangolfChat("knowledge"))
 	calls := 0
 	m := modelFunc(func(_ context.Context, r completion.Request) (completion.Result, error) {
 		calls++
@@ -259,13 +259,13 @@ func TestRunningSnapshotIgnoresLaterDefinitionChanges(t *testing.T) {
 func TestInvalidArgumentsAndAmbiguousNamesStopBeforeTools(t *testing.T) {
 	t.Parallel()
 	for _, body := range []string{`{"process":"Gangolf Chat","arguments":{"message":"","persona":90}}`, `{"process":"Gangolf Chat","arguments":{"message":"hi","persona":"90"}}`, `{"process":"Gangolf Chat","arguments":{"message":"hi","persona":91}}`, `{"process":"Gangolf Chat","arguments":{"message":{},"persona":90}}`, `{"processId":1,"process":"Gangolf Chat","arguments":{}}`} {
-		g, _ := authored(t, process.GangolfChat("knowledge"))
+		g, _ := authored(t, gangolfChat("knowledge"))
 		status, r := request(t, g, nil, body)
 		if status != 400 || r.Error == nil || g.recalls != 0 {
 			t.Fatalf("%d %+v", status, r)
 		}
 	}
-	g, _ := authored(t, process.GangolfChat("knowledge"))
+	g, _ := authored(t, gangolfChat("knowledge"))
 	g.nodes[500] = loop.Anchor{ID: 500, Type: "process", Name: "Gangolf Chat"}
 	status, r := request(t, g, nil, `{"process":"Gangolf Chat","arguments":{"message":"hi","persona":90}}`)
 	if status != 400 || r.Error.Code != "process_not_unique" {
@@ -292,7 +292,7 @@ func TestGraphEdgesChangeExecutionWithoutEngineChanges(t *testing.T) {
 
 func TestConditionalLoopStopsAtDispatchLimit(t *testing.T) {
 	t.Parallel()
-	g, _ := authored(t, process.GangolfChat("knowledge"))
+	g, _ := authored(t, gangolfChat("knowledge"))
 	calls := 0
 	m := modelFunc(func(context.Context, completion.Request) (completion.Result, error) {
 		calls++
@@ -312,7 +312,7 @@ func TestInvalidImportDoesNotAllocateNodes(t *testing.T) {
 		b.Nodes[0].Body = map[string]any{"version": 1, "name": "bad", "description": "bad", "schema": map[string]any{"type": "object", "oneOf": []any{}}, "builtin": "select"}
 	}, func(b *process.Blueprint) { b.Edges[0].To = "missing" }} {
 		g := newGraph()
-		b := process.GangolfChat("knowledge")
+		b := gangolfChat("knowledge")
 		alter(&b)
 		_, err := process.Import(context.Background(), g, b)
 		if err == nil || len(g.nodes) != 1 {

@@ -305,19 +305,19 @@ func TestMergeQueriesOnNoDerivedQueriesIsTheRawInputAlone(t *testing.T) {
 	}
 }
 
-func TestDeriveQueriesSendsTheRenderedPromptAndReturnsWhatTheTextParsesTo(t *testing.T) {
+func TestDeriveQueriesWithConversationSendsTheRenderedPromptAndReturnsWhatTheTextParsesTo(t *testing.T) {
 	t.Parallel()
 
 	const input = "what did the split change"
 	model := &deriveFake{text: "first derived?\nsecond derived?"}
 
-	got, _, err := DeriveQueries(context.Background(), model, input)
+	got, _, err := deriveQueriesWithConversation(context.Background(), model, input, "", DerivationBound, false)
 	if err != nil {
-		t.Fatalf("DeriveQueries returned %v, want the parsed queries", err)
+		t.Fatalf("deriveQueriesWithConversation returned %v, want the parsed queries", err)
 	}
 
 	if want := []string{"first derived?", "second derived?"}; !slices.Equal(got, want) {
-		t.Fatalf("DeriveQueries = %q, want %q", got, want)
+		t.Fatalf("deriveQueriesWithConversation = %q, want %q", got, want)
 	}
 	if len(model.prompts) != 1 {
 		t.Fatalf("the derivation made %d model calls, want exactly 1: a second is a retry, which doubles the latency of the step whose cheapness is its justification", len(model.prompts))
@@ -330,13 +330,13 @@ func TestDeriveQueriesSendsTheRenderedPromptAndReturnsWhatTheTextParsesTo(t *tes
 	}
 }
 
-func TestDeriveQueriesBoundsTheCallAtThirtySecondsAndNotAtTheAdaptersOwnTimeout(t *testing.T) {
+func TestDeriveQueriesWithConversationBoundsTheCallAtThirtySecondsAndNotAtTheAdaptersOwnTimeout(t *testing.T) {
 	t.Parallel()
 
 	model := &deriveFake{text: "first derived?"}
 
-	if _, _, err := DeriveQueries(context.Background(), model, "what did the split change"); err != nil {
-		t.Fatalf("DeriveQueries returned %v", err)
+	if _, _, err := deriveQueriesWithConversation(context.Background(), model, "what did the split change", "", DerivationBound, false); err != nil {
+		t.Fatalf("deriveQueriesWithConversation returned %v", err)
 	}
 
 	if model.deadline.IsZero() {
@@ -347,12 +347,12 @@ func TestDeriveQueriesBoundsTheCallAtThirtySecondsAndNotAtTheAdaptersOwnTimeout(
 	}
 }
 
-func TestDeriveQueriesNamesItsOwnBoundAndTheElapsedWhenTheDerivationOutlastsIt(t *testing.T) {
+func TestDeriveQueriesWithConversationNamesItsOwnBoundAndTheElapsedWhenTheDerivationOutlastsIt(t *testing.T) {
 	t.Parallel()
 
 	model := &deriveFake{hold: make(chan struct{})}
 
-	_, _, err := deriveQueries(context.Background(), model, "what did the split change", testBound)
+	_, _, err := deriveQueriesWithConversation(context.Background(), model, "what did the split change", "", testBound, false)
 	if err == nil {
 		t.Fatalf("a derivation that outlasted its bound returned no error")
 	}
@@ -362,7 +362,7 @@ func TestDeriveQueriesNamesItsOwnBoundAndTheElapsedWhenTheDerivationOutlastsIt(t
 	}
 }
 
-func TestDeriveQueriesNamesTheEnclosingRunBoundWhenTheParentDeadlineIsWhatExpired(t *testing.T) {
+func TestDeriveQueriesWithConversationNamesTheEnclosingRunBoundWhenTheParentDeadlineIsWhatExpired(t *testing.T) {
 	t.Parallel()
 
 	model := &deriveFake{hold: make(chan struct{})}
@@ -370,7 +370,7 @@ func TestDeriveQueriesNamesTheEnclosingRunBoundWhenTheParentDeadlineIsWhatExpire
 	ctx, cancel := context.WithTimeout(context.Background(), testBound)
 	defer cancel()
 
-	_, _, err := deriveQueries(ctx, model, "what did the split change", time.Hour)
+	_, _, err := deriveQueriesWithConversation(ctx, model, "what did the split change", "", time.Hour, false)
 	if err == nil {
 		t.Fatalf("a derivation whose enclosing run expired returned no error")
 	}
@@ -380,12 +380,12 @@ func TestDeriveQueriesNamesTheEnclosingRunBoundWhenTheParentDeadlineIsWhatExpire
 	}
 }
 
-func TestDeriveQueriesCarriesTheAdaptersOwnSentenceWhenTheCallFailsWithNoDeadlineInPlay(t *testing.T) {
+func TestDeriveQueriesWithConversationCarriesTheAdaptersOwnSentenceWhenTheCallFailsWithNoDeadlineInPlay(t *testing.T) {
 	t.Parallel()
 
 	model := &deriveFake{err: errors.New("openaicompat: unexpected status 503: model is loading")}
 
-	_, _, err := deriveQueries(context.Background(), model, "what did the split change", time.Hour)
+	_, _, err := deriveQueriesWithConversation(context.Background(), model, "what did the split change", "", time.Hour, false)
 	if err == nil {
 		t.Fatalf("a failed derivation call returned no error")
 	}
@@ -567,11 +567,11 @@ func TestADateReachesTheQuerySetOnlyFromALineTheParserDoesNotRecogniseAsTheDirec
 	}
 }
 
-func TestDeriveQueriesRefusesATextThatParsesToNoQueryAtAll(t *testing.T) {
+func TestDeriveQueriesWithConversationRefusesATextThatParsesToNoQueryAtAll(t *testing.T) {
 	t.Parallel()
 
 	for _, text := range []string{"", "\n  \n", "what did the split change"} {
-		got, _, err := deriveQueries(context.Background(), &deriveFake{text: text}, "what did the split change", time.Hour)
+		got, _, err := deriveQueriesWithConversation(context.Background(), &deriveFake{text: text}, "what did the split change", "", time.Hour, false)
 		if err == nil {
 			t.Fatalf("a derivation yielding %q returned %q rather than a cause; a model that refuses returns something rather than erroring", text, got)
 		}

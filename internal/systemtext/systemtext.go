@@ -50,11 +50,6 @@ const searchProcess = ` or your search process`
 
 const answerTail = ` in the answer.`
 
-// Compose returns the system text for one call offering exactly the tools in offered: the base, one paragraph per offered tool, the conversation paragraph when conversation is set, the silence paragraph when silence is set, and the answer paragraph; form selects whether parts are described as content or as substance.
-func Compose(offered []string, conversation, silence bool, form loop.Form) string {
-	return ComposeForMode(offered, conversation, silence, form, "")
-}
-
 // ComposeForMode composes the native framework unchanged unless a structured read response is requested.
 func ComposeForMode(offered []string, conversation, silence bool, form loop.Form, mode loop.ResponseMode) string {
 	shown, read := shownAsSubstance, readParagraph

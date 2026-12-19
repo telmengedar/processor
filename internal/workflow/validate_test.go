@@ -198,7 +198,7 @@ func asProcessError(err error, target **process.Error) bool {
 
 func TestVersionOneBlueprintsAreRefusedAsUnsupportedWhetherOrNotTheLoaderWouldTakeThem(t *testing.T) {
 	t.Parallel()
-	for name, b := range map[string]process.Blueprint{"gangolf-chat-v1": process.GangolfChat("knowledge"), "python": process.PythonExample()} {
+	for name, b := range map[string]process.Blueprint{"judgement-v1": baseBlueprint(1, "judgement"), "python": process.PythonExample()} {
 		if err := accepted(b); err != nil {
 			t.Fatalf("%s: scenario broken: %v", name, err)
 		}

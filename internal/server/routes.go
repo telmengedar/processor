@@ -18,15 +18,6 @@ import (
 	"github.com/telmengedar/processor/internal/workflow"
 )
 
-// NewHandler builds the routes for GET /health and POST /runs over turn.
-func NewHandler(turn *loop.Turn, engines ...*process.Engine) http.Handler {
-	return NewHandlerWithContext(context.Background(), turn, engines...)
-}
-
-func NewHandlerWithContext(ctx context.Context, turn *loop.Turn, engines ...*process.Engine) http.Handler {
-	return NewHandlerWithRuns(ctx, turn, nil, engines...)
-}
-
 // NewHandlerWithRuns builds the routes recording /process-runs into runs; nil records nothing.
 func NewHandlerWithRuns(ctx context.Context, turn *loop.Turn, runs *workflow.Runs, engines ...*process.Engine) http.Handler {
 	mux := http.NewServeMux()

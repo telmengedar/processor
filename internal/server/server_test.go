@@ -39,7 +39,7 @@ func TestServeServesThenShutsDownCleanly(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- Serve(ctx, ln, NewHandler(newTestTurn(stubGraph{})), discardLogger(), 0)
+		done <- Serve(ctx, ln, NewHandlerWithRuns(context.Background(), newTestTurn(stubGraph{}), nil), discardLogger(), 0)
 	}()
 
 	resp, err := http.Get("http://" + addr + "/health")
@@ -169,7 +169,7 @@ func TestServeOnUnusableListenerReturnsNonNilError(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	err = Serve(context.Background(), ln, NewHandler(newTestTurn(stubGraph{})), discardLogger(), 0)
+	err = Serve(context.Background(), ln, NewHandlerWithRuns(context.Background(), newTestTurn(stubGraph{}), nil), discardLogger(), 0)
 	if err == nil {
 		t.Fatal("Serve returned nil for an already-closed listener, want a non-nil error")
 	}
