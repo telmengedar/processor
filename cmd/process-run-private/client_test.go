@@ -50,7 +50,6 @@ func serveGraph(t *testing.T, g *fakeGraph) (*httptest.Server, *int) {
 	t.Setenv("PROCESSOR_MODEL_PROTOCOL", "ollama")
 	t.Setenv("PROCESSOR_MODEL_URL", srv.URL)
 	t.Setenv("PROCESSOR_MODEL_ID", "configured-neutral")
-	t.Setenv("PROCESSOR_CONTROL_CAPTURE_MANIFEST", "/does-not-exist/private-capture")
 	return srv, &reads
 }
 

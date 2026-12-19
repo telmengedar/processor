@@ -183,12 +183,7 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 
 	fillPort.Start(ctx)
 
-	capture, captureStatus := process.OpenControlCapture(boot.LoadControlCaptureManifest())
-	defer capture.Close()
-	if captureStatus != "unset" {
-		logger.Info("control capture", "status", captureStatus)
-	}
-	engine := &process.Engine{ControlCapture: capture, Graph: graph, Model: model.(completion.Model), ContextBytes: limits.ContextBytes, RunBound: limits.RunBound}
+	engine := &process.Engine{Graph: graph, Model: model.(completion.Model), ContextBytes: limits.ContextBytes, RunBound: limits.RunBound}
 	if operatorEnabled {
 		engine.Operator, operatorErr = process.NewOperator(ctx, engine, graph, operatorProfile, operatorToken)
 		if operatorErr != nil {

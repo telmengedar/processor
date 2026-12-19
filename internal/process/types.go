@@ -164,7 +164,6 @@ type Admission struct {
 }
 
 type Trace struct {
-	ControlCaptureID string              `json:"controlCaptureId,omitempty"`
 	Attempts         []Attempt           `json:"attempts,omitempty"`
 	Thinking         completion.Thinking `json:"thinking,omitzero"`
 	Script           []ScriptPhase       `json:"script,omitempty"`
@@ -276,7 +275,6 @@ func failure(code, message string) *Error {
 type Engine struct {
 	// GraphListResultBytesCeiling bounds authored listing result bytes; zero uses 1 MiB.
 	GraphListResultBytesCeiling int
-	ControlCapture              *ControlCapture
 	caller                      *callerTask
 	scope                       *taskScope
 	Operator                    *Operator
