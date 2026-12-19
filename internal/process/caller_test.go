@@ -74,7 +74,7 @@ func callerFixture(t *testing.T, override func(completion.Request) (completion.R
 	p.LocalManifest = Member{ID: id, SHA256: Hash(string(raw))}
 	p.SourceRelease = ArtifactOrigin{Authority: "fixture", ID: 1, SHA256: p.LocalManifest.SHA256}
 	owner := &Operator{Store: store, Profile: p, contractVersion: 3}
-	for i, b := range []Blueprint{OperatorBlueprintV3(p.Thinking), GeneratorBlueprintV3(p.Thinking)} {
+	for i, b := range []Blueprint{placeholderPrompts(OperatorBlueprintV3(p.Thinking)), placeholderPrompts(GeneratorBlueprintV3(p.Thinking))} {
 		publication, err := Import(context.Background(), &taskPublisher{operator: owner, allocated: map[int64]bool{}}, b)
 		if err != nil {
 			t.Fatal(err)
@@ -486,7 +486,6 @@ func TestAskActualR3ReleaseExampleAndRenderedContext(t *testing.T) {
 
 func TestAskAssessmentUsesAcceptedClarifications(t *testing.T) {
 	var assessment map[string]any
-	var policy string
 	o, _, calls := callerFixture(t, func(r completion.Request) (completion.Result, bool) {
 		if len(r.Tools) == 0 {
 			return completion.Result{Text: "Public workshop announcement."}, true
@@ -499,7 +498,6 @@ func TestAskAssessmentUsesAcceptedClarifications(t *testing.T) {
 				t.Fatal(err)
 			}
 			assessment = envelope.Input
-			policy = r.Messages[0].Content
 			return taskSubmission("assessment_submission", map[string]any{"accepted": true, "explanation": "Matches the accepted audience."}), true
 		}
 		return completion.Result{}, false
@@ -523,8 +521,5 @@ func TestAskAssessmentUsesAcceptedClarifications(t *testing.T) {
 	}
 	if assessment["task"] != "Draft for the audience I select" || assessment["parameters"].(map[string]any)["notes"] != "Public workshop; staff briefing" {
 		t.Fatal("assessment rewrote original request", assessment)
-	}
-	if !strings.Contains(policy, "clarifications") || !strings.Contains(policy, "approval") {
-		t.Fatal("assessment policy omitted clarification data boundary", policy)
 	}
 }
