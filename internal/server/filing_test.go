@@ -73,7 +73,7 @@ func TestTheDefaultReplyIsCompleteBeforeTheRecordIsFiled(t *testing.T) {
 	t.Parallel()
 
 	graph := newHeldFilingGraph(t)
-	srv := httptest.NewServer(NewHandler(heldFilingTurn(graph)))
+	srv := httptest.NewServer(NewHandlerWithRuns(context.Background(), heldFilingTurn(graph), nil))
 	t.Cleanup(func() {
 		graph.let()
 		srv.Close()
@@ -127,7 +127,7 @@ func TestTheVerboseReplyWaitsForTheFilingAndCarriesItsReceipt(t *testing.T) {
 	t.Parallel()
 
 	graph := newHeldFilingGraph(t)
-	srv := httptest.NewServer(NewHandler(heldFilingTurn(graph)))
+	srv := httptest.NewServer(NewHandlerWithRuns(context.Background(), heldFilingTurn(graph), nil))
 	t.Cleanup(func() {
 		graph.let()
 		srv.Close()
@@ -185,7 +185,9 @@ func TestAShutdownAfterTheReplyWaitsForTheFiling(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	served := make(chan error, 1)
-	go func() { served <- Serve(ctx, ln, NewHandler(heldFilingTurn(graph)), discardLogger(), 0) }()
+	go func() {
+		served <- Serve(ctx, ln, NewHandlerWithRuns(context.Background(), heldFilingTurn(graph), nil), discardLogger(), 0)
+	}()
 
 	resp, err := postOver("http://"+ln.Addr().String(), "/runs")
 	if err != nil {
@@ -262,7 +264,7 @@ func TestTheRecordIsFiledWhenTheCallerDisconnectsWhileTheRunIsAnswering(t *testi
 	turn := loop.NewTurn(graph, model, nil, fixedSystem("system text"), "test-model", testLogger())
 	req := httptest.NewRequest(http.MethodPost, "/runs", bytes.NewBufferString(`{"input":"what is going on","subject":42}`)).WithContext(ctx)
 
-	NewHandler(turn).ServeHTTP(deafWriter{httptest.NewRecorder()}, req)
+	NewHandlerWithRuns(context.Background(), turn, nil).ServeHTTP(deafWriter{httptest.NewRecorder()}, req)
 
 	if ctx.Err() == nil {
 		t.Fatal("the request context was never cancelled, so no disconnect was modelled")

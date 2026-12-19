@@ -195,7 +195,7 @@ func TestNoAnswerRetryValidationAndRoundTrip(t *testing.T) {
 			if version == 2 {
 				return retryBlueprint(policy)
 			}
-			b := process.GangolfChat("knowledge")
+			b := gangolfChat("knowledge")
 			draftBody(&b, "assess_situation")["noAnswerRetry"] = policy
 			return b
 		}
@@ -367,7 +367,7 @@ func TestNoAnswerRetryOverridesDoNotLeakIntoTheNextStep(t *testing.T) {
 }
 
 func TestV1NoAnswerRetryRunsOnlyInsideTheConfiguredStep(t *testing.T) {
-	b := process.GangolfChat("knowledge")
+	b := gangolfChat("knowledge")
 	draftBody(&b, "assess_situation")["noAnswerRetry"] = map[string]any{"attempts": 1, "thinking": "medium"}
 	var sent []completion.Thinking
 	g, p := authored(t, b)

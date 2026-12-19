@@ -35,7 +35,7 @@ func TestNoteDecisionRetainsReviewedTranscriptAndMatchesDirectOptions(t *testing
 	}
 	response := httptest.NewRecorder()
 	requestCount := 0
-	handler := NewHandler(turn)
+	handler := NewHandlerWithRuns(context.Background(), turn, nil)
 	var captured struct {
 		Input   string          `json:"input"`
 		History []loop.Exchange `json:"history"`

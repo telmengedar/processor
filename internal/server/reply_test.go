@@ -500,7 +500,7 @@ func TestRunsDeclaresUTF8OnEveryJSONBodyItActuallySends(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 
-			handler := NewHandler(c.turn)
+			handler := NewHandlerWithRuns(context.Background(), c.turn, nil)
 			if c.within > 0 {
 				inner := handler
 				handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 )
@@ -628,14 +627,6 @@ func TestTheBlockStatesThatNothingWasAdmittedRatherThanRenderingTheAnchorAlone(t
 	if !strings.Contains(block, want) {
 		t.Fatalf("block = %q, want it to contain %q when the budget admits nothing", block, want)
 	}
-}
-
-func namedCandidates(n int) []Candidate {
-	candidates := make([]Candidate, n)
-	for i := range n {
-		candidates[i] = Candidate{ID: int64(i + 1), Type: "t", Name: fmt.Sprintf("c%d", i+1), Similarity: 1, Substance: "body"}
-	}
-	return candidates
 }
 
 func TestTheBlockOfNothingConsideredIsTheAnchorAlone(t *testing.T) {

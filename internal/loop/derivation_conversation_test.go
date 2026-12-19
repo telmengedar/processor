@@ -12,7 +12,7 @@ import (
 func TestDerivationWithoutConversationUsesTheFrozenWindowFreeFactualSearchPrompt(t *testing.T) {
 	t.Parallel()
 	model := &deriveFake{text: "resolved phrase"}
-	if _, _, err := DeriveQueries(context.Background(), model, "and what about that?"); err != nil {
+	if _, _, err := deriveQueriesWithConversation(context.Background(), model, "and what about that?", "", DerivationBound, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(model.prompts[0]))); got != "c7ac4882df7b40446f2bee409ec98e78f01f61319cc449373c8dd772493c991f" {

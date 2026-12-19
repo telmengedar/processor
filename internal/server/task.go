@@ -34,9 +34,6 @@ func taskDecode(w http.ResponseWriter, r *http.Request, target any, max int64) b
 	}
 	return true
 }
-func handleTaskRuns(operator *process.Operator) http.HandlerFunc {
-	return handleTaskRunsWithController(operator, nil)
-}
 
 type taskContinuations interface {
 	Start(context.Context, process.TaskRequest) (process.TaskEvent, error)

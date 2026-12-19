@@ -125,7 +125,7 @@ func runOneTurn(t *testing.T, failing string) (*httptest.ResponseRecorder, []byt
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/runs?verbose=true", bytes.NewBufferString(`{"input":"what changed","subject":42}`))
-	server.NewHandler(turn).ServeHTTP(rec, req)
+	server.NewHandlerWithRuns(context.Background(), turn, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d, body=%s", rec.Code, http.StatusOK, rec.Body.String())

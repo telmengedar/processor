@@ -552,10 +552,6 @@ func decision(s *Snapshot, step Step, id int64, result completion.Result) (any, 
 	return nil, nil, failure("tool_not_allowed", "step did not offer requested tool")
 }
 
-func nextEdge(edges []Edge, result any) (Edge, error) {
-	return nextEdgeObserved(edges, result, nil)
-}
-
 func nextEdgeObserved(edges []Edge, result any, control *controlEvent) (selected Edge, routeErr error) {
 	if control != nil {
 		defer func() { control.routed(selected, routeErr) }()

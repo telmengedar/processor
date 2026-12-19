@@ -288,7 +288,7 @@ func TestControlCaptureFiltersAndActualPredicateResult(t *testing.T) {
 	calls := 0
 	edges := snapshot.Edges[pins.Steps[0].ID]
 	value := map[string]any{"kind": "reply", "reply": "REPLY"}
-	before, _ := nextEdge(edges, value)
+	before, _ := nextEdgeObserved(edges, value, nil)
 	actual, err := nextEdgeObserved(edges, value, event)
 	calls = event.record.PredicateCount
 	if err != nil || actual != before || calls != 2 || event.record.MatchingCount != 1 || event.record.SelectedTarget != before.Target {

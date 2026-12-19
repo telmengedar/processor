@@ -39,8 +39,8 @@ func (s *recordStore) ListProcessRuns(context.Context, workflow.RunQuery) (workf
 
 func serve(t *testing.T, m completion.Model) (int, []byte, process.Response) {
 	t.Helper()
-	g, _ := authored(t, process.GangolfChat("knowledge"))
-	h := server.NewHandler(&loop.Turn{}, &process.Engine{Graph: g, Model: m})
+	g, _ := authored(t, gangolfChat("knowledge"))
+	h := server.NewHandlerWithRuns(context.Background(), &loop.Turn{}, nil, &process.Engine{Graph: g, Model: m})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/process-runs", strings.NewReader(noAnswerBody)))
 	var response process.Response

@@ -176,7 +176,7 @@ func TestAskHTTPAuthorityClosedInputAndStatus(t *testing.T) {
 			t.Fatal("wrong continuation HTTP status", code, rec.Code)
 		}
 	}
-	router := NewHandlerWithContext(context.Background(), &loop.Turn{}, &process.Engine{Operator: o})
+	router := NewHandlerWithRuns(context.Background(), &loop.Turn{}, nil, &process.Engine{Operator: o})
 	for _, method := range []string{"GET", "DELETE", "POST"} {
 		path := "/task-runs/unavailable"
 		if method == "POST" {

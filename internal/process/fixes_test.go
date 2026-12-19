@@ -53,7 +53,7 @@ func TestImportSuccessProducesLoadableDefinitionAtDestinationByteBoundary(t *tes
 
 func TestToolRoundIdentityCannotExceedJudgementContextBound(t *testing.T) {
 	t.Parallel()
-	g, _ := authored(t, process.GangolfChat("knowledge"))
+	g, _ := authored(t, gangolfChat("knowledge"))
 	calls := 0
 	m := modelFunc(func(_ context.Context, r completion.Request) (completion.Result, error) {
 		calls++
@@ -83,7 +83,7 @@ func TestToolRoundIdentityCannotExceedJudgementContextBound(t *testing.T) {
 
 func TestSelectedValueMismatchCannotDispatch(t *testing.T) {
 	t.Parallel()
-	b := process.GangolfChat("knowledge")
+	b := gangolfChat("knowledge")
 	for i := range b.Nodes {
 		if b.Nodes[i].Symbol == "execute_tool" {
 			b.Nodes[i].Body.(map[string]any)["input"] = map[string]any{"kind": "tool", "toolId": map[string]any{"nodeRef": "read"}, "args": map[string]any{"id": 999}}
@@ -106,7 +106,7 @@ func TestSelectedValueMismatchCannotDispatch(t *testing.T) {
 
 func TestCancellationStopsBeforeVisitEffects(t *testing.T) {
 	t.Parallel()
-	g, publication := authored(t, process.GangolfChat("knowledge"))
+	g, publication := authored(t, gangolfChat("knowledge"))
 	calls := 0
 	m := modelFunc(func(context.Context, completion.Request) (completion.Result, error) {
 		calls++

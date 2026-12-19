@@ -97,7 +97,7 @@ func TestV2ThinkingImportRoundTrip(t *testing.T) {
 			t.Fatalf("thinking on %s escaped staging", kind)
 		}
 	}
-	bad := process.GangolfChat("knowledge")
+	bad := gangolfChat("knowledge")
 	draftBody(&bad, "assess_situation")["thinking"] = false
 	g = newGraph()
 	if _, err := process.Import(context.Background(), g, bad); err == nil || len(g.publications) != 0 {
