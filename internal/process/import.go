@@ -55,20 +55,38 @@ type TextPublisher interface {
 }
 
 type Publication struct {
-	ProcessID int64            `json:"processId"`
-	Members   map[string]int64 `json:"members"`
+	ProcessID           int64            `json:"processId"`
+	Members             map[string]int64 `json:"members"`
+	Hold                bool             `json:"hold,omitempty"`
+	UncertainAllocation bool             `json:"uncertainAllocation,omitempty"`
 }
 
-func Import(ctx context.Context, p Publisher, b Blueprint) (Publication, error) {
+// ExistingMember binds one declared member to an immutable destination node.
+type ExistingMember struct {
+	Symbol string
+	ID     int64
+	SHA256 string
+}
+
+func Import(ctx context.Context, p Publisher, b Blueprint, bindings ...ExistingMember) (Publication, error) {
 	if err := Validate(ctx, b); err != nil {
 		return Publication{}, err
 	}
-	return publish(ctx, p, b)
+	if len(bindings) == 0 {
+		return publish(ctx, p, b, nil)
+	}
+	bound, err := bindExisting(ctx, p, b, bindings)
+	if err != nil {
+		return Publication{Hold: true}, err
+	}
+	result, err := publish(ctx, p, b, bound)
+	result.Hold = err != nil
+	return result, err
 }
 
 // Validate runs the staged import of b, ending in the executor's own Load, against an in-memory graph and writes nowhere else.
 func Validate(ctx context.Context, b Blueprint) error {
-	_, err := publish(ctx, &draftGraph{nodes: map[int64]loop.Anchor{}}, b)
+	_, err := publish(ctx, &draftGraph{nodes: map[int64]loop.Anchor{}}, b, nil)
 	return err
 }
 
@@ -124,7 +142,7 @@ func (g *draftGraph) Recall(context.Context, loop.RecallRequest) ([]loop.Candida
 	return nil, fmt.Errorf("draft graph cannot recall")
 }
 
-func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error) {
+func publish(ctx context.Context, p Publisher, b Blueprint, bound *boundMember) (Publication, error) {
 	r := Publication{Members: map[string]int64{}}
 	if b.Name == "" || len(b.Nodes) == 0 {
 		return r, failure("invalid_definition", "invalid import bounds")
@@ -154,11 +172,24 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 	var err error
 	r.ProcessID, err = p.CreateProcessNode(ctx, "process", b.Name)
 	if err != nil {
+		if bound != nil {
+			r.UncertainAllocation = true
+		}
 		return r, err
 	}
 	for _, node := range b.Nodes {
+		if bound != nil && node.Symbol == bound.binding.Symbol {
+			r.Members[node.Symbol] = bound.binding.ID
+			continue
+		}
 		id, err := p.CreateProcessNode(ctx, node.Type, node.Name)
 		if err != nil {
+			if bound != nil {
+				r.UncertainAllocation = true
+				if id > 0 {
+					r.Members[node.Symbol] = id
+				}
+			}
 			return r, err
 		}
 		r.Members[node.Symbol] = id
@@ -235,6 +266,9 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 		return r, symbolic(err, r.Members)
 	}
 	for _, node := range b.Nodes {
+		if bound != nil && node.Symbol == bound.binding.Symbol {
+			continue
+		}
 		id := r.Members[node.Symbol]
 		if version == 2 && node.Type != "process-step" && node.Type != "process-tool" {
 			writer, ok := p.(TextPublisher)
@@ -251,6 +285,11 @@ func publish(ctx context.Context, p Publisher, b Blueprint) (Publication, error)
 	}
 	for _, edge := range edges {
 		if err = p.LinkProcessNodes(ctx, edge); err != nil {
+			return r, err
+		}
+	}
+	if bound != nil {
+		if err = bound.verify(ctx); err != nil {
 			return r, err
 		}
 	}

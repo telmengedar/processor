@@ -25,3 +25,19 @@ func TestPrintAuthoredExamplesDoesNotRequireGraphConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestExistingMemberFlagsRejectIncompleteMetadataOffline(t *testing.T) {
+	for _, args := range [][]string{
+		{"-bind-member", "memory"},
+		{"-bind-id", "99"},
+		{"-bind-sha256", strings.Repeat("a", 64)},
+		{"-bind-member", "bad symbol", "-bind-id", "99", "-bind-sha256", strings.Repeat("a", 64)},
+		{"-bind-member", "memory", "-bind-id", "99", "-bind-sha256", strings.Repeat("z", 64)},
+		{"-bind-member", "memory", "-bind-id", "99", "-bind-sha256", strings.Repeat("a", 64), "-print"},
+	} {
+		var output, diagnostic bytes.Buffer
+		if run(args, strings.NewReader("PRIVATE_INPUT_MUST_NOT_BE_READ"), &output, &diagnostic) != 2 || output.Len() != 0 || diagnostic.String() != "invalid existing member binding\n" {
+			t.Fatal("invalid publication metadata reached configuration or graph", diagnostic.String())
+		}
+	}
+}

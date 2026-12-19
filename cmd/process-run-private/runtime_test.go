@@ -106,7 +106,7 @@ func TestInstalledRuntimeCommandAuthoredCodeNormalizedGraphOnly(t *testing.T) {
 	t.Setenv("PROCESSOR_DIVOID_KEY", "synthetic-private-key")
 	t.Setenv("PROCESSOR_MODEL_PROTOCOL", "ollama")
 	t.Setenv("PROCESSOR_MODEL_URL", srv.URL)
-	t.Setenv("PROCESSOR_MODEL_ID", approvedModel)
+	t.Setenv("PROCESSOR_MODEL_ID", "configured-neutral")
 	t.Setenv("PROCESSOR_CONTROL_CAPTURE_MANIFEST", "/does-not-exist/unused-capture")
 	var out bytes.Buffer
 	args := []string{"--process-id", "1", "--process-sha256", o.processHash, "--memory-root-id", "3", "--memory-root-sha256", o.rootHash, "--deadline", "30s", "--max-model-calls", "1"}

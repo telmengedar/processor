@@ -22,8 +22,6 @@ type nativeGraph interface {
 var errPin = errors.New("pin_refused")
 
 type pinnedGraph struct {
-	setup            *setupScalars
-	applyInvocations int
 	nativeGraph
 	o                                                                             options
 	reads, readBytes                                                              int
@@ -43,7 +41,7 @@ func (g *pinnedGraph) Node(ctx context.Context, id int64, f loop.Filter) (loop.A
 		if id == g.o.rootID {
 			hash, kind = g.o.rootHash, "memory-root"
 		}
-		if err != nil || !found || n.ID != id || n.Type != kind || process.Hash(n.Content) != hash || id == g.o.rootID && n.Name != "Feedback memory (mamgo)" {
+		if err != nil || !found || n.ID != id || n.Type != kind || process.Hash(n.Content) != hash {
 			g.drift = true
 			return loop.Anchor{}, false, errPin
 		}
@@ -70,7 +68,6 @@ func (g *pinnedGraph) ListGraph(ctx context.Context, s process.GraphReadScope, q
 	return r, e
 }
 func (g *pinnedGraph) ApplyGraph(ctx context.Context, s process.GraphWriteScope, p process.GraphPlan) process.GraphApplyReport {
-	g.applyInvocations++
 	if s.Root != g.o.rootID {
 		g.drift = true
 		return process.GraphApplyReport{Status: "REJECTED"}
@@ -80,9 +77,6 @@ func (g *pinnedGraph) ApplyGraph(ctx context.Context, s process.GraphWriteScope,
 	}
 	g.applies++
 	r := g.nativeGraph.ApplyGraph(ctx, s, p)
-	if g.o.domainProfile == "setup-v1" {
-		g.setup = &setupScalars{r.Status, r.NodesCreated, r.NodesUpdated, r.NodesUnchanged, r.EdgesAdded, r.EdgesUpdated, r.EdgesRemoved}
-	}
 	switch r.Status {
 	case "UNKNOWN":
 		g.unknown = true
@@ -118,17 +112,6 @@ func validateSnapshot(s *process.Snapshot, o options) error {
 	if s.ID != o.processID || s.Hash != o.processHash || s.Definition.Version != 2 || s.Hashes[o.rootID] != o.rootHash {
 		return errPin
 	}
-	for _, step := range s.Steps {
-		if step.Model != "" && string(step.Model) != approvedModel {
-			return errPin
-		}
-		if step.Kind == "judgement" && step.Thinking != completion.NamedThinking("medium") {
-			return errPin
-		}
-		if step.NoAnswerRetry != nil && step.NoAnswerRetry.Thinking != completion.NamedThinking("medium") {
-			return errPin
-		}
-	}
 	for _, t := range s.Tools {
 		if t.Python != "" || t.Memory != nil {
 			return errPin
@@ -158,11 +141,13 @@ type countedModel struct {
 	cap, attempts, success int
 }
 
-func (m *countedModel) ModelID() string { return approvedModel }
-func (m *countedModel) Complete(ctx context.Context, r completion.Request) (completion.Result, error) {
-	if r.Thinking != completion.NamedThinking("medium") {
-		return completion.Result{}, completion.ErrInvalidModel
+func (m *countedModel) ModelID() string {
+	if identified, ok := m.model.(interface{ ModelID() string }); ok {
+		return identified.ModelID()
 	}
+	return ""
+}
+func (m *countedModel) Complete(ctx context.Context, r completion.Request) (completion.Result, error) {
 	if m.attempts >= m.cap {
 		return completion.Result{}, completion.ErrModelBudgetRefused
 	}
@@ -175,7 +160,7 @@ func (m *countedModel) Complete(ctx context.Context, r completion.Request) (comp
 }
 
 func (m *countedModel) SelectModel(_ context.Context, id string) (completion.Model, error) {
-	if id != approvedModel {
+	if id == "" || id != m.ModelID() {
 		return nil, completion.ErrInvalidModel
 	}
 	return m, nil
@@ -183,10 +168,7 @@ func (m *countedModel) SelectModel(_ context.Context, id string) (completion.Mod
 
 func execute(ctx context.Context, o options, request process.Request, graph nativeGraph, model completion.Model, limits boot.LimitsConfig) receipt {
 	started := time.Now()
-	r := receipt{HelperBuild: build, ProcessID: o.processID, ProcessSHA256: o.processHash, MemoryRootID: o.rootID, NativeStatus: "failed", NativeErrorCode: "pin_refused", Outcome: "failed", Hold: true, Model: approvedModel, ModelSource: "configured", Thinking: "medium"}
-	if !validDomainBinding(o, compiledDomainBindings) {
-		return r
-	}
+	r := receipt{HelperBuild: build, ProcessID: o.processID, ProcessSHA256: o.processHash, MemoryRootID: o.rootID, NativeStatus: "failed", NativeErrorCode: "pin_refused", Outcome: "failed", Hold: true}
 	ctx, cancel := context.WithTimeout(ctx, o.deadline)
 	defer cancel()
 	g := &pinnedGraph{nativeGraph: graph, o: o}
@@ -230,25 +212,11 @@ func execute(ctx context.Context, o options, request process.Request, graph nati
 	r.EdgesUpdated = g.edgesUpdated
 	r.EdgesRemoved = g.edgesRemoved
 	r.Affected = g.affected
-	if o.domainProfile != "" {
-		var hold bool
-		output := response.Output
-		if o.domainProfile == "setup-v1" {
-			var valid bool
-			output, valid = setupProjection(s, g, response, m.attempts)
-			if !valid || cancelled {
-				output = nil
-				r.Hold = true
-			}
-		}
-		r.Domain, r.DomainMeasurementsAvailable, hold = projectDomain(o.domainProfile, output)
-		r.Hold = r.Hold || hold
-	}
 	r.ReceiptStatuses = g.statuses
 	for id := range g.resolved {
 		if len(r.ResolvedIDs) < 256 {
 			r.ResolvedIDs = append(r.ResolvedIDs, id)
 		}
 	}
-	return boundDomainReceipt(r)
+	return r
 }
