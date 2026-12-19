@@ -112,7 +112,7 @@ func TestPrivateCommandProtectsBeforeRead(t *testing.T) {
 		}
 		input := &protectedPrivateInput{}
 		var out bytes.Buffer
-		args := []string{"--process-id", "1", "--memory-root-id", "2", "--process-sha256", strings.Repeat("0", 64), "--memory-root-sha256", strings.Repeat("0", 64), "--deadline", "1s", "--max-model-calls", "1"}
+		args := []string{"--process-id", "1", "--memory-root-id", "2", "--process-sha256", strings.Repeat("0", 64), "--memory-root-sha256", strings.Repeat("0", 64), "--deadline", "1s", "--max-model-calls", "1", "--invocation-id", strings.Repeat("0", 32)}
 		command(context.Background(), args, input, &out)
 		if !input.read || !input.protected {
 			t.Fatal("actual command input read without protection")

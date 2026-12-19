@@ -168,7 +168,7 @@ func (m *countedModel) SelectModel(_ context.Context, id string) (completion.Mod
 
 func execute(ctx context.Context, o options, request process.Request, graph nativeGraph, model completion.Model, limits boot.LimitsConfig) receipt {
 	started := time.Now()
-	r := receipt{HelperBuild: build, ProcessID: o.processID, ProcessSHA256: o.processHash, MemoryRootID: o.rootID, NativeStatus: "failed", NativeErrorCode: "pin_refused", Outcome: "failed", Hold: true}
+	r := receipt{HelperBuild: build, ProcessID: o.processID, ProcessSHA256: o.processHash, MemoryRootID: o.rootID, NativeStatus: "failed", NativeErrorCode: "pin_refused", Outcome: "failed", Hold: true, InvocationID: o.invocation, ResultStatus: "withheld"}
 	ctx, cancel := context.WithTimeout(ctx, o.deadline)
 	defer cancel()
 	g := &pinnedGraph{nativeGraph: graph, o: o}
@@ -195,6 +195,17 @@ func execute(ctx context.Context, o options, request process.Request, graph nati
 	r.Hold = g.unknown || g.drift || cancelled
 	if g.unknown || cancelled {
 		r.Outcome = "unknown"
+	}
+	if r.Outcome == "completed" && !r.Hold {
+		value, declared, err := process.Disclosure(s.Definition.Outputs, response.Output)
+		switch {
+		case !declared:
+			r.ResultStatus = "none_declared"
+		case err != nil:
+			r.ResultStatus = "refused"
+		default:
+			r.ResultStatus, r.Result = "carried", value
+		}
 	}
 	r.ElapsedMS = time.Since(started).Milliseconds()
 	r.Attempts = m.attempts

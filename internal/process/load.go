@@ -135,11 +135,18 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 	if (d.Version != 1 && d.Version != 2) || len(d.Members) == 0 || len(d.Inputs) == 0 || len(d.Outputs) == 0 {
 		return nil, failure("invalid_definition", "unsupported version or declaration bounds")
 	}
-	for _, decls := range []map[string]Declaration{d.Inputs, d.Outputs} {
+	disclosed := false
+	for i, decls := range []map[string]Declaration{d.Inputs, d.Outputs} {
 		for _, key := range slices.Sorted(maps.Keys(decls)) {
 			decl := decls[key]
 			if !pathKey.MatchString(key) {
 				return nil, failure("invalid_definition", "invalid argument key").declaring(key)
+			}
+			if decl.Disclose {
+				if i == 0 || d.Version != 2 || decl.Type != "object" || disclosed {
+					return nil, failure("invalid_definition", "disclosure requires a single v2 object output").declaring(key)
+				}
+				disclosed = true
 			}
 			if decl.Type == "nodeRef" {
 				if strings.TrimSpace(decl.NodeType) == "" {

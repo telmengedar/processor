@@ -17,12 +17,14 @@ import (
 )
 
 type fakeGraph struct {
-	edges        map[int64][]process.Edge
-	nodes        map[int64]loop.Anchor
-	processReads int
-	drift        bool
-	writes       int
-	status       string
+	edges          map[int64][]process.Edge
+	nodes          map[int64]loop.Anchor
+	processReads   int
+	rootReads      int
+	rootDriftAfter int
+	drift          bool
+	writes         int
+	status         string
 }
 
 func (g *fakeGraph) Node(_ context.Context, id int64, _ loop.Filter) (loop.Anchor, bool, error) {
@@ -30,6 +32,12 @@ func (g *fakeGraph) Node(_ context.Context, id int64, _ loop.Filter) (loop.Ancho
 	if id == 1 {
 		g.processReads++
 		if g.drift && g.processReads > 1 {
+			n.Content += " "
+		}
+	}
+	if id == 3 {
+		g.rootReads++
+		if g.rootDriftAfter > 0 && g.rootReads > g.rootDriftAfter {
 			n.Content += " "
 		}
 	}
@@ -74,7 +82,7 @@ func fixture(t *testing.T) (*fakeGraph, options) {
 	step := loop.Anchor{ID: 2, Type: "process-step", Name: "end", Content: encode(process.Step{Version: 2, Kind: "return", Key: "end", Output: map[string]any{"reply": "PRIVATE_OUTPUT"}})}
 	d := process.Definition{Version: 2, Entry: 2, Inputs: map[string]process.Declaration{"snapshot": {Type: "string"}}, Outputs: map[string]process.Declaration{"reply": {Type: "string"}}, Members: []process.Member{{ID: 2, SHA256: process.Hash(step.Content)}, {ID: 3, SHA256: process.Hash(root.Content)}}, TransitionsSHA256: process.TransitionHash(nil)}
 	n := loop.Anchor{ID: 1, Type: "process", Name: "private", Content: encode(d)}
-	return &fakeGraph{nodes: map[int64]loop.Anchor{1: n, 2: step, 3: root}, status: "COMPLETED"}, options{processID: 1, rootID: 3, processHash: process.Hash(n.Content), rootHash: process.Hash(root.Content), deadline: time.Second, calls: 1}
+	return &fakeGraph{nodes: map[int64]loop.Anchor{1: n, 2: step, 3: root}, status: "COMPLETED"}, options{processID: 1, rootID: 3, processHash: process.Hash(n.Content), rootHash: process.Hash(root.Content), deadline: time.Second, calls: 1, invocation: "0123456789abcdef0123456789abcdef"}
 }
 func TestNativeNoCallAndReload(t *testing.T) {
 	for _, drift := range []bool{false, true} {
@@ -234,22 +242,7 @@ func TestNativeNormalizedWriteAndUnknownHold(t *testing.T) {
 	for _, status := range []string{"COMPLETED", "FAILED", "UNKNOWN"} {
 		t.Run(status, func(t *testing.T) {
 			g, o := fixture(t)
-			encode := func(v any) string { b, _ := json.Marshal(v); return string(b) }
-			plan := process.GraphPlan{Nodes: []process.GraphNode{{Ref: "feedback", Type: "feedback", Key: "normalized", Name: "normalized", Content: "AUTHORIZED_NORMALIZED_COMMENT", SkipEmbedding: true}}}
-			g.nodes[4] = loop.Anchor{ID: 4, Type: "process-tool", Content: encode(process.Tool{Version: 2, Name: "write", Description: "normalized write", Builtin: "graphApply", Schema: process.Schema{Type: "object", AdditionalProperties: true}, GraphWrite: &process.GraphWriteScope{Root: 3, Types: []string{"feedback"}}})}
-			g.nodes[5] = loop.Anchor{ID: 5, Type: "process-step", Content: encode(process.Step{Version: 2, Key: "write", Kind: "action", Input: map[string]any{"plan": plan}})}
-			edge := process.Edge{Source: 5, Target: 2, LinkType: "Unidirectional", Context: `{"kind":"process-transition","default":true}`}
-			ref := process.Edge{Source: 4, Target: 5, LinkType: "Unidirectional", Context: `{"kind":"process-reference","role":"tool"}`}
-			g.edges = map[int64][]process.Edge{5: {edge, ref}, 2: {edge}}
-			var d process.Definition
-			json.Unmarshal([]byte(g.nodes[1].Content), &d)
-			d.Entry = 5
-			d.Members = append(d.Members, process.Member{ID: 4, SHA256: process.Hash(g.nodes[4].Content)}, process.Member{ID: 5, SHA256: process.Hash(g.nodes[5].Content)})
-			d.TransitionsSHA256 = process.TransitionHash([]process.Edge{edge, ref})
-			n := g.nodes[1]
-			n.Content = encode(d)
-			g.nodes[1] = n
-			o.processHash = process.Hash(n.Content)
+			writing(t, g, &o)
 			g.status = status
 			if _, err := process.Load(context.Background(), g, process.Request{ProcessID: 1}); err != nil {
 				t.Fatal(err)
@@ -272,6 +265,26 @@ func TestNativeNormalizedWriteAndUnknownHold(t *testing.T) {
 			}
 		})
 	}
+}
+
+func writing(t *testing.T, g *fakeGraph, o *options) {
+	t.Helper()
+	encode := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	plan := process.GraphPlan{Nodes: []process.GraphNode{{Ref: "feedback", Type: "feedback", Key: "normalized", Name: "normalized", Content: "AUTHORIZED_NORMALIZED_COMMENT", SkipEmbedding: true}}}
+	g.nodes[4] = loop.Anchor{ID: 4, Type: "process-tool", Content: encode(process.Tool{Version: 2, Name: "write", Description: "normalized write", Builtin: "graphApply", Schema: process.Schema{Type: "object", AdditionalProperties: true}, GraphWrite: &process.GraphWriteScope{Root: 3, Types: []string{"feedback"}}})}
+	g.nodes[5] = loop.Anchor{ID: 5, Type: "process-step", Content: encode(process.Step{Version: 2, Key: "write", Kind: "action", Input: map[string]any{"plan": plan}})}
+	edge := process.Edge{Source: 5, Target: 2, LinkType: "Unidirectional", Context: `{"kind":"process-transition","default":true}`}
+	ref := process.Edge{Source: 4, Target: 5, LinkType: "Unidirectional", Context: `{"kind":"process-reference","role":"tool"}`}
+	g.edges = map[int64][]process.Edge{5: {edge, ref}, 2: {edge}}
+	var d process.Definition
+	json.Unmarshal([]byte(g.nodes[1].Content), &d)
+	d.Entry = 5
+	d.Members = append(d.Members, process.Member{ID: 4, SHA256: process.Hash(g.nodes[4].Content)}, process.Member{ID: 5, SHA256: process.Hash(g.nodes[5].Content)})
+	d.TransitionsSHA256 = process.TransitionHash([]process.Edge{edge, ref})
+	n := g.nodes[1]
+	n.Content = encode(d)
+	g.nodes[1] = n
+	o.processHash = process.Hash(n.Content)
 }
 
 func TestPinsAndNativeMemberHashesBeforeEffects(t *testing.T) {
