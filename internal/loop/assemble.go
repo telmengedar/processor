@@ -181,10 +181,6 @@ func renderBlock(anchor Anchor, admitted []Candidate, consideredAny bool, form F
 	return b.String()
 }
 
-// contentHash is the only field in the record whose value accrues later,
-// deliberately (design §7): a record of ids alone rots as the nodes
-// change, and without the hash the record looks precise while quietly
-// lying.
 func contentHash(content string) string {
 	sum := sha256.Sum256([]byte(content))
 	return hex.EncodeToString(sum[:])

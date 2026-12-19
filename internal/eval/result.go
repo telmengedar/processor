@@ -13,8 +13,7 @@ type Limits struct {
 	AssemblyByteBudget int `json:"assemblyByteBudget"`
 }
 
-// RowResult is one row's outcome, the diagnostics that make its number actionable,
-// and the candidate set they were derived from.
+// RowResult is one row's outcome, its diagnostics and the candidate set they were derived from.
 type RowResult struct {
 	Row     string `json:"row"`
 	Stratum string `json:"stratum"`
@@ -38,8 +37,7 @@ type RowResult struct {
 	Error      string             `json:"error,omitempty"`
 }
 
-// Result is one sweep: what produced it, which retrieval arm it ran, and one
-// entry per corpus row in corpus order.
+// Result is one sweep: what produced it, which retrieval arm it ran, and one entry per corpus row in corpus order.
 type Result struct {
 	CorpusHash         string      `json:"corpusHash"`
 	Arm                string      `json:"arm"`

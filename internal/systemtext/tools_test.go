@@ -35,11 +35,11 @@ func TestTheSystemTextDescribesEveryToolTheJudgementCallOffers(t *testing.T) {
 		loop.ToolNote:      "note tool",
 	}
 	nonToolConstants := map[string]bool{
-		"ToolSourceNative":    true,
-		"ToolSourceContent":   true,
-		"ToolSourceTextual":   true,
-		"ToolSourceReference": true,
-		"ToolSourceEcho":      true,
+		"ToolSourceNative":     true,
+		"ToolSourceContent":    true,
+		"ToolSourceTextual":    true,
+		"ToolSourceReference":  true,
+		"ToolSourceEcho":       true,
 		"ToolSourceStructured": true,
 	}
 

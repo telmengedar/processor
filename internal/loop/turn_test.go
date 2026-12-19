@@ -20,10 +20,6 @@ func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// fakeGraph is a GraphPort test double, justified by the deletion
-// experiment in design §9.2 seam 1: without it, Turn's tests for the
-// not-found branch, the two failure branches and the recall query would
-// have to run against a live, shared graph.
 type fakeGraph struct {
 	node      Anchor
 	nodeFound bool
@@ -235,8 +231,6 @@ func TestTurnRunWrapsNodeTransportFailureAsGraphUnavailable(t *testing.T) {
 	}
 }
 
-// TestTurnRunDoesNotRecallWhenTheAnchorIsNotFound pins design §6.5: an
-// anchor failure means the run has no subject, and recall must not run.
 func TestTurnRunDoesNotRecallWhenTheAnchorIsNotFound(t *testing.T) {
 	t.Parallel()
 
@@ -289,17 +283,12 @@ func TestTurnRunDoesNotCallModelWhenRecallFails(t *testing.T) {
 	}
 }
 
-// TestTurnRunPassesInputVerbatimAsTheRecallQuery pins design S3: no
-// rewriting, no expansion, no model between the input and the query.
 func TestTurnRunPassesInputVerbatimAsTheRecallQuery(t *testing.T) {
 	t.Parallel()
 
 	graph := &fakeGraph{node: Anchor{ID: 42}, nodeFound: true}
 	turn := newTurnWithGraph(graph)
 
-	// Deliberately not already lowercase/trimmed/single-spaced (CF-1): a
-	// fixture that already satisfies those normalizations can't fail when
-	// Run silently applies one, so this pins that none of them happen.
 	const input = "  Why DOES   the Assembler ignore SCOPE?  "
 	record, _, err := turn.Run(context.Background(), input, 42)
 	if err != nil {
@@ -354,8 +343,6 @@ func TestTurnRunSummarizesTheFetchedAnchorIntoTheRecord(t *testing.T) {
 	}
 }
 
-// TestTurnRunTwoTurnsDoNotShareState pins design §6.5's falsifier: two
-// Turn values built over independent graphs must not observe each other.
 func TestTurnRunTwoTurnsDoNotShareState(t *testing.T) {
 	t.Parallel()
 

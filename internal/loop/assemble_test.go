@@ -9,10 +9,6 @@ import (
 	"testing"
 )
 
-// TestAssembleGoldenBlock is the milestone's central assertion (design
-// §9.1, §9.2 step 3): a fixed candidate set in, one exact string out. The
-// expected string is a literal, not built by calling renderBlock
-// separately, so this is a true golden test of Assemble's own output.
 func TestAssembleGoldenBlock(t *testing.T) {
 	t.Parallel()
 
@@ -167,9 +163,6 @@ func TestAssembleAdmitsCandidatesBehindOneThatDoesNotFit(t *testing.T) {
 	}
 }
 
-// TestAssembleRecordsSizeAndHashForCutCandidatesToo pins design §9.4
-// obligation 1: the record carries the whole candidate set, not the
-// surviving subset. A cut candidate must still be sized and hashed.
 func TestAssembleRecordsSizeAndHashForCutCandidatesToo(t *testing.T) {
 	t.Parallel()
 
@@ -204,9 +197,6 @@ func TestAssembleRecordsSizeAndHashForCutCandidatesToo(t *testing.T) {
 	}
 }
 
-// TestAssembleDispositionsPreserveRankOrderNotIDOrder pins design §8.2:
-// candidates[] stays in the rank order recall returned, distinct from the
-// block's id order.
 func TestAssembleDispositionsPreserveRankOrderNotIDOrder(t *testing.T) {
 	t.Parallel()
 
@@ -269,10 +259,6 @@ func TestAssembleContentHashIsDeterministicAndDistinguishesContent(t *testing.T)
 	}
 }
 
-// TestAssembleDispositionsRecordSimilarity pins CF-3: the disposition's
-// similarity must be exactly what recall reported, for both an admitted
-// and a cut candidate — recall@k needs the score, and a silently-zeroed
-// score is retroactively uncomputable for every run ever written.
 func TestAssembleDispositionsRecordSimilarity(t *testing.T) {
 	t.Parallel()
 
@@ -281,7 +267,7 @@ func TestAssembleDispositionsRecordSimilarity(t *testing.T) {
 		{ID: 10, Similarity: 0.734521, Substance: "included"},
 		{ID: 20, Similarity: 0.100001, Substance: strings.Repeat("z", 1000)},
 	}
-	const budget = 20 // only candidate 10 fits; candidate 20 is cut
+	const budget = 20
 
 	_, dispositions := Assemble(anchor, candidates, budget, FormSubstance)
 
@@ -299,9 +285,6 @@ func TestAssembleDispositionsRecordSimilarity(t *testing.T) {
 	}
 }
 
-// TestAssembleAdmitsACandidateThatExactlyFillsTheRemainingBudget pins W-1:
-// admission at exactly the budget boundary is inclusive (cumulative+size
-// <= budget), not exclusive.
 func TestAssembleAdmitsACandidateThatExactlyFillsTheRemainingBudget(t *testing.T) {
 	t.Parallel()
 
@@ -309,7 +292,7 @@ func TestAssembleAdmitsACandidateThatExactlyFillsTheRemainingBudget(t *testing.T
 	candidates := []Candidate{
 		{ID: 10, Substance: strings.Repeat("x", 100)},
 	}
-	const budget = 100 // exactly the candidate's size
+	const budget = 100
 
 	_, dispositions := Assemble(anchor, candidates, budget, FormSubstance)
 
@@ -376,10 +359,6 @@ func TestAssembleFloorsTheCandidateBudgetAtZeroWhenTheAnchorAloneExceedsIt(t *te
 	}
 }
 
-// TestAssembleContentHashIsSha256HexOfTheBodyExactly pins W-3: the hash is
-// bound to sha256-of-the-body specifically, computed independently here so
-// salting, sha512, or hashing the anchor's name instead of its content all
-// fail this test. The hash is a cross-system verifiable claim.
 func TestAssembleContentHashIsSha256HexOfTheBodyExactly(t *testing.T) {
 	t.Parallel()
 
@@ -407,8 +386,6 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// TestAssembleCutReasonHasTheExactWording pins W-8: the cut reason's
-// wording is a recorded literal, not just a non-empty string.
 func TestAssembleCutReasonHasTheExactWording(t *testing.T) {
 	t.Parallel()
 
@@ -553,8 +530,6 @@ func TestAssembleEmptyCandidatesRendersTheAnchorAlone(t *testing.T) {
 	if len(dispositions) != 0 {
 		t.Fatalf("got %d dispositions for no candidates, want 0", len(dispositions))
 	}
-	// W-5: a nil slice serializes as JSON null, not []; dispositions must
-	// be a non-nil empty slice even when there are no candidates.
 	if dispositions == nil {
 		t.Fatal("dispositions is nil for no candidates, want a non-nil empty slice (JSON null vs [])")
 	}
