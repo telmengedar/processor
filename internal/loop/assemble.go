@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -12,13 +11,8 @@ import (
 
 const cutReasonByteBudget = "byte budget exceeded"
 
-// ThinKnowledgeSimilarity is the best admitted similarity a block must reach to escape being thin; the ledger reads it, and it never cuts.
+// ThinKnowledgeSimilarity is the thin-knowledge threshold copied into each run record's Limits; nothing else reads it, and it never cuts.
 const ThinKnowledgeSimilarity = 0.63
-
-// Thin reports whether none of the admitted similarities reaches ThinKnowledgeSimilarity; a block that admitted nothing is thin.
-func Thin(similarities []float64) bool {
-	return len(similarities) == 0 || slices.Max(similarities) < ThinKnowledgeSimilarity
-}
 
 // Assemble is a pure function: no I/O, no clock, no randomness.
 func Assemble(anchor Anchor, candidates []Candidate, budget int, form Form) (block string, dispositions []Disposition) {
