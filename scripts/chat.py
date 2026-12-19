@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """An interactive chat with a running Processor: one line in, one reply out.
 
-    python scripts/chat.py --subject 901
-    python scripts/chat.py --subject 901 --url http://127.0.0.1:8080
+    python scripts/chat.py --subject <node-id>
+    python scripts/chat.py --subject <node-id> --url http://127.0.0.1:8080
 
 Each line is posted to /runs together with the exchanges this client holds, and the reply is printed
 and kept as the next exchange. The service keeps no conversation state, so the conversation lives

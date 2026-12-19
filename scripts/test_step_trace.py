@@ -5,51 +5,10 @@ render_trace, announce_written -- run offline, over plain dicts, no build/server
     python scripts/test_step_trace.py
     python -m unittest scripts.test_step_trace -v
 
-Written after review rejected the first version of this tool for two critical defects (DiVoid
-review, 2026-09-05):
-
-C1: a toolCalls[i] entry whose `error` is a ToolError message (the model's tool call was itself
-malformed -- bad JSON, an empty query) was rendered as a normal dispatched round with `query=None`
-and 0 results, discarding the record's own error string. A reader would conclude "the model asked
-the graph and the graph had nothing" when the truth is "the model's tool call never reached the
-graph". MalformedToolRequestUncappedTests and MalformedToolRequestCappedTests below are built directly on that shape
--- the reviewer noted a test like this "would have caught C1 outright".
-
-C2/C3: the trace claimed "the anchor is exempt from the assembly budget" and tested a candidate's
-admissibility against the raw assemblyByteBudget constant. `internal/loop/assemble.go` charges the
-anchor's bytes against the budget before any candidate is considered (`remaining := budget -
-len(anchor.Content)`, floored at zero) -- it is exempt from being CUT, not from being CHARGED.
-ShutoutOversizedAnchorTests and UnadmittableUsesRemainingBudgetTests pin the corrected arithmetic.
-
-The sampling classes were added the round the harness gained PROCESSOR_MODEL_TEMPERATURE and
-PROCESSOR_MODEL_TOP_P, which turned the script's printed paragraph about sampling from true into
-false with no test failing anywhere -- because no test read the printed prose. The rule that follows
-from it, and that SamplingLineTests exists to keep: prose this script PRINTS is tested by reading the
-printed output, including the shape where the record predates the field and no value may be invented.
-
-The sharper half of that rule, learned the round after, when a suite obeying it still shipped a
-renderer that rounded the number it claimed to quote: A TEST THAT ONLY EXERCISES THE LINE PROVES
-NOTHING. When you pin a formatting or predicate decision, pick the fixture that DISCRIMINATES the
-shipped implementation from its most likely wrong neighbour. Every sampling value here was once 0,
-0.7, 0.91 or 0.5 -- all fixed points of six-significant-figure rounding, so nothing could separate
-`f"{value:g}"` from an honest formatter; every sampling object was once None or truthy, so nothing
-could separate `is not None` from truthiness. Both suites were green and both were one fixture choice
-away. Where a class pins such a decision, its docstring names the neighbour the fixture rules out.
-
-The third thing this suite now exists to catch, learned when Disposition.Sources landed: a sentence
-can be TRUE when written, reviewed as true, and made false later by a change that never opens this
-directory. STEP 2's rank note declined to say whether a reserved-tail row was a neighbourhood hit,
-on the stated ground that no candidate records which recall returned it -- and two commits later
-every candidate did. No review could have caught it from either side.
-
-Be exact about what this suite can and cannot do about that, because the comfortable version of the
-lesson is itself a false claim. These tests run over hand-written dicts, not over the binary: adding
-a field to internal/loop cannot turn any of them red, and no test below would have failed on the
-commit that falsified the prose. What SourceColumnTests, SourceQueryIndexTests, AttributionNoteTests
-and SupplementaryRoundSourcesTests do buy is the other half -- the printed claim is now pinned
-sentence by sentence against fixtures shaped to the Go type, so it cannot be quietly reworded, and a
-fixture that stops matching the type is a visible, greppable lie rather than an absence. Keeping the
-two in step across languages stays a review obligation, not something this file can automate.
+Prose this script prints is tested by reading the printed output. Where a test pins a formatting
+or predicate decision, its fixture is chosen to discriminate the shipped implementation from its
+most likely wrong neighbour. These tests run over hand-written dicts shaped to the Go types, not
+over the binary; MirroredConstantTests is the one class that reads the Go source in this tree.
 """
 
 import contextlib
@@ -61,23 +20,8 @@ import unittest
 import step_trace
 
 
-# Fixture sentinel for `sampling`, which needs three states where a default argument gives two: the
-# usual object (this constant), some other object (passed explicitly), and NO KEY AT ALL (pass None).
-# A record written before the run record carried the field is a real shape this script must survive,
-# and `sampling=None` is how a test asks for it.
 ABSENT = object()
 
-# The run constants as a record carries them. maxModelCalls stays 3 -- the cap the runs these
-# fixtures model were made under, not the one turn.go ships today -- because the trace renders every
-# limit out of the record it is given, and must stay readable on records older than the constant.
-# A module constant, not an inline literal, so a test that needs one value different
-# (ScopeReserveLineTests moves the candidate limit) can copy this and change that one key instead of
-# restating a dict the fixture also owns.
-#
-# derivationBudget/judgementBudget replaced the single maxOutputTokens the wire carried before the
-# per-site budget split -- step_trace.py never reads either key (no STEP prints an output-token
-# bound), so this dict carries them only so a record fixture built from this constant matches the
-# shape the binary actually writes today rather than a retired one.
 LIMITS = {
     "candidateLimit": 20,
     "assemblyByteBudget": 60_000,
@@ -106,16 +50,10 @@ def record(
     sampling=ABSENT,
     workspace=None,
 ):
-    # `is not None` throughout, deliberately -- not `x or default`: an explicitly empty dict (e.g.
-    # limits={} for MissingLimitsDoesNotFabricateNumbersTests) must stay empty, not silently fall
-    # back to the default just because {} is falsy. This fixture had exactly that bug once.
     rec = {
         "input": input_text,
         "subject": subject,
         "query": input_text,
-        # turn.go writes Queries as []string{input} -- exactly one entry, always. The fixture carries
-        # it because the src column's query index is printed only when a record has more than one,
-        # and a fixture that omitted the key could not tell "one query" from "field absent".
         "queries": queries if queries is not None else [input_text],
         "anchor": anchor if anchor is not None else {"id": 1, "type": "documentation", "name": "anchor node", "size": 10, "contentHash": "abc123"},
         "candidates": candidates if candidates is not None else [],
@@ -130,16 +68,10 @@ def record(
         "limits": limits if limits is not None else dict(LIMITS),
         "written": written if written is not None else {"state": "stored", "nodeId": 12345},
     }
-    # The default is the shape the binary writes with no sampling variable set at all: the
-    # temperature variable defaults to 0 and is sent, the top_p one has no default and its key is
-    # omitted. Passing sampling=None omits the object itself -- an older record, not an empty one.
     if sampling is ABSENT:
         sampling = {"temperature": 0}
     if sampling is not None:
         rec["sampling"] = sampling
-    # Omitted rather than empty when no write was attempted: `workspace` is omitempty on the record,
-    # so a run that wrote nothing has no key at all, and a fixture that always carried one could not
-    # tell that case from a run whose directory was opened.
     if workspace is not None:
         rec["workspace"] = workspace
     return rec
@@ -157,9 +89,7 @@ def capture(fn, *args, **kwargs):
 
 
 def candidate(rank, node_id, sources=ABSENT, name=None, size=100, included=True):
-    """One Disposition. `sources=ABSENT` omits the key entirely -- the shape of a record written
-    before Disposition.Sources existed, which must render as silence and never as "no recall
-    returned this row"."""
+    """One Disposition. `sources=ABSENT` omits the key entirely."""
     row = {
         "rank": rank,
         "id": node_id,
@@ -176,22 +106,18 @@ def candidate(rank, node_id, sources=ABSENT, name=None, size=100, included=True)
 
 
 def unscoped(rank, query=0):
-    """One entry of Disposition.sources for an unscoped recall: retrieve.go's sourcesOf stamps the
-    index of the query whose list carried the row, and the 1-based rank it came back at."""
+    """One entry of Disposition.sources for an unscoped recall: query index and 1-based rank."""
     return {"query": query, "rank": rank}
 
 
 def scoped(rank):
-    """One entry for the two-hop-scoped recall. `query` is 0 by construction -- sourcesOf hardcodes
-    it, because retrieve.go issues the scoped recall with queries[0] however many queries there are.
-    A fixture that varied it would be describing a record the loop cannot write."""
+    """One entry for the two-hop-scoped recall; `query` is always 0."""
     return {"query": 0, "scoped": True, "rank": rank}
 
 
 def globally(rank):
     """One entry of Disposition.sources as the one-request recall writes it for the global list:
-    only the position. The absence of a `query` key is what separates this shape from every earlier
-    one."""
+    only the rank, no `query` key."""
     return {"rank": rank}
 
 
@@ -201,23 +127,20 @@ def within_scope(rank):
 
 
 def earlier_shape_record(**kwargs):
-    """A record written when a scoped recall ran beside the unscoped one: its one candidate carries
-    a scoped source, which is how the renderer knows to describe the earlier mechanism."""
+    """A record whose one candidate carries a scoped source, the earlier two-recall shape."""
     return record(candidates=[candidate(1, 101, [unscoped(1), scoped(2)])], **kwargs)
 
 
 def row_for(out, node_id):
-    """The one rendered table line for a node id, so a per-row assertion cannot be satisfied by some
-    other row's text elsewhere in the trace."""
+    """The one rendered table line for a node id."""
     matches = [line for line in out.splitlines() if f"#{node_id}" in line]
     assert len(matches) == 1, f"expected exactly one line for #{node_id}, got {len(matches)}"
     return matches[0]
 
 
 class ClassifyRoundTests(unittest.TestCase):
-    """classify_round is the whole fix for C1: one function, one dispatch on the exact `error`
-    string, and everything not equal to the two known literals -- including empty -- has a
-    well-defined answer rather than falling through to a default that assumes a dispatch happened."""
+    """classify_round dispatches on the exact `error` string, and every other value, empty included,
+    has a defined answer."""
 
     def test_empty_error_is_dispatched(self):
         self.assertEqual(step_trace.classify_round({"error": "", "results": []}), step_trace.ROUND_DISPATCHED)
@@ -237,8 +160,7 @@ class ClassifyRoundTests(unittest.TestCase):
         )
 
     def test_recall_error_message_is_unrecognised(self):
-        """The exact defect: a ToolError string (wire.go's own wording) is neither known literal
-        and must resolve to ROUND_UNRECOGNISED, not fall through to "must be a real dispatch"."""
+        """A ToolError string is neither known literal and resolves to ROUND_UNRECOGNISED."""
         self.assertEqual(
             step_trace.classify_round({"error": "tool arguments could not be parsed: unexpected EOF"}),
             step_trace.ROUND_UNRECOGNISED,
@@ -251,17 +173,14 @@ class ClassifyRoundTests(unittest.TestCase):
         )
 
     def test_unrecognised_future_error_string_is_unrecognised(self):
-        """If turn.go's literals are ever renamed, an error string this script has never seen must
-        resolve to the arm that claims nothing rather than being silently treated as a successful
-        round -- the failure mode the first review of this file named."""
+        """An error string this script has never seen resolves to the arm that claims nothing."""
         self.assertEqual(
             step_trace.classify_round({"error": "some future error nobody has written yet"}),
             step_trace.ROUND_UNRECOGNISED,
         )
 
     def test_a_loop_refusal_sentence_is_refused_and_not_unrecognised(self):
-        """The reserved-call sentence arrives on a recall round and must not be read as a cause
-        this script cannot name: it is one it can, and the sentence is what gets printed."""
+        """The reserved-call sentence on a recall round is a refusal this script can name."""
         self.assertEqual(
             step_trace.classify_round({"query": "q", "error": step_trace.REFUSAL_RESERVED_CALL}),
             step_trace.ROUND_REFUSED,
@@ -275,10 +194,8 @@ class ClassifyRoundTests(unittest.TestCase):
 
 
 class LoopRefusalTests(unittest.TestCase):
-    """loop_refusal recognises every sentence turn.go authors for a round it declined, including the
-    one that is a format string, and nothing else. The too-large refusal is the discriminating case:
-    matched on its stable middle rather than on the whole sentence, because the byte counts in it
-    vary per round -- an exact-match implementation passes every other case in this class."""
+    """loop_refusal recognises every refusal sentence the loop authors and nothing else; the too-large
+    refusal is matched on its stable middle."""
 
     def test_every_fixed_sentence_is_recognised(self):
         for sentence in step_trace.LOOP_REFUSALS:
@@ -297,9 +214,7 @@ class LoopRefusalTests(unittest.TestCase):
 
 
 class UnrecognisedToolRoundTests(unittest.TestCase):
-    """The arm this whole shape exists for: a `tool` the script has never heard of must render as
-    unrecognised, not through the renderer that happens to be last. The fixture uses a tool name the
-    loop does not have, because the falsifier for "the fix was a third branch" is a FOURTH tool."""
+    """A `tool` the loop does not have renders as unrecognised, not through another tool's renderer."""
 
     def test_an_unknown_tool_is_named_and_nothing_is_narrated(self):
         rec = record(
@@ -323,14 +238,7 @@ class UnrecognisedToolRoundTests(unittest.TestCase):
         self.assertNotIn("STEP 5  tool call", out)
 
     def test_an_empty_tool_name_is_present_and_unrecognised_not_absent_and_a_recall(self):
-        """The seam a `get(k) or default` leaves, and the one input that still printed the
-        fabricated whole-graph recall after the dispatch was made exhaustive on tool NAMES.
-        `ToolCallRecord.Tool`
-        carries no `omitempty`, so every round serialises the key and "" is a legal value of it --
-        present, naming no tool. The falsifier for "the fall-through is closed" is the case one
-        branch past the ones the fix added, and for `or` that case is the empty string, not an
-        unknown name.
-        """
+        """An empty `tool` is present and unrecognised, never an absent key read as a recall."""
         rec = record(
             model_calls=2,
             tool_calls=[{"tool": "", "nodeId": 42, "error": "", "results": []}],
@@ -343,9 +251,7 @@ class UnrecognisedToolRoundTests(unittest.TestCase):
         self.assertNotIn("STEP 5  tool call", out)
 
     def test_an_absent_tool_key_is_still_read_as_a_recall(self):
-        """The other half of the same seam, which must NOT move: a record older than the `tool`
-        field carries no key at all and every round in one was a recall. A fix that routed absence
-        to the unrecognised arm would print a shrug over the whole pre-field archive."""
+        """A round with no `tool` key is still read as a recall."""
         self.assertEqual(step_trace.round_tool({"query": "q"}), step_trace.TOOL_RECALL)
         self.assertEqual(step_trace.round_tool({"tool": ""}), "")
 
@@ -362,10 +268,8 @@ class UnrecognisedToolRoundTests(unittest.TestCase):
 
 
 class MalformedToolRequestUncappedTests(unittest.TestCase):
-    """A non-final round whose tool call was malformed, on round 1 of 2. The round gets no
-    fabricated tool-call step and no fabricated query -- and, since the loop now authors several
-    refusals that are NOT malformed and are not all raised before the graph, no claim about whether
-    the graph was reached either."""
+    """A malformed non-final round gets no fabricated tool-call step, no fabricated query and no claim
+    about whether the graph was reached."""
 
     def test_no_tool_call_step_is_fabricated(self):
         rec = record(
@@ -381,8 +285,7 @@ class MalformedToolRequestUncappedTests(unittest.TestCase):
         self.assertIn("the record carries no query for the round", out)
 
     def test_it_no_longer_claims_the_graph_was_never_reached(self):
-        """The retired claim, pinned as retired. Its falsifier is a refused round whose fetch
-        demonstrably happened: turn.go raises errNoSuchNode only after Graph.Node has returned."""
+        """No line claims a refused round never reached the graph."""
         rec = record(
             model_calls=2,
             tool_calls=[{"error": "tool arguments had an empty query"}],
@@ -400,10 +303,8 @@ class MalformedToolRequestUncappedTests(unittest.TestCase):
 
 
 class MalformedToolRequestCappedTests(unittest.TestCase):
-    """The final call both wanted a tool and carried a cause this script cannot name, with
-    capReached true. The old renderer printed a note about turn.go choosing the malformed reason
-    over the cap reason; the cause that note was written against was deleted from turn.go, so the
-    note is gone and the flag is printed as the record spells it."""
+    """A final call with an unnameable cause and capReached true prints the flag as the record spells
+    it and no note about the cap."""
 
     def test_still_no_fabricated_dispatch_and_no_invented_cap_story(self):
         rec = record(
@@ -420,9 +321,7 @@ class MalformedToolRequestCappedTests(unittest.TestCase):
 
 
 class ReservedCallRoundTests(unittest.TestCase):
-    """The reserved-call refusal is cross-tool: turn.go stamps the same sentence onto whichever tool
-    the model asked for. Each fixture names a different tool so that a fix applied inside any one
-    tool's renderer, rather than ahead of the dispatch, fails here."""
+    """The reserved-call refusal is recognised on every tool's round."""
 
     def test_a_reserved_read_prints_the_loops_sentence(self):
         rec = record(
@@ -467,8 +366,7 @@ class ReservedCallRoundTests(unittest.TestCase):
 
 
 class ReadRoundRenderingTests(unittest.TestCase):
-    """An addressed read is a Graph.Node fetch by id. Before this arm existed a served read fell
-    through to the recall renderer and printed a whole-graph recall the run never issued."""
+    """An addressed read renders as a fetch by id, never as a recall."""
 
     def test_a_served_read_names_the_id_and_no_recall(self):
         rec = record(
@@ -488,10 +386,7 @@ class ReadRoundRenderingTests(unittest.TestCase):
         self.assertNotIn("query=None", out)
 
     def test_a_served_read_with_no_id_is_unrecognised_rather_than_a_fetch_of_None(self):
-        """The same rule `round_wanted` keeps, kept two lines further down: a field the record does
-        not carry is said to be missing, never spelled `None`. This round used to print
-        `read_node(id=None) -- one part fetched by the id the model named` directly under a line
-        correctly saying the record carried no id."""
+        """A served read with no id says the id is missing and never prints `read_node(id=None)`."""
         rec = record(
             model_calls=2,
             tool_calls=[{"tool": "readNode", "error": "", "results": []}],
@@ -520,9 +415,7 @@ class ReadRoundRenderingTests(unittest.TestCase):
 
 
 class NoteRoundRenderingTests(unittest.TestCase):
-    """A note round files one text of the model's own as a node. It is not a retrieval: before this
-    arm existed it reached the unrecognised arm, and the nearest renderer to it is the recall one,
-    which would have printed a whole-graph search the run never issued."""
+    """A note round renders as a note, neither as a retrieval nor as unrecognised."""
 
     NOTE = {
         "tool": "note",
@@ -592,8 +485,7 @@ class NoteRoundRenderingTests(unittest.TestCase):
 
 
 class CleanCapReachedTests(unittest.TestCase):
-    """The one shape that legitimately IS a clean cap: error is exactly 'call cap reached' and the
-    query survives (ToolError was empty on this round, per turn.go's exchange construction)."""
+    """error exactly 'call cap reached' with the query intact renders as an archive-shape cap."""
 
     def test_cap_reached_with_real_query_and_no_tool_call_step(self):
         rec = record(
@@ -609,8 +501,7 @@ class CleanCapReachedTests(unittest.TestCase):
 
 
 class DispatchedRoundStillRendersTests(unittest.TestCase):
-    """Regression guard: a genuinely dispatched round (error == "") must still get its tool-call
-    step with the real candidate table -- the C1 fix must not swallow the happy path."""
+    """A dispatched round (error == "") still gets its tool-call step with the candidate table."""
 
     def test_real_dispatch_gets_a_tool_call_step(self):
         rec = record(
@@ -627,8 +518,8 @@ class DispatchedRoundStillRendersTests(unittest.TestCase):
 
 
 class ShutoutOversizedAnchorTests(unittest.TestCase):
-    """C2: an anchor bigger than the whole budget floors the remaining candidate budget to zero --
-    it must NOT be described as 'anchor exempt', and every candidate should read as unadmittable."""
+    """An anchor bigger than the whole budget floors the remaining budget to zero, is never called
+    exempt, and every candidate reads as unadmittable."""
 
     def test_remaining_budget_floors_to_zero_and_shutout_fires(self):
         rec = record(
@@ -644,14 +535,11 @@ class ShutoutOversizedAnchorTests(unittest.TestCase):
         self.assertIn("CHARGED", out)
         self.assertIn("leaving 0 B for every candidate", out)
         self.assertIn("SHUTOUT", out)
-        # Both cut candidates are unadmittable against a 0-byte remaining budget.
         self.assertEqual(out.count("UNADMITTABLE"), 2)
 
 
 class UnadmittableUsesRemainingBudgetTests(unittest.TestCase):
-    """C3, the sharp regression: a candidate that fits the raw 60,000-byte constant but not the
-    anchor-adjusted remainder must still be flagged UNADMITTABLE. Anchor is 59,500 B, leaving only
-    500 B; a 5,000-byte cut candidate is well under the raw budget but can never be admitted here."""
+    """A candidate under the raw budget but over the anchor-adjusted remainder is UNADMITTABLE."""
 
     def test_candidate_under_full_budget_but_over_remaining_is_flagged(self):
         rec = record(
@@ -667,10 +555,7 @@ class UnadmittableUsesRemainingBudgetTests(unittest.TestCase):
 
 
 class MissingLimitsDoesNotFabricateNumbersTests(unittest.TestCase):
-    """Reviewer note: with `limits` absent, the old anchor/assemble lines used `or 0` and printed a
-    concrete, fabricated number ("consumes 4,000 B of the 0 B budget") for a field the record simply
-    did not carry. Unreachable from the binary today (Limits is a value struct, always present), but
-    the record is an external boundary this script should not assume never changes shape."""
+    """With `limits` absent the anchor and assemble lines print no fabricated number."""
 
     def test_anchor_note_admits_it_cannot_compute_the_charge(self):
         rec = record(
@@ -685,10 +570,7 @@ class MissingLimitsDoesNotFabricateNumbersTests(unittest.TestCase):
 
 
 class ModelCallsZeroWithToolCallsTests(unittest.TestCase):
-    """Reviewer note: a modelCalls=0 record carrying a toolCalls entry would silently iterate zero
-    times and drop that round from the trace with no mention at all -- the one silent drop in the
-    file. Unreachable from the loop's own control flow (every round is dispatched from inside the
-    model-call loop), but flagged explicitly rather than swallowed if it ever occurs."""
+    """A modelCalls=0 record carrying a toolCalls entry is flagged rather than silently dropped."""
 
     def test_inconsistency_is_reported_not_swallowed(self):
         rec = record(model_calls=0, tool_calls=[{"query": "q", "results": []}], usage=[])
@@ -697,8 +579,7 @@ class ModelCallsZeroWithToolCallsTests(unittest.TestCase):
 
 
 class RenderTraceUsesRecordFieldsTests(unittest.TestCase):
-    """W4: the header must come from the record's own input/subject, not from whatever argv passed
-    to the run that produced it -- there is no argv in this test at all, only the record."""
+    """The header comes from the record's own input and subject."""
 
     def test_task_text_and_subject_come_from_the_record(self):
         rec = record(input_text="THIS EXACT TEXT CAME FROM THE RECORD", subject=555)
@@ -708,8 +589,7 @@ class RenderTraceUsesRecordFieldsTests(unittest.TestCase):
 
 
 class AnnounceWrittenTests(unittest.TestCase):
-    """W5: the written node id (or its absence) must be printable from the record alone, so the
-    caller can print it before doing anything that might fail."""
+    """The written node id, or its absence, is printable from the record alone."""
 
     def test_prints_node_id_when_stored(self):
         rec = record(written={"state": "stored", "nodeId": 999})
@@ -725,21 +605,7 @@ class AnnounceWrittenTests(unittest.TestCase):
 
 
 class ScopeReserveLineTests(unittest.TestCase):
-    """STEP 2's rank note, tested by reading the printed output for the same reason the sampling
-    classes are: it is prose this script PRINTS about a mechanism in another language, and it went
-    false once already by claiming the reserved tail slots are FILLED FROM the scoped recall.
-
-    retrieve.go's `fuse` runs three passes, not two -- fill to `limit - reserve` from the fused list,
-    take up to `reserve` unseen rows from the scoped list, then fill whatever the scope left over
-    from the fused list AGAIN. These tests pin the corrected mechanism.
-
-    It then went false a SECOND way, and this is the round that fixed it. The line used to close by
-    refusing to say whether a tail row was a neighbourhood hit, on the stated ground that no
-    candidate records which recall returned it. Two commits after that sentence shipped,
-    Disposition.Sources landed and recorded exactly that -- so the refusal became the false claim,
-    and nothing could have caught it: the review that passed this file predated the field, and the
-    change that added the field never opened scripts/. SourceColumnTests and AttributionNoteTests
-    below pin what replaced it; the surviving test here pins that the decline itself is gone."""
+    """STEP 2's rank note for the earlier fused shape, read from the printed output."""
 
     def test_reserved_slots_are_not_claimed_to_come_from_the_scoped_recall(self):
         out = render(earlier_shape_record())
@@ -749,32 +615,26 @@ class ScopeReserveLineTests(unittest.TestCase):
         self.assertNotIn("reserved for and backfilled from", out)
 
     def test_the_decline_the_record_no_longer_justifies_is_gone(self):
-        """Every phrase asserted absent here was printed on every trace this script produced, and
-        every one of them is now contradicted by Disposition.Sources."""
+        """The note no longer declines to say which recall returned a row."""
         out = render(earlier_shape_record())
         self.assertNotIn("no candidate records which recall returned it", out)
         self.assertNotIn("may be a neighbourhood hit or a similarity continuation", out)
         self.assertNotIn("this trace will not guess which", out)
 
     def test_the_fused_order_is_the_unscoped_order_minus_the_anchor(self):
-        """The other thing that changed under this file: fuse seeds its seen-set with the anchor id,
-        so the head rows are the unscoped recall's order with the subject removed. "verbatim" was
-        accurate before the anchor was excluded from its own candidate set and overclaims after."""
+        """The head rows are described as the unscoped order minus the anchor."""
         out = render(earlier_shape_record())
         self.assertIn("minus the anchor, which fuse excludes from its own candidate set", out)
         self.assertNotIn("plain-similarity order, verbatim", out)
 
     def test_split_point_is_computed_from_the_record_not_hardcoded(self):
-        """The reserve is 3 whatever the limit is, so the boundary moves with limits.candidateLimit.
-        A trace that printed 1-17 / 18-20 against a record whose limit was 10 would be describing a
-        different run than the table underneath it."""
+        """The reserved-range boundary is computed from limits.candidateLimit."""
         out = render(earlier_shape_record(limits=dict(LIMITS, candidateLimit=10)))
         self.assertIn("rows 1-7 below", out)
         self.assertIn("The last 3 slots (8-10)", out)
 
     def test_absent_candidate_limit_computes_nothing_and_claims_nothing(self):
-        """With no limits.candidateLimit there is no boundary to name. The fallback must not fall
-        back to the old claim about where the tail rows came from either."""
+        """With no limits.candidateLimit no boundary is named and no tail origin is claimed."""
         out = render(earlier_shape_record(limits={}))
         self.assertIn("the fused/scoped split point cannot be computed", out)
         self.assertNotIn("RESERVED FOR", out)
@@ -782,17 +642,12 @@ class ScopeReserveLineTests(unittest.TestCase):
 
 
 class SourceColumnTests(unittest.TestCase):
-    """The src column: which recall returned each row, and at what rank, off Disposition.sources.
+    """The src column: which recall returned each row, and at what rank.
 
-    Fixtures chosen to discriminate, not merely to exercise (the rule this suite's docstring states).
-    The four rows are the four cases that a wrong-but-plausible renderer would collapse: a head row
-    with one unscoped source, a head row returned by BOTH recalls, a reserved-slot row the scoped
-    recall did return, and a reserved-slot row it did not. A renderer that printed only sources[0]
-    passes on three of them and fails on the second; one that ignored `scoped` fails on the third;
-    one that fired the reserved-slot callout on rank alone fails on the first; one that fired it on
-    an unscoped source alone fails on the first as well; one that fired it on any reserved row fails
-    on the third. The two ranks inside one row's pair differ (unscoped r4, scoped r2) so that a
-    renderer reusing one source's rank for the other cannot pass either."""
+    The four rows are a head row with one unscoped source, a head row returned by both recalls, a
+    reserved-slot row the scoped recall returned, and one it did not; the two ranks inside one row's
+    pair differ.
+    """
 
     def rows(self):
         return [
@@ -821,16 +676,14 @@ class SourceColumnTests(unittest.TestCase):
         self.assertIn("rank 19 is inside the range held for the scoped recall", out)
 
     def test_a_scoped_source_above_the_reserve_is_not_read_as_the_reserve_placing_it(self):
-        """Sources is per-recall, not per-pass: rank 4 carries a scoped source because the scoped
-        recall returned that node, and the unscoped order reached it first regardless."""
+        """A scoped source above the reserve is not read as the reserve placing the row."""
         out = self.render_rows()
         self.assertNotIn("rank 4 is inside", out)
         self.assertNotIn("rank 1 is inside", out)
         self.assertNotIn("rank 18 is inside", out)
 
     def test_the_callout_boundary_moves_with_the_records_own_candidate_limit(self):
-        """Same two rows, two limits. At limit 20 the reserve starts at 18 and neither row is in it;
-        at limit 10 it starts at 8 and the second row is. A hardcoded boundary cannot do both."""
+        """Same two rows at limit 20 and limit 10: the callout boundary moves with the limit."""
         rows = [candidate(7, 107, [unscoped(7)]), candidate(8, 108, [unscoped(8)])]
         wide = render(record(candidates=rows, block="x" * 900))
         self.assertNotIn("RESERVED SLOT", wide)
@@ -839,18 +692,14 @@ class SourceColumnTests(unittest.TestCase):
         self.assertIn("rank 8 is inside the range held for the scoped recall", narrow)
 
     def test_a_row_with_no_sources_is_silence_not_an_unscoped_row(self):
-        """The sharp one: a reserved-slot row whose sources key is absent must NOT be called out as
-        a row the scoped recall missed. Treating absence as "unscoped only" is the exact way this
-        file would invent an attribution again, and rank 19 here is where it would surface."""
+        """A reserved-slot row with no sources key is not called out as missed by the scoped recall."""
         out = render(record(candidates=[candidate(19, 119)], block="x" * 900))
         self.assertIn("src not recorded", row_for(out, 119))
         self.assertNotIn("RESERVED SLOT", out)
 
 
 class SourceQueryIndexTests(unittest.TestCase):
-    """The query index is printed only where it separates rows. sourcesOf stamps the scoped source
-    with Query 0 always, and a turn issues exactly one query, so on every record the loop can write
-    the index is the same constant on every source -- printed, it would read as a distinction."""
+    """The query index is printed only where it separates rows."""
 
     def test_a_single_query_record_does_not_print_the_constant(self):
         out = render(record(candidates=[candidate(1, 101, [unscoped(1), scoped(2)])], block="x" * 900))
@@ -858,9 +707,7 @@ class SourceQueryIndexTests(unittest.TestCase):
         self.assertNotIn("unscoped q", out)
 
     def test_several_queries_index_the_unscoped_sources_but_not_the_scoped_one(self):
-        """A shape turn.go cannot produce and the record could still carry. Here the index does
-        separate the two rows, so it is printed -- for the unscoped sources only, since the scoped
-        source's 0 is retrieve.go's constant rather than a query this row came back under."""
+        """With several queries the unscoped sources carry their index and the scoped source does not."""
         out = render(record(
             queries=["first", "second"],
             candidates=[
@@ -871,20 +718,11 @@ class SourceQueryIndexTests(unittest.TestCase):
         ))
         self.assertIn("src unscoped q0 r1", row_for(out, 101))
         self.assertIn("src unscoped q1 r3, scoped r4", row_for(out, 102))
-        # Spelled against this row's own scoped rank: "scoped q0" alone is a substring of the
-        # perfectly correct "unscoped q0 r1" one row up, so it cannot be asserted absent globally.
         self.assertNotIn("scoped q0 r4", row_for(out, 102))
 
 
 class AttributionNoteTests(unittest.TestCase):
-    """STEP 2's sentence introducing the src column, which is prose this script PRINTS about a field
-    in another language -- so it is tested by reading the printed output, like the sampling lines.
-
-    Three record states, and the fixtures separate all three: every row attributed, no row
-    attributed (a record older than the field), and some rows attributed (a shape the loop cannot
-    write, but the record is an external boundary). A note computed with any() prints the first
-    sentence for the mixed record; one computed with all() prints the second; only counting both
-    ends passes all three."""
+    """STEP 2's sentence introducing the src column, for every row attributed, none, and some."""
 
     def test_every_row_attributed_says_so_and_still_declines_the_pass_question(self):
         out = render(record(candidates=[candidate(1, 101, [unscoped(1)])], block="x" * 900))
@@ -908,18 +746,14 @@ class AttributionNoteTests(unittest.TestCase):
         self.assertNotIn("No row below carries Disposition.sources", out)
 
     def test_an_empty_candidate_set_introduces_no_column(self):
-        """There are no rows to read, so a sentence about how to read them is noise -- and a note
-        that fired here would describe an empty table as unattributed."""
+        """An empty candidate set gets no src-column note."""
         out = render(record())
         self.assertNotIn("Disposition.sources", out)
         self.assertNotIn("src column", out)
 
 
 class SupplementaryRoundSourcesTests(unittest.TestCase):
-    """A supplementary round carries no sources at all: dispatchRecall hands one unscoped
-    Graph.Recall straight to admit, and only Retrieve attributes. The absence is the round's
-    construction, so these rows get no src field and the trace says why -- rendering them as
-    "not recorded" would report the loop's design as a gap in the record."""
+    """A supplementary round's rows get no src field and the trace says why, never "not recorded"."""
 
     def dispatched(self, results):
         return record(model_calls=2, candidates=[], block="x" * 900,
@@ -938,8 +772,7 @@ class SupplementaryRoundSourcesTests(unittest.TestCase):
 
 
 class CallInputLineTests(unittest.TestCase):
-    """The per-call input line is prose this script PRINTS about what a call sent, so it is pinned by
-    reading the printed output: no call replays tool rounds, and only the first call's block is the
+    """The per-call input line: no call replays tool rounds, and only the first call's block is the
     recorded Block."""
 
     def two_calls(self):
@@ -960,10 +793,8 @@ class CallInputLineTests(unittest.TestCase):
 
 
 class RoundAddedBytesTests(unittest.TestCase):
-    """A round that re-returns a row the working memory already holds is charged nothing for it, so
-    the trace states the bytes the round ADDED and how many rows it already held -- the two figures
-    the Go summary prints for the same round -- and no longer calls the round's limit the
-    supplementary budget."""
+    """A round reports the bytes it added and the rows it already held, and its limit is not called
+    the supplementary budget."""
 
     def held_round(self, **extra):
         rows = [dict(candidate(1, 11, size=8000), held=True), candidate(2, 52, size=2000)]
@@ -999,9 +830,7 @@ class RoundAddedBytesTests(unittest.TestCase):
 
 
 class SamplingLineTests(unittest.TestCase):
-    """The SAMPLING line is prose this script PRINTS, so it is tested by reading the printed output
-    -- the whole reason this round exists is that a printed paragraph about sampling went false while
-    nothing asserted a word of it. Each case pins one record shape and the claim it may make."""
+    """The SAMPLING line, one record shape per case, read from the printed output."""
 
     def test_temperature_zero_prints_its_scope_and_claims_no_repeatability(self):
         out = render(record())
@@ -1021,16 +850,13 @@ class SamplingLineTests(unittest.TestCase):
         self.assertIn("SAMPLING: temperature not sent, top_p 0.5.", out)
 
     def test_empty_sampling_object_says_nothing_was_sent_and_invents_no_value(self):
-        """`sampling: {}` is a run made with neither parameter on the wire. Rendering that as
-        "temperature 0" would report a number the endpoint was never asked for."""
+        """`sampling: {}` says neither parameter was sent and prints no value."""
         out = render(record(sampling={}))
         self.assertIn("SAMPLING: nothing sent", out)
         self.assertNotIn("temperature 0", out)
 
     def test_record_without_the_field_neither_crashes_nor_fabricates(self):
-        """A record written before the run record carried `sampling` at all. It must render (the
-        trace still completes to its RESULT line) and must say the value is unavailable rather than
-        printing the default the current binary would have used."""
+        """A record without `sampling` renders to its RESULT line and says the value is unavailable."""
         out = render(record(sampling=None))
         self.assertIn("no sampling object at all", out)
         self.assertIn("does not invent it", out)
@@ -1039,15 +865,8 @@ class SamplingLineTests(unittest.TestCase):
 
 
 class SamplingNumberFormatTests(unittest.TestCase):
-    """The SAMPLING line quotes numbers, so the quoting itself needs a test that reads the printed
-    output -- with values where a plausible formatter and an exact one disagree.
-
-    `f"{value:g}"` rounds to six significant figures. Every value in the other classes (0, 0.7, 0.91,
-    0.5) is unchanged by that rounding, so it renders identically under both and no assertion
-    anywhere in this file could tell them apart. These two values can: 0.123456789 rounds to
-    0.123457, and 1234567.0 becomes 1.23457e+06. Numbers that were never sent, printed by the line
-    whose claim is what was sent -- and the MISMATCH guard cannot catch it, because it compares
-    floats and the floats are equal."""
+    """The SAMPLING line quotes numbers exactly, with values six-significant-figure rounding would
+    change."""
 
     def test_a_long_decimal_is_quoted_whole_not_rounded_to_six_figures(self):
         out = render(record(sampling={"temperature": 0.123456789}))
@@ -1055,45 +874,31 @@ class SamplingNumberFormatTests(unittest.TestCase):
         self.assertNotIn("0.123457,", out)
 
     def test_a_large_value_is_not_reformatted_into_scientific_notation(self):
-        """1234567, not 1234567.0: Go marshals float64(1234567) as the JSON number `1234567`, which
-        decodes to a Python int, so the float spelling is a record shape the binary cannot write. The
-        int discriminates just as sharply -- `:g` reformats it to 1.23457e+06 all the same, and
-        repr(float(value)) would print 1234567.0 -- while also being a record that can exist."""
+        """The integer 1234567 prints as 1234567, not 1.23457e+06 or 1234567.0."""
         out = render(record(sampling={"temperature": 1234567}))
         self.assertIn("temperature 1234567,", out)
         self.assertNotIn("1.23457e+06", out)
         self.assertNotIn("1234567.0", out)
 
     def test_an_integer_zero_keeps_the_spelling_the_record_carries(self):
-        """The binary marshals a temperature of 0 as the JSON number `0`, which decodes to a Python
-        int. Converting to float before rendering would print 0.0 -- a spelling the record does not
-        contain, in a line that exists to quote the record."""
+        """An integer 0 prints as 0, not 0.0."""
         out = render(record(sampling={"temperature": 0}))
         self.assertIn("SAMPLING: temperature 0,", out)
         self.assertNotIn("temperature 0.0", out)
 
     def test_a_non_numeric_value_is_not_presented_as_a_number(self):
-        """The discriminator between repr and str, and the only one there is: in Python 3
-        `str(x) == repr(x)` for every numeric value, so no number in this class can tell an f-string
-        cleanup (`f"{value}"`) apart from the shipped `repr(value)` -- and that cleanup is the single
-        most likely accidental regression here. A non-numeric value separates them: repr shows a
-        string AS a string, temperature '0.7' with quotes, where str prints temperature 0.7 and
-        claims a number was sent that was not. Unreachable from today's *float64 field; pinned
-        because it is the only assertion in this file that can see the difference."""
+        """A string value prints quoted, so it never reads as a number that was sent."""
         out = render(record(sampling={"temperature": "0.7"}))
         self.assertIn("temperature '0.7',", out)
 
     def test_a_float_that_cannot_be_written_exactly_is_printed_honestly(self):
-        """0.1 + 0.2 is 0.30000000000000004 and that is what was sent. The ugly spelling is the true
-        one; a renderer that tidied it to 0.3 would be reporting a request nobody made."""
+        """0.1 + 0.2 prints as 0.30000000000000004."""
         out = render(record(sampling={"temperature": 0.1 + 0.2}))
         self.assertIn("temperature 0.30000000000000004,", out)
 
 
 class SamplingFlagTests(unittest.TestCase):
-    """--temperature is now sent, so the trace may report it -- but only beside the record's own
-    account, never instead of it. A disagreement between the two is the interesting case: it means
-    the request did not arrive, which is exactly the failure this round was called in to end."""
+    """--temperature is reported beside the record's own account, never instead of it."""
 
     def test_flag_is_reported_beside_a_record_that_agrees_with_it(self):
         out = render(record(sampling={"temperature": 0.7}), temperature=0.7)
@@ -1108,27 +913,19 @@ class SamplingFlagTests(unittest.TestCase):
         self.assertIn("trust the record, not the flag", out)
 
     def test_older_record_reports_the_flag_but_diagnoses_no_mismatch(self):
-        """A record that predates the field cannot disagree with the flag -- it can only fail to
-        say. MISMATCH diagnoses "the request did not reach the client", which here would be a wrong
-        diagnosis of a record that is merely silent, so the flag is reported and nothing is called."""
+        """A record without `sampling` reports the flag and diagnoses no MISMATCH."""
         out = render(record(sampling=None), temperature=0.7)
         self.assertIn("no sampling object at all", out)
         self.assertIn("--temperature 0.7 was passed to this script", out)
         self.assertNotIn("MISMATCH", out)
 
     def test_sampling_object_missing_the_temperature_key_is_a_real_mismatch(self):
-        """The narrower case that must still fire: the record DOES report what was sent, and what it
-        reports is that no temperature went on the wire -- so a flag that asked for one did not
-        arrive. Guarding the whole comparison on the object's presence must not lose this."""
+        """A sampling object without a temperature key, with the flag set, is a MISMATCH."""
         out = render(record(sampling={"topP": 0.9}), temperature=0.7)
         self.assertIn("MISMATCH", out)
 
     def test_an_empty_sampling_object_with_a_flag_is_still_a_mismatch(self):
-        """The fixture that discriminates `is not None` from truthiness, and the only one that can:
-        `{}` is a sampling object that affirmatively reports nothing was sent, so a flag that asked
-        for a temperature did not arrive and MISMATCH must fire. Every other record here is either
-        None or truthy, so `if sampling and ...` renders identically for all of them and no other
-        assertion in this file could tell the shipped guard from that mutation."""
+        """An empty sampling object with the flag set is a MISMATCH."""
         out = render(record(sampling={}), temperature=0.7)
         self.assertIn("SAMPLING: nothing sent", out)
         self.assertIn("MISMATCH", out)
@@ -1138,21 +935,18 @@ class SamplingFlagTests(unittest.TestCase):
 
 
 class ApplyTemperatureTests(unittest.TestCase):
-    """The other half of the round: the flag has to actually reach the binary, which reads the
-    environment and nothing else. These run over a plain dict -- no child process, no server."""
+    """apply_temperature over a plain dict."""
 
     def test_no_flag_leaves_the_environment_untouched(self):
         self.assertEqual(step_trace.apply_temperature({"PROCESSOR_MODEL_ID": "m"}, None), {"PROCESSOR_MODEL_ID": "m"})
 
     def test_no_flag_keeps_an_inherited_value(self):
-        """child_env starts from os.environ.copy(), so an exported value already reaches the child.
-        The flag's absence must not overwrite it with this script's own idea of a default."""
+        """Without the flag an inherited value is kept."""
         env = step_trace.apply_temperature({"PROCESSOR_MODEL_TEMPERATURE": "0.9"}, None)
         self.assertEqual(env["PROCESSOR_MODEL_TEMPERATURE"], "0.9")
 
     def test_flag_sets_the_variable_the_binary_actually_reads(self):
-        """The literal name is asserted here, not step_trace's constant: the constant matching itself
-        proves nothing, and this string is the entire contract with internal/boot."""
+        """The flag sets PROCESSOR_MODEL_TEMPERATURE, asserted by its literal name."""
         env = step_trace.apply_temperature({}, 0.7)
         self.assertEqual(env["PROCESSOR_MODEL_TEMPERATURE"], "0.7")
 
@@ -1162,8 +956,7 @@ class ApplyTemperatureTests(unittest.TestCase):
 
 
 class RoundToolTests(unittest.TestCase):
-    """`tool` is what separates a write round from a recall round; a record older than the field
-    carries none, and every round in such a record was a recall."""
+    """round_tool: a present `tool` as it stands, an absent one as a recall."""
 
     def test_a_missing_tool_key_reads_as_recall(self):
         self.assertEqual(step_trace.round_tool({"query": "q"}), step_trace.TOOL_RECALL)
@@ -1174,8 +967,7 @@ class RoundToolTests(unittest.TestCase):
 
 
 class ClassifyWriteRoundTests(unittest.TestCase):
-    """Six shapes, separated by the exact `error` string, because they answer "did a file appear?"
-    differently and a reader cannot tell them apart from the result count."""
+    """classify_write_round's six shapes, separated by the exact `error` string."""
 
     def test_empty_error_is_accepted(self):
         self.assertEqual(step_trace.classify_write_round({"error": ""}), step_trace.WRITE_ACCEPTED)
@@ -1212,9 +1004,7 @@ class ClassifyWriteRoundTests(unittest.TestCase):
 
 
 class WriteRoundRenderingTests(unittest.TestCase):
-    """The defect this replaces: without the `tool` branch, a write round with an empty `error`
-    classifies as ROUND_DISPATCHED and prints "wants recall (query=None)" plus a recall step that
-    never happened -- C1 one tool along."""
+    """A write round renders as a write, never as a recall with query=None."""
 
     def accepted_record(self):
         return record(
@@ -1282,9 +1072,7 @@ class WriteRoundRenderingTests(unittest.TestCase):
         self.assertEqual(out.count("write_file(path="), 2)
 
     def test_an_accepted_write_with_no_path_never_claims_a_file_exists(self):
-        """The worst sentence the missing-field rule prevents. This round used to print
-        `ACCEPTED -- 0 B written to None inside the run's working directory. A FILE NOW EXISTS ON
-        DISK.` -- a claim about the filesystem, from a record naming no file."""
+        """An accepted write with no path never claims a file exists on disk."""
         rec = record(
             model_calls=2,
             tool_calls=[{"tool": "writeFile", "bytes": 0, "error": "", "results": []}],
@@ -1314,8 +1102,7 @@ class WriteRoundRenderingTests(unittest.TestCase):
 
 
 class WorkspaceLineTests(unittest.TestCase):
-    """Where the file is, named once, because the record carries no file content and a reader who
-    wants to check the claim has to go and look."""
+    """The run's working directory is named once."""
 
     def test_a_run_with_no_write_round_prints_no_workspace_section(self):
         self.assertNotIn("WORKSPACE", render(record()))
@@ -1333,8 +1120,7 @@ class WorkspaceLineTests(unittest.TestCase):
 
 
 class MixedRoundTests(unittest.TestCase):
-    """A recall round and a write round in one run must each be narrated as themselves; a renderer
-    that read the tool of the first round and applied it to both would pass every test above."""
+    """A recall round and a write round in one run are each narrated as themselves."""
 
     def test_each_round_is_narrated_as_its_own_tool(self):
         rec = record(
@@ -1353,9 +1139,8 @@ class MixedRoundTests(unittest.TestCase):
 def go_string_constants(*relative_paths):
     """Every `Ident = "literal"` declaration in the named Go files, as a name -> value map.
 
-    A deliberately narrow parser: it reads declarations only, grouped or a lone const, so a literal that appears as a log
-    argument or inside a call is not collected. That is what lets the archive-only assertions below
-    mean "no longer a constant" rather than "no longer anywhere in the file".
+    Reads declarations only, grouped or a lone const; a literal used as a call argument is not
+    collected.
     """
     pattern = re.compile(r'^\s*(?:const\s+)?(\w+)\s*=\s*"((?:[^"\\]|\\.)*)"', re.MULTILINE)
     found = {}
@@ -1380,11 +1165,9 @@ def go_prefixed_constants(prefix, package_dir):
     """Every `const` spec whose name starts with the prefix, over a Go package's non-test files, as
     a (name -> value, unreadable specs) pair.
 
-    It classifies rather than filters: a prefixed spec is either read into the map or named in the
-    unreadable list, so none leaves this scan silently, whether it carries a type annotation or not.
-    Its one limit against the `go/parser` walk it mirrors is that it reads text -- a `const (` block
-    nested in a raw string literal would be taken for real source, and a spec gofmt has not put on
-    one line reads as unreadable rather than as itself.
+    A prefixed spec is either read into the map or named in the unreadable list. It reads text, so a
+    `const (` block inside a raw string literal is taken for real source, and a spec gofmt has not put
+    on one line reads as unreadable.
     """
     block = re.compile(r"^const\s*\(\s*$(.*?)^\)\s*$", re.MULTILINE | re.DOTALL)
     single = re.compile(r"^const\s+(\S.*)$", re.MULTILINE)
@@ -1410,11 +1193,8 @@ def go_prefixed_constants(prefix, package_dir):
 
 
 class OneRequestRecallTests(unittest.TestCase):
-    """Records written since a turn asks the graph once globally and once inside the subject's
-    neighbourhood. They are told from the earlier shape by their sources LACKING `query`, and what
-    they must never print is the earlier shape's mechanism: a positional reserved tail or a fusion
-    step. Fixtures put a row at rank 19, where the earlier reserve began, so a renderer that still
-    keyed the callout on rank alone is caught here."""
+    """Records told from the earlier shape by sources lacking `query` never print a positional
+    reserved tail or a fusion step; a row sits at rank 19, where the earlier reserve began."""
 
     def rows(self):
         return [
@@ -1467,9 +1247,8 @@ class OneRequestRecallTests(unittest.TestCase):
 
 
 class SingleRecallTests(unittest.TestCase):
-    """Records filed by a turn that asks the graph once: sources carry only `rank`, and the limits
-    carry no `recallScopeReserve`. The earlier two-recall narration must not print for them, and a
-    scoped source or a reserve dial must still select the earlier narration."""
+    """Records from one recall print no two-recall narration; a scoped source or a reserve dial still
+    selects it."""
 
     def rows(self):
         return [
@@ -1519,16 +1298,8 @@ class SingleRecallTests(unittest.TestCase):
 
 
 class MirroredConstantTests(unittest.TestCase):
-    """The mirrors this script keeps of internal/loop's own vocabulary, pinned against the Go source
-    in this tree rather than against the memory of whoever last edited them.
-
-    This class exists because the mirrors were unpinned for six merges, and the seventh is what
-    nominated the whole change: a third tool arrived in the loop, this file kept two, and a served
-    read printed a whole-graph recall. A renamed literal, a deleted refusal or a new tool now reddens
-    here instead of reaching an operator as a confident sentence. It reads the repo, so it is the one
-    class in this suite that is not hermetic -- and a hermetic version of it would prove nothing,
-    which is the point.
-    """
+    """The mirrors this script keeps of internal/loop's vocabulary, pinned against the Go source in
+    this tree."""
 
     TURN = "internal/loop/turn.go"
     TYPES = "internal/loop/types.go"
@@ -1548,9 +1319,7 @@ class MirroredConstantTests(unittest.TestCase):
             self.assertEqual(mirrored, go[name], f"{name} has drifted from this script's mirror")
 
     def test_the_loop_declares_no_tool_this_script_cannot_narrate(self):
-        """A FOURTH tool reddens here the day it lands rather than the day a model reaches for it,
-        however it is named or typed: every prefixed constant is classified against the tools and
-        the named non-tools, so nothing is excluded by the shape of its name."""
+        """Every tool-prefixed constant in the loop is a tool this script narrates or a named non-tool."""
         declared, _ = go_prefixed_constants(self.TOOL_CONSTANT_PREFIX, self.LOOP_PACKAGE)
         tools = {
             name: value for name, value in declared.items() if name not in self.NON_TOOL_CONSTANTS
@@ -1565,8 +1334,7 @@ class MirroredConstantTests(unittest.TestCase):
         )
 
     def test_no_tool_prefixed_constant_is_declared_in_a_shape_this_guard_reads_past(self):
-        """The half classification cannot do for itself: a prefixed constant this text scan cannot
-        read is named here, rather than going missing from the set the test above compares."""
+        """No tool-prefixed constant is declared in a shape the scan cannot read."""
         _, unreadable = go_prefixed_constants(self.TOOL_CONSTANT_PREFIX, self.LOOP_PACKAGE)
         self.assertEqual(
             [],
@@ -1599,8 +1367,7 @@ class MirroredConstantTests(unittest.TestCase):
         self.assertIn(step_trace.REFUSAL_NODE_TOO_LARGE_MIDDLE, go["errNodeTooLargeFormat"])
 
     def test_the_archive_only_causes_are_no_longer_constants_in_the_loop(self):
-        """The falsifier for every ARCHIVE SHAPE line this script prints. If one of these comes back
-        as a constant the loop stamps on a round, the line is wrong and this reddens."""
+        """None of the archive-only causes is still a constant in the loop."""
         declared = set(go_string_constants(self.TURN, self.TYPES).values())
         for archived in (
             step_trace.ERR_CALL_CAP_REACHED,
@@ -1617,8 +1384,7 @@ class MirroredConstantTests(unittest.TestCase):
         self.assertNotIn(step_trace.CUT_SELF_PRODUCED, go_string_constants(self.ASSEMBLE).values())
 
     def test_the_write_rejection_prefix_is_built_from_the_loops_own_sentinel(self):
-        """The mirror this file's map calls the worst-behaved of them: a drifted prefix used to make
-        a refusal the loop actually recorded print as a tool call that never parsed."""
+        """WRITE_REJECTED_PREFIX matches the loop's own rejection sentinel."""
         text = (pathlib.Path(step_trace.REPO) / self.TURN).read_text(encoding="utf-8")
         sentinel = re.search(r'ErrWriteRejected\s*=\s*errors\.New\("([^"]*)"\)', text)
         self.assertIsNotNone(sentinel, "ErrWriteRejected is no longer declared where this mirror reads it")
@@ -1626,11 +1392,7 @@ class MirroredConstantTests(unittest.TestCase):
 
 
 class TextualSourceNoteTests(unittest.TestCase):
-    """A round whose call was written as the opening of the answer text is narrated as exactly that.
-
-    Without its own branch the value falls through to the note for a record that predates the field,
-    which is false: the record names the source and this script must say what it means.
-    """
+    """A round whose call was written as the opening of the answer text is narrated as exactly that."""
 
     def test_a_textual_round_is_narrated_as_answer_text_and_not_as_a_record_that_predates_the_field(self):
         lines = step_trace.source_lines({"tool": "recall", "source": "textual"})

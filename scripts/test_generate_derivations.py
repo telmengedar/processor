@@ -4,29 +4,8 @@
     python scripts/test_generate_derivations.py
     python -m unittest discover -s scripts -v
 
-No network, no model, no filesystem beyond a tempfile fixture: project_corpus_blind,
-parse_lines, dedupe_against, shape_errors, pinned_ids, corpus_order_key, select_targets and
-merge_sidecar are all pure (or pure but for a single read of a path handed to them). call_model
-is exercised once, with urllib.request.urlopen monkeypatched, to prove what actually leaves the
-process rather than what the code merely intends to send.
-
-BlindnessTests is deliberately first. The blind projection is the entire justification for this
-unit over hand-authoring (DiVoid #11235 S7 R2a, #11292) and, before these tests, was guaranteed
-only by a docstring: a future edit adding `subject` to BlindRow "for better logging" would leave
-every other test green and produce a contaminated sidecar no downstream measurement could detect.
-These tests assert the dataclass's field set directly and prove, by capturing the actual HTTP
-request body, that a row's `required`/`subject`/`why` text cannot reach the model even via the
-retry path (`exclude`, in call_model, carries only model-generated text forward).
-
-TargetSelectionTests covers the defect a real QA pass demonstrated without spending a model call:
-`--only r01 --endpoint <dead>` printed `rows-to-generate=['r01']` and only the dead endpoint
-stopped it from overwriting the pinned baseline. select_targets is the extracted decision the CLI
-now defers to, so these tests exercise the refusal directly rather than through argv/subprocess.
-
-ShapeTests covers the second half of that same review round: the prompt asks for four questions
-then one dense keyword line, and nothing checked it. r15's fifth generated line was a prose
-question that satisfied the only mechanical rule then in force (no question mark is not the same
-check as ends with one) while missing the intent entirely.
+No network and no model. call_model runs once, with urllib.request.urlopen monkeypatched, to
+capture the request body that actually leaves the process.
 """
 
 import dataclasses
@@ -80,10 +59,7 @@ class BlindnessTests(unittest.TestCase):
         self.assertFalse(hasattr(row, "why"))
 
     def test_call_model_payload_never_carries_the_answer_key_fields(self):
-        """Even if a caller had a contaminated row available, call_model's signature only
-        accepts row_input (a string) and exclude (model-generated strings from earlier
-        attempts) -- so the request body it builds cannot contain a row's required/subject/why
-        text unless that text is echoed back by the model itself, which these values are not."""
+        """The request body call_model builds carries no required/subject/why text of the row."""
         secret_subject = "424242"
         secret_node_id = "999999"
         secret_why = "SECRET_ANSWER_KEY_TEXT_THE_MODEL_MUST_NEVER_SEE"
@@ -115,13 +91,10 @@ class BlindnessTests(unittest.TestCase):
                               f"{secret!r} reached the request body -- the answer key leaked")
 
     def test_few_shot_exemplars_are_format_only_and_untouched_rows_stay_untouched(self):
-        """F6: the exemplars are drawn from r01/r06 verbatim, which is only safe as long as
-        those rows are never regenerated. select_targets (TargetSelectionTests) is what actually
-        closes this; this test just pins that the exemplar table still only names those two."""
+        """The exemplar table names exactly two rows and carries only input/queries keys."""
         exemplar_inputs = {example["input"] for example in gd.FEW_SHOT}
         self.assertEqual(len(gd.FEW_SHOT), 2)
         self.assertTrue(all(isinstance(q, str) for ex in gd.FEW_SHOT for q in ex["queries"]))
-        # The exemplars carry no required/subject/why keys at all -- only input/queries.
         for example in gd.FEW_SHOT:
             self.assertEqual(set(example.keys()), {"input", "queries"})
         self.assertEqual(len(exemplar_inputs), 2)
@@ -167,7 +140,7 @@ class DedupeAgainstTests(unittest.TestCase):
 
 
 class ShapeTests(unittest.TestCase):
-    """F5: the prompt asks for 4 questions + 1 keyword line; nothing checked the shape."""
+    """The generated set must be 4 questions followed by 1 keyword line."""
 
     def test_well_shaped_set_has_no_errors(self):
         queries = ["Q1?", "Q2?", "Q3?", "Q4?", "keyword line no question mark"]
@@ -185,10 +158,7 @@ class ShapeTests(unittest.TestCase):
         self.assertIn("line 2", errors[0])
 
     def test_last_line_as_a_question_is_flagged(self):
-        """This is r15's actual pinned fifth line, verbatim: no trailing '?' at all, so a
-        mark-only check would have missed it entirely -- it is unmistakably an interrogative
-        sentence ("How does...") rather than a dense keyword line, which is what
-        looks_like_a_question's word-starter fallback exists to catch."""
+        """A last line opening with an interrogative word is a question even without a '?'."""
         queries = [
             "Q1?", "Q2?", "Q3?", "Q4?",
             "How does the ranking system prevent item cycling in top positions",
@@ -234,7 +204,7 @@ class CorpusOrderKeyTests(unittest.TestCase):
 
 
 class TargetSelectionTests(unittest.TestCase):
-    """F2: --only must never silently overwrite a pinned row."""
+    """--only must never silently overwrite a pinned row."""
 
     def setUp(self):
         self.blind_rows = [gd.BlindRow(id=f"r{i:02d}", input=f"input {i}") for i in range(1, 4)]
@@ -251,8 +221,7 @@ class TargetSelectionTests(unittest.TestCase):
         self.assertEqual([r.id for r in targets], ["r02"])
 
     def test_only_on_pinned_row_without_force_is_refused(self):
-        """This is the exact case demonstrated live: --only r01 with r01 already pinned must
-        error out before any model call, not silently agree to overwrite the baseline."""
+        """--only r01 with r01 already pinned errors out before any model call."""
         targets, error = gd.select_targets(self.blind_rows, self.corpus_ids, {"r01"}, "r01", False)
         self.assertEqual(targets, [])
         self.assertIsNotNone(error)
@@ -285,17 +254,13 @@ class MergeSidecarTests(unittest.TestCase):
         self.assertEqual(merged[2]["queries"], ["new3"])
 
     def test_generated_rows_are_stamped_blind_generated(self):
-        """The source field is what lets a sweep tell a hand-authored row from one this script
-        produced without ever re-typing a count anywhere -- see SourceBlindGenerated in
-        internal/eval/derivations.go."""
+        """Every generated row carries source: blind-generated."""
         sidecar = []
         merged = gd.merge_sidecar(sidecar, {"r02": ["new2"]}, ["r02"])
         self.assertEqual(merged, [{"row": "r02", "queries": ["new2"], "source": "blind-generated"}])
 
     def test_generated_row_replaces_pinned_row_of_the_same_id(self):
-        """This is the only path via which a pinned row's queries in the file actually change --
-        select_targets is what must have already agreed to it (F2); merge_sidecar just performs
-        the replacement once targets are legitimate."""
+        """merge_sidecar replaces a pinned row of the same id in place."""
         sidecar = [{"row": "r01", "queries": ["old"], "source": "hand-authored"}, {"row": "r02", "queries": ["untouched"]}]
         generated = {"r01": ["replaced"]}
         merged = gd.merge_sidecar(sidecar, generated, ["r01", "r02"])
