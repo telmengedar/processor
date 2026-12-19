@@ -22,8 +22,6 @@ import (
 	"time"
 )
 
-// syncBuffer is a concurrency-safe byte sink for a child process's stderr:
-// the readiness poll below reads it while the child is still writing to it.
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -88,8 +86,6 @@ func harnessEnvWith(overrides map[string]string) []string {
 	return env
 }
 
-// buildProcessorBinary builds the package under test into a per-test
-// temporary directory and returns the path to the built binary.
 func buildProcessorBinary(t *testing.T) string {
 	t.Helper()
 	return buildProcessorBinaryWithFlags(t)
@@ -117,21 +113,12 @@ func buildProcessorBinaryWithFlags(t *testing.T, flags ...string) string {
 	return binPath
 }
 
-// servingProcess is a launched binary that has been observed to serve.
 type servingProcess struct {
 	cmd    *exec.Cmd
 	stderr *syncBuffer
 	addr   string
 }
 
-// startServingProcess launches bin with an explicit, minimal environment —
-// the ambient environment of the test process is never inherited — and
-// waits for it to prove it is serving before returning. Readiness is two
-// steps for two different reasons: first the actual bound address is read
-// out of the child's "listening" record (the only way the address becomes
-// known at all, since every scenario binds 127.0.0.1:0), then a real
-// GET /health is polled until it answers — establishing that the process
-// genuinely served before any caller asserts that it later stopped.
 func startServingProcess(t *testing.T, bin string, env []string) *servingProcess {
 	t.Helper()
 
@@ -161,12 +148,6 @@ func startServingProcess(t *testing.T, bin string, env []string) *servingProcess
 		t.Fatalf("process never logged a listening address within 5s; stderr:\n%s", stderr.String())
 	}
 
-	// The default http.Client has no timeout, so a single call to Get would
-	// block forever if nothing ever answers (e.g. the listener is bound but
-	// nothing accepts on it). readyDeadline only bounds the number of
-	// retries, not any one blocking call, so each request gets its own
-	// fixed 500ms timeout — the worst case is therefore readyDeadline plus
-	// up to one more in-flight request, not readyDeadline alone.
 	client := &http.Client{Timeout: 500 * time.Millisecond}
 
 	readyDeadline := time.Now().Add(5 * time.Second)
@@ -199,11 +180,6 @@ func awaitStderr(t *testing.T, stderr *syncBuffer, want string, deadline time.Du
 	t.Fatalf("stderr never carried %q within %s; stderr:\n%s", want, deadline, stderr.String())
 }
 
-// awaitExit waits for cmd to exit within deadline. On timeout it kills and
-// reaps the process and fails naming the exit that never came — not
-// "timeout" — because the configuration-error-ignored mutant this harness
-// must kill does not exit at all (it binds every interface and serves), and
-// a bare timeout message would not distinguish that from a slow machine.
 func awaitExit(t *testing.T, cmd *exec.Cmd, deadline time.Duration, stderr *syncBuffer) {
 	t.Helper()
 
@@ -222,10 +198,6 @@ func awaitExit(t *testing.T, cmd *exec.Cmd, deadline time.Duration, stderr *sync
 	}
 }
 
-// TestGracefulShutdown covers G1 and G2 (design §6.1): an interrupt and a
-// SIGTERM each make the process run the graceful path and exit 0, with the
-// ordered shutdown records on stderr. One instrument, one body, one subtest
-// per signal — SIGTERM is the leg Windows can never deliver.
 func TestGracefulShutdown(t *testing.T) {
 	t.Parallel()
 
@@ -251,10 +223,6 @@ func TestGracefulShutdown(t *testing.T) {
 
 			awaitExit(t, rp.cmd, 10*time.Second, rp.stderr)
 
-			// A signal-terminated process reports ExitCode() == -1, never
-			// 0 (Go returns -1 whenever Exited() is false), so exit 0 by
-			// itself is an unambiguous "handled the signal" discriminator
-			// on Linux.
 			if code := rp.cmd.ProcessState.ExitCode(); code != 0 {
 				t.Fatalf("exit code = %d, want 0; stderr:\n%s", code, rp.stderr.String())
 			}
@@ -273,8 +241,6 @@ func TestGracefulShutdown(t *testing.T) {
 	}
 }
 
-// TestConfigurationError covers G3 (design §6.2): the configuration-error
-// branch of run() exits non-zero and names the offending variable.
 func TestConfigurationError(t *testing.T) {
 	t.Parallel()
 
@@ -289,8 +255,6 @@ func TestConfigurationError(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 
-	// M18: the configuration-error-ignored mutant does not exit — it binds
-	// every interface and serves until killed. This wait must stay bounded.
 	awaitExit(t, cmd, 5*time.Second, stderr)
 
 	if code := cmd.ProcessState.ExitCode(); code != 1 {
@@ -298,8 +262,6 @@ func TestConfigurationError(t *testing.T) {
 	}
 
 	out := stderr.String()
-	// A record is identified by its level and its message together (design
-	// §8.3); asserting the message alone lets a demoted Info record survive.
 	if !strings.Contains(out, `level=ERROR msg="boot configuration"`) {
 		t.Fatalf("stderr missing boot configuration error record; stderr:\n%s", out)
 	}
@@ -308,10 +270,6 @@ func TestConfigurationError(t *testing.T) {
 	}
 }
 
-// TestBindError covers G4 (design §6.3): the bind-error branch of run()
-// exits non-zero. A first instance on port 0 makes a known-occupied address
-// available without ever naming a fixed port; a second instance is pointed
-// at that address and is expected to fail to bind it.
 func TestBindError(t *testing.T) {
 	t.Parallel()
 
@@ -339,13 +297,6 @@ func TestBindError(t *testing.T) {
 	}
 
 	out := stderr.String()
-	// Two assertions, not one combined string: pinning addr as the record's
-	// first attribute false-fails on benign reorderings (an attribute
-	// inserted before addr, or addr moved after another field) even though
-	// the record is present and does carry addr. Checking the message
-	// identity ("msg=listen" alone also matches "msg=listening", hence the
-	// trailing space) and the addr field separately survives those
-	// reorderings while still requiring both to be present.
 	if !strings.Contains(out, "level=ERROR msg=listen ") {
 		t.Fatalf("stderr missing listen error record; stderr:\n%s", out)
 	}

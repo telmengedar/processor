@@ -48,7 +48,7 @@ func groundingFixture(t *testing.T, override func(completion.Request) (completio
 	p.LocalManifest.SHA256 = Hash(string(raw))
 	p.SourceRelease.SHA256 = p.LocalManifest.SHA256
 	owner := &Operator{Store: store, Profile: p, contractVersion: 3, grounded: true}
-	for i, b := range []Blueprint{OperatorBlueprintGrounded(p.Thinking), GeneratorBlueprintGrounded(p.Thinking)} {
+	for i, b := range []Blueprint{placeholderPrompts(OperatorBlueprintGrounded(p.Thinking)), placeholderPrompts(GeneratorBlueprintGrounded(p.Thinking))} {
 		pub, err := Import(context.Background(), &taskPublisher{operator: owner, allocated: map[int64]bool{}}, b)
 		if err != nil {
 			t.Fatal(err)

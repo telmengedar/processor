@@ -58,8 +58,7 @@ type Anchor struct {
 	RootNodeID int64
 }
 
-// Candidate is one row recall returned, in the rank order the graph
-// reported it — before assembly has decided whether it fits the budget.
+// Candidate is one row recall returned, in the graph's rank order, before assembly decides whether it fits.
 type Candidate struct {
 	RootNodeID      int64
 	DirectSubjectID int64
@@ -122,11 +121,7 @@ func (a *AnchorSummary) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Disposition is one candidate's entry in a run record: whatever recall
-// returned about it, plus assembly's admit-or-cut decision and why. Design
-// §9.4 obligation 1: every candidate the query returned is recorded here,
-// not only the ones admitted into the block — otherwise recall@k is
-// uncomputable for every run ever written, retroactively.
+// Disposition is one candidate's entry in a run record: what recall returned plus assembly's admit-or-cut decision.
 type Disposition struct {
 	Rank        int      `json:"rank"`
 	ID          int64    `json:"id"`

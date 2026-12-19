@@ -173,15 +173,6 @@ func MergeQueries(input string, derived []string) []string {
 	return queries
 }
 
-// DeriveQueries derives queries from input under DerivationBound, returning the sampling the request carried, nil where none was issued; an error names the deadline that fired, when one did.
-func DeriveQueries(ctx context.Context, model ModelPort, input string) ([]string, *Sampling, error) {
-	return deriveQueries(ctx, model, input, DerivationBound)
-}
-
-func deriveQueries(ctx context.Context, model ModelPort, input string, bound time.Duration) ([]string, *Sampling, error) {
-	return deriveQueriesWithConversation(ctx, model, input, "", bound, false)
-}
-
 func deriveQueriesWithConversation(ctx context.Context, model ModelPort, input string, conversation string, bound time.Duration, thinking bool) ([]string, *Sampling, error) {
 	bounded, cancel := context.WithTimeoutCause(ctx, bound, errDerivationBound)
 	defer cancel()

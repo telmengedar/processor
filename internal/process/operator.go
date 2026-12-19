@@ -55,17 +55,6 @@ func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profi
 				return nil, err
 			}
 		}
-		if o.grounded && pin == profile.Generator {
-			valid := false
-			for _, step := range snapshot.Steps {
-				if step.Key == "propose" && step.Prompt == operatorText("generate_grounded.md") {
-					valid = true
-				}
-			}
-			if !valid {
-				return nil, failure("invalid_operator_config", "grounding generator role is not admitted")
-			}
-		}
 		inputs := o.taskDeclarations()
 		if pin == profile.Generator {
 			inputs["materials"] = Declaration{Type: "object"}

@@ -15,7 +15,7 @@ func TestTheContentFormSystemTextShowsPartsAsContentAndNeverSpeaksOfSubstance(t 
 	offered := []string{loop.ToolRecall, loop.ToolReadNode, loop.ToolWriteFile, loop.ToolNote}
 	for _, conversation := range []bool{false, true} {
 		for _, silence := range []bool{false, true} {
-			text := systemtext.Compose(offered, conversation, silence, loop.FormContent)
+			text := systemtext.ComposeForMode(offered, conversation, silence, loop.FormContent, "")
 
 			if strings.Contains(strings.ToLower(text), "substance") {
 				t.Errorf("conversation %v silence %v: the content-form system text speaks of a substance:\n%s", conversation, silence, text)
@@ -36,8 +36,8 @@ func TestTheContentFormChangesOnlyTheTwoSentencesAndTheReadParagraph(t *testing.
 	t.Parallel()
 
 	offered := []string{loop.ToolRecall, loop.ToolReadNode}
-	substance := strings.Split(systemtext.Compose(offered, false, false, loop.FormSubstance), "\n\n")
-	content := strings.Split(systemtext.Compose(offered, false, false, loop.FormContent), "\n\n")
+	substance := strings.Split(systemtext.ComposeForMode(offered, false, false, loop.FormSubstance, ""), "\n\n")
+	content := strings.Split(systemtext.ComposeForMode(offered, false, false, loop.FormContent, ""), "\n\n")
 
 	if len(substance) != len(content) {
 		t.Fatalf("the forms compose %d and %d paragraphs, want the same count", len(substance), len(content))
@@ -62,7 +62,7 @@ func TestTheSubstanceFormSystemTextIsByteIdenticalToTheTextBeforeTheFormArgument
 	}
 	offered := []string{loop.ToolRecall, loop.ToolReadNode}
 	for _, form := range []loop.Form{loop.FormSubstance, ""} {
-		if got := systemtext.Compose(offered, false, false, form); got != strings.TrimRight(string(golden), "\n") && got != string(golden) {
+		if got := systemtext.ComposeForMode(offered, false, false, form, ""); got != strings.TrimRight(string(golden), "\n") && got != string(golden) {
 			t.Errorf("form %q composes a text that differs from the golden one written before the form argument:\n%s", form, got)
 		}
 	}

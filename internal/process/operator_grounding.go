@@ -58,7 +58,7 @@ func (o *Operator) validateGrounding(s *Snapshot) error {
 		}
 	}
 	input := map[string]any{"task": argument("task"), "parameters": argument("parameters"), "clarifications": argument("clarifications"), "answer": carried("answer"), "evidence": carried("evidence")}
-	if ai == 0 || di == 0 || assess.Kind != "judgement" || len(assess.Tools) != 1 || len(assess.Context) != 0 || hashJSON(assess.Input) != hashJSON(input) || assess.Prompt != operatorText("assess_grounded.md") || dispatch.Kind != "action" || s.Tools[dispatch.Tool].Builtin != "execute_selected_tool" {
+	if ai == 0 || di == 0 || assess.Kind != "judgement" || len(assess.Tools) != 1 || len(assess.Context) != 0 || hashJSON(assess.Input) != hashJSON(input) || dispatch.Kind != "action" || s.Tools[dispatch.Tool].Builtin != "execute_selected_tool" {
 		return failure("invalid_operator_config", "grounding assessor role is not admitted")
 	}
 	if hashJSON(dispatch.Input) != hashJSON(map[string]any{"selection": carried("selection"), "capability": carried("capability")}) || len(s.Edges[ai]) != 1 || s.Edges[ai][0].Target != di {

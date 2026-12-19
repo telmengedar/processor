@@ -159,7 +159,7 @@ func TestConcurrentThinkingRunsDoNotShareState(t *testing.T) {
 			}
 			request := httptest.NewRequest(http.MethodPost, "/runs?verbose=true", strings.NewReader(body)).WithContext(ctx)
 			response := httptest.NewRecorder()
-			NewHandler(turn).ServeHTTP(response, request)
+			NewHandlerWithRuns(context.Background(), turn, nil).ServeHTTP(response, request)
 			if response.Code != http.StatusOK {
 				errors <- response.Body.String()
 			}

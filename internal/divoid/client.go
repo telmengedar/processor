@@ -22,12 +22,9 @@ import (
 	"github.com/telmengedar/processor/internal/redacturl"
 )
 
-// DefaultTimeout bounds a graph read when the caller does not supply its
-// own *http.Client. http.DefaultClient carries no timeout, so a hung graph
-// read would otherwise be bounded only by client disconnect (W-7).
+// DefaultTimeout bounds a graph read when the caller does not supply its own *http.Client.
 const DefaultTimeout = 15 * time.Second
 
-// Compile-time assertion that Client satisfies the port the loop declares.
 var _ loop.GraphPort = (*Client)(nil)
 
 const (
@@ -52,8 +49,7 @@ var errNoLimit = errors.New("divoid: recall needs a positive limit")
 
 const errorBodyBytes = 4096
 
-// Client is a client for one specific external system, not a generic
-// "graph" (#6836's naming rule).
+// Client is a client for the DiVoid graph API.
 type Client struct {
 	applyMu    sync.Mutex
 	applyLocks map[int64]*sync.Mutex
@@ -105,9 +101,6 @@ func (c *Client) now() time.Time {
 	return c.clock()
 }
 
-// row is the shape of one entry in the listing response's result array.
-// One struct covers both operations' projections; fields absent from a
-// given response's fields= projection simply decode to their zero value.
 type row struct {
 	ID          int64           `json:"id"`
 	Type        string          `json:"type"`
@@ -121,7 +114,6 @@ type row struct {
 	Access      json.RawMessage `json:"access"`
 }
 
-// listingResponse is the shape of GET /api/nodes, regardless of query.
 type listingResponse struct {
 	Result   []row `json:"result"`
 	Total    int   `json:"total"`
@@ -156,17 +148,7 @@ func appendFilter(q url.Values, filter loop.Filter, recall bool) {
 	}
 }
 
-// Node fetches the subject node by id, with its content, over the listing
-// route rather than the single-node route: a missing id returns 200 with
-// an empty result (design C30), not 404 — the shape this method surfaces
-// as found=false, never as an error. A caller that instead checked the
-// status code on this route would silently accept a run with no subject.
-//
-// The listing route is queried by id but is not guaranteed to return
-// exactly one row, so Node scans for the row whose id matches the
-// requested id (W-4) rather than trusting Result[0] — anchoring on an
-// arbitrary row would leave Record.Subject reporting the requested id
-// while the anchor body came from a different node entirely.
+// Node fetches the subject node by id with its content; a missing id is found=false, not an error.
 func (c *Client) Node(ctx context.Context, id int64, filter loop.Filter) (loop.Anchor, bool, error) {
 	r, found, err := c.nodeRow(ctx, id, filter, nodeFields)
 	if err != nil || !found {

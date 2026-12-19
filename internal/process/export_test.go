@@ -23,7 +23,7 @@ func shippedBlueprints(t *testing.T) map[string]process.Blueprint {
 		t.Fatal(err)
 	}
 	return map[string]process.Blueprint{
-		"gangolf-chat-v1":    process.GangolfChat("knowledge"),
+		"gangolf-chat-v1":    gangolfChat("knowledge"),
 		"gangolf-chat-v2":    v2,
 		"python":             process.PythonExample(),
 		"workflow-retry":     process.WorkflowRetryExample(),
@@ -333,7 +333,7 @@ func TestExportRewritesEveryMemberFieldTheDecisionsName(t *testing.T) {
 		t.Fatal("entry and exception symbols were not exported")
 	}
 	covered["Definition.Entry"], covered["Definition.Exception"] = true, true
-	bodies = exported(process.GangolfChat("knowledge"))
+	bodies = exported(gangolfChat("knowledge"))
 	if !isRef(bodies["load_message"]["tool"]) {
 		t.Fatalf("v1 tool member was not rewritten: %v", bodies["load_message"])
 	}
@@ -386,7 +386,7 @@ func TestExportRewritesEveryMemberFieldTheDecisionsName(t *testing.T) {
 
 func TestExportRefusesAMemberReferenceOutsideTheRevision(t *testing.T) {
 	t.Parallel()
-	g, p := authored(t, process.GangolfChat("knowledge"))
+	g, p := authored(t, gangolfChat("knowledge"))
 	snapshot, err := process.Load(context.Background(), g, process.Request{ProcessID: p.ProcessID})
 	if err != nil {
 		t.Fatal(err)

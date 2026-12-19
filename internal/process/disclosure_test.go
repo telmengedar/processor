@@ -65,7 +65,7 @@ func TestDeclarationsWithoutDisclosureSerializeUnchanged(t *testing.T) {
 		want  string
 	}{
 		"operator-outputs":     {process.OperatorBlueprint(thinking).Outputs, `{"answer":{"type":"string"},"explanation":{"type":"string"},"outcome":{"type":"string"}}`},
-		"gangolf-chat-inputs":  {process.GangolfChat("knowledge").Inputs, `{"message":{"type":"string"},"persona":{"type":"nodeRef","nodeType":"knowledge"}}`},
+		"gangolf-chat-inputs":  {gangolfChat("knowledge").Inputs, `{"message":{"type":"string"},"persona":{"type":"nodeRef","nodeType":"knowledge"}}`},
 		"generator-outputs":    {process.GeneratorBlueprint(thinking).Outputs, `{"proposal":{"type":"object"}}`},
 		"workflow-retry-input": {process.WorkflowRetryExample().Inputs, `{"failures":{"type":"integer"}}`},
 	} {

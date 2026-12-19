@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -74,7 +75,7 @@ func TestOnlyCaseDifferingAndLegacyPathsReachTheLegacyHandler(t *testing.T) {
 }
 
 func TestAPathOutsideThePrefixInTheRoutingViewGetsTheLegacyNotFoundAnswer(t *testing.T) {
-	handler := composeMux(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }), server.NewHandler(&loop.Turn{}))
+	handler := composeMux(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }), server.NewHandlerWithRuns(context.Background(), &loop.Turn{}, nil))
 
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		baseline := httptest.NewRecorder()

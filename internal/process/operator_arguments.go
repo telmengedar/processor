@@ -5,8 +5,6 @@ import (
 	"strings"
 )
 
-const operatorContractVersion = 2
-
 func (s *taskScope) arguments() map[string]any {
 	if s.childArguments == nil {
 		if s.request.Parameters == nil {
