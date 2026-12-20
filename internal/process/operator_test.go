@@ -295,6 +295,21 @@ func TestGeneratedBlueprintAdmission(t *testing.T) {
 	}
 }
 
+func TestGeneratedBlueprintAdmissionRefusesRetiredPythonToolFieldAsInvalidProposal(t *testing.T) {
+	operator, store, _ := operatorFixture(t, nil)
+	if _, _, err := operator.admit(context.Background(), generatedFixtureBlueprint()); err != nil {
+		t.Fatalf("control blueprint was not admitted: %v", err)
+	}
+	b := generatedFixtureBlueprint()
+	tool := map[string]any{"version": 2, "name": "select", "description": "select", "schema": unrestrictedObject(), "builtin": "select", "python": "print('{}')"}
+	b.Nodes = append(b.Nodes, DraftNode{Symbol: "tool", Type: "process-tool", Name: "select", Body: tool})
+	before := store.creates
+	_, _, err := operator.admit(context.Background(), b)
+	if err == nil || asError(err, "").Code != "invalid_proposal" || store.creates != before {
+		t.Fatalf("generated python tool field was not refused as invalid_proposal before any write: %v", err)
+	}
+}
+
 func TestOperatorScopeCannotBeForged(t *testing.T) {
 	operator, store, _ := operatorFixture(t, nil)
 	before := store.creates

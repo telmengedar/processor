@@ -256,14 +256,14 @@ func TestFixtureServerRecordsARunWhoseHashDiffersFromItsRevisionAndOneTruncatedA
 			stale++
 		}
 	}
-	python := processNamed(t, server, "Python transformation")
-	var pythonRuns runPage
-	call(t, server, "fixture", "/workflow/runs?process="+strconv.FormatInt(python, 10)+"&status=completed", &pythonRuns)
+	passthrough := processNamed(t, server, "Text passthrough")
+	var passthroughRuns runPage
+	call(t, server, "fixture", "/workflow/runs?process="+strconv.FormatInt(passthrough, 10)+"&status=completed", &passthroughRuns)
 	var record struct{ ArgumentsTruncated bool }
-	if len(pythonRuns.Runs) != 1 {
-		t.Fatalf("%d completed python runs, want 1", len(pythonRuns.Runs))
+	if len(passthroughRuns.Runs) != 1 {
+		t.Fatalf("%d completed passthrough runs, want 1", len(passthroughRuns.Runs))
 	}
-	call(t, server, "fixture", "/workflow/runs/"+pythonRuns.Runs[0].RunID, &record)
+	call(t, server, "fixture", "/workflow/runs/"+passthroughRuns.Runs[0].RunID, &record)
 	if stale != 1 || !record.ArgumentsTruncated {
 		t.Fatalf("%d runs with a stale hash and truncated=%v, want 1 and true", stale, record.ArgumentsTruncated)
 	}
@@ -448,7 +448,7 @@ func TestFixtureServerSeedsLoopsNewestFirstWithACurrentRevisionBehindTheNewest(t
 		t.Fatalf("loop list: status %d, %d loops, want 4", status, len(list.Loops))
 	}
 	names := []string{list.Loops[0].Name, list.Loops[1].Name, list.Loops[2].Name, list.Loops[3].Name}
-	if strings.Join(names, "|") != "Fixture chat|Retry counter|Python transformation|Forms showcase" || list.Loops[0].Revisions != 3 || list.Loops[1].Revisions != 1 {
+	if strings.Join(names, "|") != "Fixture chat|Retry counter|Text passthrough|Forms showcase" || list.Loops[0].Revisions != 3 || list.Loops[1].Revisions != 1 {
 		t.Fatalf("loops %v with %d and %d revisions, want the seeded order and 3 and 1", names, list.Loops[0].Revisions, list.Loops[1].Revisions)
 	}
 	chat := loopNamed(t, server, "Fixture chat")
@@ -477,12 +477,12 @@ func TestFixtureServerSeedsAVersionOneRevisionInALoop(t *testing.T) {
 	t.Parallel()
 
 	server := fixtureServer(t, options{token: "fixture"})
-	python := loopNamed(t, server, "Python transformation")
+	passthrough := loopNamed(t, server, "Text passthrough")
 	var revision struct {
 		Version   int
 		Integrity struct{ Status string }
 	}
-	if status := call(t, server, "fixture", "/workflow/processes/"+strconv.FormatInt(python.Current.ID, 10), &revision); status != http.StatusOK || revision.Version != 1 || revision.Integrity.Status != "loadable" {
+	if status := call(t, server, "fixture", "/workflow/processes/"+strconv.FormatInt(passthrough.Current.ID, 10), &revision); status != http.StatusOK || revision.Version != 1 || revision.Integrity.Status != "loadable" {
 		t.Fatalf("status %d, version %d, %q; want a loadable version 1 revision", status, revision.Version, revision.Integrity.Status)
 	}
 }

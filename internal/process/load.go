@@ -210,11 +210,11 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 		case "process-tool":
 			var tool Tool
 			err := decode(node.Content, &tool)
-			if err != nil || tool.Version != d.Version || !pathKey.MatchString(tool.Name) || strings.TrimSpace(tool.Description) == "" || tool.Schema.Type != "object" || tool.Schema.check() != nil || (tool.Builtin == "") == (tool.Python == "") || d.Version == 2 && tool.Python != "" || d.Version == 1 && tool.Memory != nil {
+			if err != nil || tool.Version != d.Version || !pathKey.MatchString(tool.Name) || strings.TrimSpace(tool.Description) == "" || tool.Schema.Type != "object" || tool.Schema.check() != nil || tool.Builtin == "" || d.Version == 1 && tool.Memory != nil {
 				return nil, refuse("invalid tool", failingField[Tool](node.Content, err))
 			}
 			switch tool.Builtin {
-			case "", "read_node", "recall", "select", "execute_selected_tool":
+			case "read_node", "recall", "select", "execute_selected_tool":
 			case "find_process", "publish_process", "call_process":
 				if d.Version != 2 {
 					return nil, refuse("operator tool requires v2", "")

@@ -42,11 +42,11 @@ func seed(ctx context.Context, g *memGraph, runs *workflow.Runs, loops *workflow
 			g.nodes[published.ProcessID] = root
 		}
 	}
-	pythonSeed, err := seedBlueprint("python")
+	passthroughSeed, err := seedBlueprint("select")
 	if err != nil {
 		return err
 	}
-	python, err := process.Import(ctx, g, pythonSeed)
+	passthrough, err := process.Import(ctx, g, passthroughSeed)
 	if err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ func seed(ctx context.Context, g *memGraph, runs *workflow.Runs, loops *workflow
 		return err
 	}
 	if loops != nil && seedLoops {
-		if err := seedLoopNodes(ctx, loops, chat.ProcessID, retry.ProcessID, python.ProcessID, forms.ProcessID); err != nil {
+		if err := seedLoopNodes(ctx, loops, chat.ProcessID, retry.ProcessID, passthrough.ProcessID, forms.ProcessID); err != nil {
 			return err
 		}
 	}
@@ -101,8 +101,8 @@ func seed(ctx context.Context, g *memGraph, runs *workflow.Runs, loops *workflow
 		s.record(retry, "failed", &process.Error{Code: "script_failed", Message: "the synthetic script raised an error"}, "initialize", "code", "attempt", "code")
 		s.record(limit, "completed", nil, "initialize", "code", "attempt", "code", "check", "code", "retry", "code", "attempt", "code", "limit", "return")
 		s.recordDrifted(retry)
-		s.recordTruncated(python)
-		s.record(python, "", nil, "transform", "action")
+		s.recordTruncated(passthrough)
+		s.record(passthrough, "", nil, "transform", "action")
 		for i := 0; i < extraRunCount; i++ {
 			s.record(retry, "completed", nil, "initialize", "code", "attempt", "code", "check", "code", "finish", "return")
 		}
@@ -193,11 +193,11 @@ func (s *seeder) finish(arguments map[string]any, response process.Response) {
 	s.runs.Record(workflow.Finished{RunID: workflow.NewRunID(), Via: workflow.ViaWorkflow, Started: s.clock, Elapsed: time.Duration(len(response.Trace)) * 450 * time.Millisecond, Request: process.Request{Arguments: arguments}, Response: response})
 }
 
-func seedLoopNodes(ctx context.Context, loops *workflow.Loops, chatProcess, retry, python, forms int64) error {
+func seedLoopNodes(ctx context.Context, loops *workflow.Loops, chatProcess, retry, passthrough, forms int64) error {
 	if _, err := loops.Create(ctx, workflow.NewLoop{Name: "Forms showcase", Description: "A loop with a tool that remembers (effectful), a tool that asks the caller, and a code step, to look at the step and tool forms.", Adopt: &forms, Note: "adopted"}); err != nil {
 		return err
 	}
-	if _, err := loops.Create(ctx, workflow.NewLoop{Name: "Python transformation", Description: "A version 1 revision: it can be viewed and made current, but not edited.", Adopt: &python, Note: "adopted"}); err != nil {
+	if _, err := loops.Create(ctx, workflow.NewLoop{Name: "Text passthrough", Description: "A version 1 revision: it can be viewed and made current, but not edited.", Adopt: &passthrough, Note: "adopted"}); err != nil {
 		return err
 	}
 	if _, err := loops.Create(ctx, workflow.NewLoop{Name: "Retry counter", Description: "A loop with a single revision.", Adopt: &retry, Note: "adopted"}); err != nil {

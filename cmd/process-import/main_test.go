@@ -13,7 +13,7 @@ import (
 
 func TestPrintEchoesTheStdinBlueprintWithoutGraphConfiguration(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"python", "workflow-exception", "operator-grounded"} {
+	for _, name := range []string{"select", "workflow-exception", "operator-grounded"} {
 		raw, err := os.ReadFile("../../internal/process/testdata/blueprints/" + name + ".json")
 		if err != nil {
 			t.Fatal(err)

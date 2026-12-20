@@ -679,8 +679,6 @@ func (e *Engine) tool(ctx context.Context, tool Tool, args map[string]any) any {
 				}
 			}
 		}
-	case "":
-		value, err = e.Python.Run(ctx, tool.Python, args)
 	default:
 		err = failure("tool_not_allowed", "tool implementation unavailable")
 	}

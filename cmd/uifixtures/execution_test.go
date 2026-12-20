@@ -158,25 +158,14 @@ func TestFixtureCompletionIsDeterministicAndHonorsCancellation(t *testing.T) {
 func TestFixtureExecutionGraphRefusesScriptMembersAtReadBoundary(t *testing.T) {
 	t.Parallel()
 	g := newMemGraph()
-	for _, node := range []process.DraftNode{
-		{Type: "process-step-code", Body: "def execute(context): return None"},
-		{Type: "process-tool", Body: process.Tool{Version: 1, Python: "pass"}},
-		{Type: "process-tool", Body: map[string]any{"Python": "pass"}},
-		{Type: "process-tool", Body: "malformed"},
-	} {
-		id, _ := g.CreateProcessNode(context.Background(), node.Type, "Synthetic refusal")
-		body, _ := json.Marshal(node.Body)
-		if text, ok := node.Body.(string); ok {
-			body = []byte(text)
-		}
-		_ = g.SetProcessContent(context.Background(), id, string(body))
-		raw, found, err := g.Node(context.Background(), id, nil)
-		if err != nil || !found || raw.Type != node.Type {
-			t.Fatalf("missing refusal scenario: %+v %v", raw, err)
-		}
-		if _, found, err := (executionGraph{Graph: g}).Node(context.Background(), id, nil); found || err == nil || !strings.Contains(err.Error(), "script execution is disabled") {
-			t.Fatalf("unsafe member was not refused: found=%v err=%v", found, err)
-		}
+	id, _ := g.CreateProcessNode(context.Background(), "process-step-code", "Synthetic refusal")
+	_ = g.SetProcessContent(context.Background(), id, "def execute(context): return None")
+	raw, found, err := g.Node(context.Background(), id, nil)
+	if err != nil || !found || raw.Type != "process-step-code" {
+		t.Fatalf("missing refusal scenario: %+v %v", raw, err)
+	}
+	if _, found, err := (executionGraph{Graph: g}).Node(context.Background(), id, nil); found || err == nil || !strings.Contains(err.Error(), "script execution is disabled") {
+		t.Fatalf("unsafe member was not refused: found=%v err=%v", found, err)
 	}
 }
 
@@ -238,19 +227,17 @@ func TestFixtureJudgementUsesInProcessCompletionAndRecordsNativeTrace(t *testing
 
 func TestFixtureRefusalStopsNativeLoadWithoutExecutingAnyMember(t *testing.T) {
 	t.Parallel()
-	for _, b := range []process.Blueprint{seededBlueprint(t, "python"), seededBlueprint(t, "workflow-retry")} {
-		g := newMemGraph()
-		published, err := process.Import(context.Background(), g, b)
-		if err != nil {
-			t.Fatal(err)
-		}
-		request := process.Request{ProcessID: published.ProcessID, Arguments: map[string]any{}}
-		if _, err := process.Load(context.Background(), g, request); err != nil {
-			t.Fatalf("unsafe scenario was not loadable before fixture boundary: %v", err)
-		}
-		if _, err := process.Load(context.Background(), executionGraph{Graph: g}, request); err == nil {
-			t.Fatal("fixture execution graph loaded a script-bearing process")
-		}
+	g := newMemGraph()
+	published, err := process.Import(context.Background(), g, seededBlueprint(t, "workflow-retry"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := process.Request{ProcessID: published.ProcessID, Arguments: map[string]any{}}
+	if _, err := process.Load(context.Background(), g, request); err != nil {
+		t.Fatalf("unsafe scenario was not loadable before fixture boundary: %v", err)
+	}
+	if _, err := process.Load(context.Background(), executionGraph{Graph: g}, request); err == nil {
+		t.Fatal("fixture execution graph loaded a script-bearing process")
 	}
 }
 
@@ -273,49 +260,43 @@ func TestFixtureUnauthorizedRunNeverEnqueuesAnExecution(t *testing.T) {
 
 func TestFixtureHandlerRefusesScriptsBeforeACancelledRunCanExecute(t *testing.T) {
 	t.Parallel()
-	for _, blueprint := range []process.Blueprint{seededBlueprint(t, "python"), seededBlueprint(t, "workflow-retry")} {
-		t.Run(blueprint.Name, func(t *testing.T) {
-			arguments := map[string]any{"text": "Synthetic cancellation"}
-			if blueprint.Version == 2 {
-				arguments = map[string]any{"failures": 0}
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-			raw := newMemGraph()
-			publication, err := process.Import(context.Background(), raw, blueprint)
-			if err != nil {
-				t.Fatal(err)
-			}
-			control := (&process.Engine{Graph: raw, Model: fixtureCompletion{}}).Run(ctx, process.Request{ProcessID: publication.ProcessID, Arguments: arguments})
-			if control.Error == nil || control.Error.Code != "process_cancelled" || control.Process.ID != publication.ProcessID || len(control.Trace) != 0 {
-				t.Fatalf("independent cancellation did not stop the raw-graph control before execution: %+v", control)
-			}
-			handler, err := newHandler(context.Background(), options{token: "fixture"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer handler.close()
-			payload, err := json.Marshal(process.Request{Process: blueprint.Name, Arguments: arguments})
-			if err != nil {
-				t.Fatal(err)
-			}
-			request := httptest.NewRequest(http.MethodPost, "/workflow/runs", strings.NewReader(string(payload))).WithContext(ctx)
-			request.Header.Set("Authorization", "Bearer fixture")
-			request.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			handler.ServeHTTP(response, request)
-			var started wire.RunStarted
-			if err := json.Unmarshal(response.Body.Bytes(), &started); err != nil {
-				t.Fatal(err)
-			}
-			if response.Code != http.StatusBadGateway || !workflow.ValidRunID(started.RunID) || started.Response.Error == nil || started.Response.Error.Code != "graph_unavailable" || started.Response.Error.Message != "member read failed" || len(started.Response.Trace) != 0 {
-				t.Fatalf("handler did not refuse script members during native Load: status=%d run=%+v", response.Code, started)
-			}
-			handler.close()
-			record, err := handler.runs.Get(context.Background(), started.RunID)
-			if err != nil || record.Error == nil || record.Error.Code != "graph_unavailable" || len(record.Trace) != 0 {
-				t.Fatalf("recorded script refusal: record=%+v error=%v", record, err)
-			}
-		})
+	blueprint := seededBlueprint(t, "workflow-retry")
+	arguments := map[string]any{"failures": 0}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	raw := newMemGraph()
+	publication, err := process.Import(context.Background(), raw, blueprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := (&process.Engine{Graph: raw, Model: fixtureCompletion{}}).Run(ctx, process.Request{ProcessID: publication.ProcessID, Arguments: arguments})
+	if control.Error == nil || control.Error.Code != "process_cancelled" || control.Process.ID != publication.ProcessID || len(control.Trace) != 0 {
+		t.Fatalf("independent cancellation did not stop the raw-graph control before execution: %+v", control)
+	}
+	handler, err := newHandler(context.Background(), options{token: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handler.close()
+	payload, err := json.Marshal(process.Request{Process: blueprint.Name, Arguments: arguments})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/workflow/runs", strings.NewReader(string(payload))).WithContext(ctx)
+	request.Header.Set("Authorization", "Bearer fixture")
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	var started wire.RunStarted
+	if err := json.Unmarshal(response.Body.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != http.StatusBadGateway || !workflow.ValidRunID(started.RunID) || started.Response.Error == nil || started.Response.Error.Code != "graph_unavailable" || started.Response.Error.Message != "member read failed" || len(started.Response.Trace) != 0 {
+		t.Fatalf("handler did not refuse script members during native Load: status=%d run=%+v", response.Code, started)
+	}
+	handler.close()
+	record, err := handler.runs.Get(context.Background(), started.RunID)
+	if err != nil || record.Error == nil || record.Error.Code != "graph_unavailable" || len(record.Trace) != 0 {
+		t.Fatalf("recorded script refusal: record=%+v error=%v", record, err)
 	}
 }

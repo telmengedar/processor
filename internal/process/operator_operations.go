@@ -289,7 +289,7 @@ func (o *Operator) recheck(s *Snapshot) error {
 				allowed = true
 			}
 		}
-		if !allowed || tool.Python != "" || tool.Memory != nil {
+		if !allowed || tool.Memory != nil {
 			return failure("scope_denied", "loaded child exceeds catalogue")
 		}
 	}

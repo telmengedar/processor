@@ -1,5 +1,5 @@
 {
-  "name": "Python transformation",
+  "name": "Text passthrough",
   "entry": "transform",
   "inputs": {
     "text": {
@@ -13,27 +13,27 @@
   },
   "nodes": [
     {
-      "symbol": "uppercase",
+      "symbol": "passthrough",
       "type": "process-tool",
-      "name": "Uppercase",
+      "name": "Passthrough",
       "body": {
         "version": 1,
-        "name": "uppercase",
-        "description": "Uppercase supplied text.",
+        "name": "passthrough",
+        "description": "Pass supplied text through.",
         "schema": {
           "type": "object",
           "properties": {
-            "text": {
+            "reply": {
               "type": "string",
               "additionalProperties": false
             }
           },
           "required": [
-            "text"
+            "reply"
           ],
           "additionalProperties": false
         },
-        "python": "import json,sys\nvalue=json.load(sys.stdin)\njson.dump({'reply':value['text'].upper()},sys.stdout)"
+        "builtin": "select"
       }
     },
     {
@@ -42,7 +42,7 @@
       "name": "Transform",
       "body": {
         "input": {
-          "text": {
+          "reply": {
             "path": "text",
             "source": "input"
           }
@@ -50,7 +50,7 @@
         "key": "transform",
         "kind": "action",
         "tool": {
-          "nodeRef": "uppercase"
+          "nodeRef": "passthrough"
         },
         "version": 1
       }
@@ -65,7 +65,7 @@
         "kind": "return",
         "output": {
           "reply": {
-            "path": "transform.value.reply",
+            "path": "transform.reply",
             "source": "state"
           }
         }

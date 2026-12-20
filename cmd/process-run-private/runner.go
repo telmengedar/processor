@@ -113,7 +113,7 @@ func validateSnapshot(s *process.Snapshot, o options) error {
 		return errPin
 	}
 	for _, t := range s.Tools {
-		if t.Python != "" || t.Memory != nil {
+		if t.Memory != nil {
 			return errPin
 		}
 		switch t.Builtin {

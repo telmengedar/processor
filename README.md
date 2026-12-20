@@ -140,9 +140,9 @@ failed run. A definition has no limit on its member or transition count beyond t
 definition size.
 
 The controlled Linux image includes a private Python runtime for these hooks. It requires working
-Landlock and seccomp support and fails closed when isolation cannot be installed. The runtime is not
-on the service PATH: legacy Python tools retain their existing production unavailability. Standalone
-Go builds need the same private runtime to execute the new hooks.
+Landlock and seccomp support and fails closed when isolation cannot be installed. A tool definition
+that carries a `python` field is refused at load. Standalone Go builds need the same private runtime
+to execute the new hooks.
 
 For current behavior, limits and authoring syntax, read DiVoid **#34774** (engine overview),
 **#34997** (authoring guide), **#38921** (tool reference) and **#38922** (process registry). The

@@ -11,12 +11,12 @@ import (
 )
 
 func TestImportSuccessProducesLoadableDefinitionAtDestinationByteBoundary(t *testing.T) {
-	b := process.PythonExample()
+	b := process.SelectExample()
 	low, high := 0, process.MaxDefinitionBytes
 	for low+1 < high {
 		n := (low + high) / 2
 		tool := b.Nodes[0].Body.(process.Tool)
-		tool.Python = strings.Repeat("x", n)
+		tool.Description = strings.Repeat("x", n)
 		b.Nodes[0].Body = tool
 		g := newGraph()
 		if _, err := process.Import(context.Background(), g, b); err == nil {
@@ -29,7 +29,7 @@ func TestImportSuccessProducesLoadableDefinitionAtDestinationByteBoundary(t *tes
 		t.Fatal("near-limit import boundary was not reached")
 	}
 	tool := b.Nodes[0].Body.(process.Tool)
-	tool.Python = strings.Repeat("x", low)
+	tool.Description = strings.Repeat("x", low)
 	b.Nodes[0].Body = tool
 	g := newGraph()
 	publication, err := process.Import(context.Background(), g, b)
@@ -39,7 +39,7 @@ func TestImportSuccessProducesLoadableDefinitionAtDestinationByteBoundary(t *tes
 	if _, err = process.Load(context.Background(), g, process.Request{ProcessID: publication.ProcessID}); err != nil {
 		t.Fatalf("successful import is not loadable at destination IDs: %v", err)
 	}
-	tool.Python = strings.Repeat("x", high)
+	tool.Description = strings.Repeat("x", high)
 	b.Nodes[0].Body = tool
 	g = newGraph()
 	publication, err = process.Import(context.Background(), g, b)
