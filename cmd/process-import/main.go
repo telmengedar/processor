@@ -24,8 +24,17 @@ func run(args []string, input io.Reader, output, diagnostic io.Writer) int {
 	bindID := flags.Int64("bind-id", 0, "existing member ID")
 	bindHash := flags.String("bind-sha256", "", "exact existing member content SHA256")
 	printOnly := flags.Bool("print", false, "print blueprint without publishing")
+	registerTool := flags.Bool("register-tool", false, "register the tool read from standard input")
+	retireTool := flags.Int64("retire-tool", 0, "retire the tool registration with this ID")
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
 		return 2
+	}
+	if *registerTool || *retireTool != 0 {
+		if *registerTool == (*retireTool != 0) || *retireTool < 0 || *printOnly || *bindSymbol != "" || *bindID != 0 || *bindHash != "" {
+			fmt.Fprintln(diagnostic, "invalid tool registry mode")
+			return 2
+		}
+		return runRegistry(*registerTool, *retireTool, input, output, diagnostic)
 	}
 	var bindings []process.ExistingMember
 	if *bindSymbol != "" || *bindID != 0 || *bindHash != "" {
@@ -64,6 +73,41 @@ func run(args []string, input io.Reader, output, diagnostic io.Writer) int {
 		return 1
 	}
 	if json.NewEncoder(output).Encode(publication) != nil {
+		return 1
+	}
+	return 0
+}
+
+func runRegistry(register bool, retire int64, input io.Reader, output, diagnostic io.Writer) int {
+	var registration process.ToolRegistration
+	if register {
+		var err error
+		if registration, err = process.DecodeToolRegistration(input); err != nil {
+			fmt.Fprintln(diagnostic, "invalid tool registration")
+			return 2
+		}
+	}
+	cfg, err := boot.LoadGraph()
+	if err != nil {
+		fmt.Fprintln(diagnostic, "Graph configuration unavailable")
+		return 1
+	}
+	profile, _, enabled, err := boot.LoadOperator()
+	if err != nil || !enabled {
+		fmt.Fprintln(diagnostic, "operator profile unavailable")
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	store := divoid.NewClient(cfg.URL, cfg.Key, nil, nil)
+	var receipt process.ToolReceipt
+	if register {
+		receipt, err = process.RegisterTool(ctx, store, profile, registration)
+	} else {
+		receipt, err = process.RetireTool(ctx, store, profile, retire)
+	}
+	if encodeErr := json.NewEncoder(output).Encode(receipt); err != nil || encodeErr != nil {
+		fmt.Fprintln(diagnostic, "tool registry change incomplete; retain returned IDs for owner cleanup")
 		return 1
 	}
 	return 0

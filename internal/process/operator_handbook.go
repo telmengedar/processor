@@ -84,6 +84,13 @@ func (o *Operator) materials(ctx context.Context) (map[string]any, error) {
 			if decode(doc.Content, &catalogue) != nil || hashJSON(catalogue) != hashJSON(p.Catalogue) {
 				return nil, failure("invalid_operator_config", "machine catalogue differs from approved release")
 			}
+			registry, err := o.readToolRegistry(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, registered := range registry.eligible() {
+				catalogue = append(catalogue, registered.Tool)
+			}
 			materials["catalogue"] = catalogue
 		}
 	}

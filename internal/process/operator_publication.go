@@ -3,7 +3,9 @@ package process
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/telmengedar/processor/internal/loop"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -83,6 +85,8 @@ func (o *Operator) admit(ctx context.Context, b Blueprint) (Blueprint, []string,
 		return b, nil, failure("invalid_proposal", "generated process contract differs from task contract")
 	}
 	tools := []string{}
+	var registry *toolRegistry
+	registered := map[int]eligibleTool{}
 	for i := range b.Nodes {
 		node := &b.Nodes[i]
 		switch node.Type {
@@ -122,24 +126,43 @@ func (o *Operator) admit(ctx context.Context, b Blueprint) (Blueprint, []string,
 		case "process-tool":
 			raw, _ := json.Marshal(node.Body)
 			var tool Tool
-			if decode(string(raw), &tool) != nil {
+			if decode(string(raw), &tool) != nil || tool.Code != 0 {
 				return b, nil, failure("invalid_proposal", "generated tool implementation forbidden")
 			}
 			if tool.Builtin == "memorize" || tool.Memory != nil || tool.Builtin == "graphApply" || tool.GraphWrite != nil {
 				return b, nil, failure("needs_authority", "critical writes require a qualified authority route")
 			}
-			allowed := false
-			for _, base := range o.Profile.Catalogue {
-				if tool.Version == 2 && tool.Name == base.Name && tool.Builtin == base.Builtin && schemaNarrows(tool.Schema, base.Schema) {
-					allowed = true
+			identity := tool.Builtin
+			if tool.Builtin == "" {
+				if registry == nil {
+					read, err := o.readToolRegistry(ctx)
+					if err != nil {
+						return b, nil, err
+					}
+					registry = &read
+				}
+				match, found := registry.named(tool.Name)
+				if !found || tool.Version != 2 || !schemaNarrows(tool.Schema, match.Tool.Schema) {
+					return b, nil, failure("missing_capability", "tool is not in the inbound catalogue")
+				}
+				registered[i] = match
+				identity = codeIdentity(match.Code.SHA256)
+			} else {
+				allowed := false
+				for _, base := range o.Profile.Catalogue {
+					if tool.Version == 2 && tool.Name == base.Name && tool.Builtin == base.Builtin && schemaNarrows(tool.Schema, base.Schema) {
+						allowed = true
+					}
+				}
+				if !allowed {
+					return b, nil, failure("missing_capability", "tool is not in the inbound catalogue")
 				}
 			}
-			if !allowed {
-				return b, nil, failure("missing_capability", "tool is not in the inbound catalogue")
+			if !slices.Contains(tools, identity) {
+				tools = append(tools, identity)
 			}
-			if !slices.Contains(tools, tool.Builtin) {
-				tools = append(tools, tool.Builtin)
-			}
+		case "process-tool-code":
+			return b, nil, failure("invalid_proposal", "generated tool implementation forbidden")
 		case "process-prompt-template":
 			if _, ok := node.Body.(string); !ok {
 				return b, nil, failure("invalid_proposal", "prompt must be raw text")
@@ -170,12 +193,31 @@ func (o *Operator) admit(ctx context.Context, b Blueprint) (Blueprint, []string,
 	if len(normalized) > 16<<10 {
 		return b, nil, failure("invalid_proposal", "normalized blueprint exceeds byte bound")
 	}
+	for _, i := range slices.Sorted(maps.Keys(registered)) {
+		symbol := freshSymbol(b.Nodes)
+		var fields map[string]json.RawMessage
+		raw, _ := json.Marshal(b.Nodes[i].Body)
+		_ = json.Unmarshal(raw, &fields)
+		fields["code"], _ = json.Marshal(map[string]string{"nodeRef": symbol})
+		updated, _ := json.Marshal(fields)
+		_ = json.Unmarshal(updated, &b.Nodes[i].Body)
+		b.Nodes = append(b.Nodes, DraftNode{Symbol: symbol, Type: toolCodeType, Name: registered[i].Tool.Name, Body: registered[i].source})
+	}
 	staged := &draftGraph{nodes: map[int64]loop.Anchor{}}
 	if _, err = Import(ctx, staged, b); err != nil {
 		return b, nil, err
 	}
 	slices.Sort(tools)
 	return b, tools, nil
+}
+
+func freshSymbol(nodes []DraftNode) string {
+	for n := 1; ; n++ {
+		symbol := fmt.Sprintf("toolcode%d", n)
+		if !slices.ContainsFunc(nodes, func(node DraftNode) bool { return node.Symbol == symbol }) {
+			return symbol
+		}
+	}
 }
 
 func (o *Operator) privateNode(ctx context.Context, id int64, root int64, kind string) (RegistryNode, error) {
@@ -217,13 +259,17 @@ func (o *Operator) writeRecord(ctx context.Context, kind, name string, root int6
 }
 
 func (o *Operator) changeStatus(ctx context.Context, id int64, status string) error {
-	if _, err := o.privateNode(ctx, id, o.Profile.RegistryRoot, "process-capability"); err != nil {
+	return o.changeRecordStatus(ctx, id, "process-capability", status)
+}
+
+func (o *Operator) changeRecordStatus(ctx context.Context, id int64, kind, status string) error {
+	if _, err := o.privateNode(ctx, id, o.Profile.RegistryRoot, kind); err != nil {
 		return err
 	}
 	if err := o.Store.SetTaskStatus(ctx, id, status); err != nil {
 		return err
 	}
-	n, err := o.privateNode(ctx, id, o.Profile.RegistryRoot, "process-capability")
+	n, err := o.privateNode(ctx, id, o.Profile.RegistryRoot, kind)
 	if err != nil || n.Status != status {
 		return failure("registry_unavailable", "lifecycle readback failed")
 	}
@@ -330,7 +376,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 	if err != nil {
 		return repair.details("definition_load"), err
 	}
-	if err = s.operator.recheck(snapshot); err != nil {
+	if _, err = s.operator.recheck(ctx, snapshot); err != nil {
 		return repair.details("definition_admission"), err
 	}
 	repair.process.SHA256 = snapshot.Hash
