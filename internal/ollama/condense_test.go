@@ -70,7 +70,7 @@ func TestTheNativeCondensationCallOffersNoToolSoTheModelCannotAnswerWithARecallR
 	}
 }
 
-func TestTheNativeCondensationCallSendsTheWholePromptAsASingleUserMessageAndStreamFalse(t *testing.T) {
+func TestTheNativeCondensationCallSendsTheWholePromptAsASingleUserMessageAndStreamTrue(t *testing.T) {
 	t.Parallel()
 
 	srv, captured := capturingServer(t, nativeCondenseOK)
@@ -93,8 +93,8 @@ func TestTheNativeCondensationCallSendsTheWholePromptAsASingleUserMessageAndStre
 	if sent.Model != "ai/gemma4-requested" {
 		t.Fatalf("model = %q, want %q", sent.Model, "ai/gemma4-requested")
 	}
-	if sent.Stream {
-		t.Fatalf("stream = true; the pass reads one JSON object and never a stream")
+	if !sent.Stream {
+		t.Fatalf("stream = false; a whole-body reply is silent for the whole generation")
 	}
 	if len(sent.Messages) != 1 {
 		t.Fatalf("want exactly one message, got %d; body=%s", len(sent.Messages), captured.Body)

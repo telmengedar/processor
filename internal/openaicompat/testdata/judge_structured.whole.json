@@ -1,0 +1,1 @@
+{"id":"chatcmpl-94","object":"chat.completion","created":1766221380,"model":"gemma4-served","choices":[{"index":0,"message":{"role":"assistant","content":"{\"decision\":\"write\",\"text\":\"naïve note\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":300,"completion_tokens":21,"total_tokens":321}}

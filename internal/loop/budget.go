@@ -47,7 +47,7 @@ func (f Floors) Resolved() Floors {
 	return f
 }
 
-// CallSite is one model call the product can issue: the output budget it declares (0 for none), the prompt it may send, and the bound that will cut it.
+// CallSite is one model call the product can issue: the output budget it declares (0 for none), the prompt it may send, and the bound its prompt half is priced against.
 type CallSite struct {
 	Name          string
 	Budget        int
@@ -75,14 +75,14 @@ func (h Headroom) Affordable() bool {
 	return h.Spare > 0
 }
 
-// JudgementBound is the bound that cuts one judgement call: the adapter's own client bound, or the run bound's per-call share once the derivation and one substance wait are spent, whichever is smaller.
-func JudgementBound(clientBound, runBound time.Duration) time.Duration {
-	return min(clientBound, (runBound-DerivationBound-FillWait)/MaxModelCalls)
+// JudgementBound is the bound the prompt half of one judgement call is priced against: the adapter's silence bound, which is the longest the endpoint may send nothing before its first byte and never a call's total duration, or the run bound's per-call share once the derivation and one substance wait are spent, whichever is smaller.
+func JudgementBound(silenceBound, runBound time.Duration) time.Duration {
+	return min(silenceBound, (runBound-DerivationBound-FillWait)/MaxModelCalls)
 }
 
 // CallSites is every site a run issues a model call at.
-func CallSites(clientBound, runBound time.Duration) []CallSite {
-	judgement := JudgementBound(clientBound, runBound)
+func CallSites(silenceBound, runBound time.Duration) []CallSite {
+	judgement := JudgementBound(silenceBound, runBound)
 	return []CallSite{
 		{Name: SiteDerivation, PromptCeiling: DerivationPromptCeiling, Bound: DerivationBound},
 		{Name: SiteJudgement, PromptCeiling: JudgementPromptCeiling, Bound: judgement},

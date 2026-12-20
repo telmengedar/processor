@@ -88,7 +88,7 @@ func TestJudgePostsToTheNativeChatRoute(t *testing.T) {
 	}
 }
 
-func TestJudgeSendsStreamFalseExplicitlySoTheEndpointRepliesWithOneJSONObject(t *testing.T) {
+func TestJudgeSendsStreamTrueExplicitlySoTheEndpointRepliesChunkByChunk(t *testing.T) {
 	t.Parallel()
 
 	srv, captured := capturingServer(t, doneResponse)
@@ -103,10 +103,10 @@ func TestJudgeSendsStreamFalseExplicitlySoTheEndpointRepliesWithOneJSONObject(t 
 		t.Fatalf("decode request body: %v; body=%s", err, captured.Body)
 	}
 	if got.Stream == nil {
-		t.Fatalf("request omits stream; body=%s — omitted means the endpoint streams and the single-object decode fails", captured.Body)
+		t.Fatalf("request omits stream; body=%s", captured.Body)
 	}
-	if *got.Stream {
-		t.Fatalf("stream = true, want false")
+	if !*got.Stream {
+		t.Fatalf("stream = false, want true: a whole-body reply is silent for the whole generation")
 	}
 }
 
@@ -659,7 +659,7 @@ func TestJudgeNamesTheOllamaAdapterAndTheNativeRouteItPostedTo(t *testing.T) {
 	}
 }
 
-func TestNewOllamaClientDefaultsToATimeoutBoundHTTPClientWhenNoneIsSupplied(t *testing.T) {
+func TestNewOllamaClientFallsBackToAClientWithoutATotalTimeoutAndTheFiveMinuteSilenceBound(t *testing.T) {
 	t.Parallel()
 
 	c := NewClient("http://model.invalid", "model-x", "", loop.Sampling{}, nil)
@@ -667,12 +667,15 @@ func TestNewOllamaClientDefaultsToATimeoutBoundHTTPClientWhenNoneIsSupplied(t *t
 	if c.httpClient == nil {
 		t.Fatal("httpClient is nil after NewClient was given none, want the fallback client")
 	}
-	if c.httpClient.Timeout != DefaultTimeout {
-		t.Fatalf("fallback client timeout = %v, want %v — a non-nil client with no timeout trades a fast loud failure for an unbounded hang", c.httpClient.Timeout, DefaultTimeout)
+	if c.httpClient.Timeout != 0 {
+		t.Fatalf("fallback client timeout = %v, want none: a total timeout cuts a generation that is still producing tokens", c.httpClient.Timeout)
+	}
+	if c.bound() != 5*time.Minute {
+		t.Fatalf("silence bound = %v, want 5m: a client with no silence bound hangs on a silent endpoint", c.bound())
 	}
 }
 
-func TestTheZeroValueOllamaClientsAccessorAlsoYieldsATimeoutBoundClientNotMerelyANonNilOne(t *testing.T) {
+func TestTheZeroValueOllamaClientAlsoYieldsAFallbackClientAndTheFiveMinuteSilenceBound(t *testing.T) {
 	t.Parallel()
 
 	c := Client{}
@@ -681,8 +684,25 @@ func TestTheZeroValueOllamaClientsAccessorAlsoYieldsATimeoutBoundClientNotMerely
 	if got == nil {
 		t.Fatal("client() returned nil on a zero-value Client, want the fallback client")
 	}
-	if got.Timeout != DefaultTimeout {
-		t.Fatalf("fallback client timeout = %v, want %v", got.Timeout, DefaultTimeout)
+	if got.Timeout != 0 {
+		t.Fatalf("fallback client timeout = %v, want none", got.Timeout)
+	}
+	if c.bound() != 5*time.Minute {
+		t.Fatalf("zero-value silence bound = %v, want 5m: a zero bound would fail every call at once", c.bound())
+	}
+}
+
+func TestWithSilenceBoundReplacesTheBoundOfTheCopyAndLeavesTheOriginalAlone(t *testing.T) {
+	t.Parallel()
+
+	original := NewClient("http://model.invalid", "model-x", "", loop.Sampling{}, nil)
+	selected := original.WithSilenceBound(15 * time.Minute)
+
+	if selected.bound() != 15*time.Minute {
+		t.Fatalf("copy silence bound = %v, want 15m", selected.bound())
+	}
+	if original.bound() != 5*time.Minute {
+		t.Fatalf("original silence bound = %v, want it untouched at 5m", original.bound())
 	}
 }
 

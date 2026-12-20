@@ -10,6 +10,7 @@ import (
 
 	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/openaiprofile"
+	"github.com/telmengedar/processor/internal/silence"
 )
 
 var errProfileUnavailable = errors.New("profiled model request unavailable")
@@ -27,6 +28,7 @@ func (c *Client) profileRequest(ctx context.Context, payload any) ([]byte, error
 	if c.profile.ReasoningEffort() != "" {
 		fields["reasoning_effort"], _ = json.Marshal(c.profile.ReasoningEffort())
 	}
+	delete(fields, "stream_options")
 	fields["stream"] = json.RawMessage("false")
 	metadata := c.profile.RequestMetadata()
 	if len(metadata) > 0 {
@@ -45,16 +47,24 @@ func (c *Client) profileRequest(ctx context.Context, payload any) ([]byte, error
 	if c.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
-	resp, err := c.client().Do(req)
+	watch := silence.Begin(ctx, c.bound())
+	defer watch.End()
+	resp, err := watch.Do(c.client(), req)
 	if err != nil {
-		return nil, errProfileUnavailable
+		return nil, profileFailure(watch)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, c.profileResponseError(resp.StatusCode, resp.Body)
+		if err = c.profileResponseError(resp.StatusCode, resp.Body); err == errProfileUnavailable {
+			return nil, profileFailure(watch)
+		}
+		return nil, err
 	}
 	raw, err = io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-	if err != nil || len(raw) > 1<<20 || openaiprofile.ValidateJSON(raw, true) != nil {
+	if err != nil {
+		return nil, profileFailure(watch)
+	}
+	if len(raw) > 1<<20 || openaiprofile.ValidateJSON(raw, true) != nil {
 		return nil, errProfileUnavailable
 	}
 	var wire chatResponse
@@ -75,6 +85,13 @@ func (c *Client) profileRequest(ctx context.Context, payload any) ([]byte, error
 		return nil, errProfileUnavailable
 	}
 	return raw, nil
+}
+
+func profileFailure(watch *silence.Watch) error {
+	if silent := watch.Fired(); silent != nil {
+		return silent
+	}
+	return errProfileUnavailable
 }
 
 func (c *Client) profileResponseError(status int, body io.Reader) error {

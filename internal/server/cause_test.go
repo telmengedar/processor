@@ -31,7 +31,7 @@ func errorMessage(t *testing.T, rec *httptest.ResponseRecorder) string {
 func TestRunsReports502WithTheModelCallsOwnCauseBehindTheClassSentence(t *testing.T) {
 	t.Parallel()
 
-	const cause = "openaicompat: model=ai/llama3.2 endpoint=http://host.example/v1/chat/completions request=76490 B elapsed=3.7s (client bound 5m0s): unexpected status 500: the endpoint rejected the request"
+	const cause = "openaicompat: model=ai/llama3.2 endpoint=http://host.example/v1/chat/completions request=76490 B elapsed=3.7s (silence bound 5m0s): unexpected status 500: the endpoint rejected the request"
 	graph := stubGraph{anchor: loop.Anchor{ID: 42, Substance: "anchor body"}, found: true}
 	turn := loop.NewTurn(graph, &stubModel{err: errors.New(cause)}, nil, fixedSystem("system text"), "test-model", testLogger())
 

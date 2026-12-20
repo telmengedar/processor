@@ -1,0 +1,1 @@
+{"id":"chatcmpl-93","object":"chat.completion","created":1766221320,"model":"gemma4-served","choices":[{"index":0,"message":{"role":"assistant","content":"The answer begins with a long preamble and is cut"},"finish_reason":"length"}],"usage":{"prompt_tokens":500,"completion_tokens":173,"total_tokens":673}}

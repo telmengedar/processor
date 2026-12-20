@@ -1,0 +1,16 @@
+data: {"id":"chatcmpl-91","object":"chat.completion.chunk","created":1766221200,"model":"gemma4-served","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":"The question is about "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-91","object":"chat.completion.chunk","created":1766221200,"model":"gemma4-served","choices":[{"index":0,"delta":{"reasoning":"the escalation policy."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-91","object":"chat.completion.chunk","created":1766221200,"model":"gemma4-served","choices":[{"index":0,"delta":{"content":"The policy lives on "},"finish_reason":null}]}
+
+: keep-alive
+
+data: {"id":"chatcmpl-91","object":"chat.completion.chunk","created":1766221200,"model":"gemma4-served","choices":[{"index":0,"delta":{"content":"node 41, café rota."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-91","object":"chat.completion.chunk","created":1766221200,"model":"gemma4-served","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-91","object":"chat.completion.chunk","created":1766221200,"model":"gemma4-served","choices":[],"usage":{"prompt_tokens":812,"completion_tokens":29,"total_tokens":841}}
+
+data: [DONE]
+

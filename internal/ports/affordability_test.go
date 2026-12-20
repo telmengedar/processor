@@ -35,7 +35,7 @@ func reportWithBudget(t *testing.T, floorsConfig boot.FloorsConfig, budget int) 
 	}
 
 	var logged bytes.Buffer
-	StateAffordability(slog.New(slog.NewTextHandler(&logged, nil)), floors, sites)
+	StateAffordability(slog.New(slog.NewTextHandler(&logged, nil)), floors, sites, false)
 
 	return strings.Split(strings.TrimRight(logged.String(), "\n"), "\n")
 }
@@ -187,6 +187,35 @@ func TestBootStatesTheDeclaredFloorsThemselvesAsDeclarationsRatherThanAsMeasurem
 	}
 }
 
+func TestBootStatesThatTheJudgementPromptIsPricedAgainstTheLongestSilenceAndNotACallsTotalDuration(t *testing.T) {
+	t.Parallel()
+
+	lines := report(t, declared(10, 3_000))
+
+	if !strings.Contains(lines[0], "longest silence the endpoint may keep before its first byte") || !strings.Contains(lines[0], "not the call's total duration") {
+		t.Fatalf("the first boot line does not say what the bound a judgement prompt is priced against is; line=%s", lines[0])
+	}
+}
+
+func TestBootStatesThatAProfiledJudgementModelsBoundIsTheWaitForTheWholeReplyAndNotASilence(t *testing.T) {
+	t.Parallel()
+
+	floors, sites, err := Affordability(boot.ProtocolOpenAICompat, declared(10, 3_000), reportRunBound, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged bytes.Buffer
+	StateAffordability(slog.New(slog.NewTextHandler(&logged, nil)), floors, sites, true)
+	first := strings.SplitN(logged.String(), "\n", 2)[0]
+
+	if !strings.Contains(first, "profiled") || !strings.Contains(first, "answers unstreamed") || !strings.Contains(first, "longest wait for the whole reply") {
+		t.Fatalf("the first boot line does not say a profiled model's bound is the wait for the whole reply; line=%s", first)
+	}
+	if strings.Contains(first, "never cut") || strings.Contains(first, "not the call's total duration") {
+		t.Fatalf("the first boot line still promises a producing call is never cut for a profiled model; line=%s", first)
+	}
+}
+
 func TestADeploymentThatDeclaresNoFloorIsCheckedAgainstTheProductsOwnDeclaration(t *testing.T) {
 	t.Parallel()
 
@@ -218,8 +247,8 @@ func TestADeploymentsOwnDeclarationIsPreferredToTheProductsAndReachesTheCheck(t 
 func TestNoAffordabilityIsClaimedForAProtocolThisBinaryHasNoAdapterFor(t *testing.T) {
 	t.Parallel()
 
-	if _, err := ClientBound("responses"); err == nil {
-		t.Fatal("a protocol with no adapter reported a client bound, which is a bound nothing enforces")
+	if _, err := SilenceBound("responses"); err == nil {
+		t.Fatal("a protocol with no adapter reported a silence bound, which is a bound nothing enforces")
 	}
 
 	_, sites, err := Affordability("responses", boot.FloorsConfig{}, reportRunBound, 0)

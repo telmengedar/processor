@@ -149,7 +149,10 @@ func noteTool() wireTool {
 }
 
 type chatResponse struct {
+	Model           string              `json:"model"`
 	Message         wireResponseMessage `json:"message"`
+	Done            bool                `json:"done"`
+	Error           string              `json:"error"`
 	DoneReason      string              `json:"done_reason"`
 	PromptEvalCount *int                `json:"prompt_eval_count"`
 	EvalCount       *int                `json:"eval_count"`

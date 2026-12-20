@@ -178,7 +178,14 @@ func TestRunBuildsTheJudgementModelWithTheConfiguredTimeout(t *testing.T) {
 func TestRunPricesTheAffordabilityReportAtTheConfiguredModelTimeout(t *testing.T) {
 	args := callArguments(t, runFunc(t), "ports", "Affordability")
 	if len(args) != 4 || args[3] != "limits.ModelTimeout" {
-		t.Fatalf("ports.Affordability takes %v: the boot report would price a client bound that is not in force", args)
+		t.Fatalf("ports.Affordability takes %v: the boot report would price a silence bound that is not in force", args)
+	}
+}
+
+func TestRunTellsTheAffordabilityReportWhetherTheJudgementModelIsProfiled(t *testing.T) {
+	args := callArguments(t, runFunc(t), "ports", "StateAffordability")
+	if len(args) != 4 || args[3] != "modelCfg.OpenAIProfile != nil" {
+		t.Fatalf("ports.StateAffordability takes %v: a profiled model would be reported as one whose bound is a silence", args)
 	}
 }
 

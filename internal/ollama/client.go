@@ -10,13 +10,13 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/redacturl"
+	"github.com/telmengedar/processor/internal/silence"
 )
 
-// DefaultTimeout bounds the model call when the caller supplies no *http.Client.
+// DefaultTimeout is the longest silence one model call tolerates unless WithSilenceBound sets another.
 const DefaultTimeout = 5 * time.Minute
 
 const adapterName = "ollama"
@@ -58,6 +58,7 @@ type Client struct {
 	contextTokens map[string]int
 	sampling      loop.Sampling
 	httpClient    *http.Client
+	silence       time.Duration
 }
 
 // NewClient builds a Client against baseURL, requesting modelID and sampling on every call, a judgement call's own temperature replacing the sampling's for that call.
@@ -81,8 +82,15 @@ func (c *Client) WithModel(modelID string) loop.ModelPort {
 	return &selected
 }
 
+// WithSilenceBound returns a client that fails a call once the endpoint has sent nothing for bound.
+func (c *Client) WithSilenceBound(bound time.Duration) *Client {
+	selected := *c
+	selected.silence = bound
+	return &selected
+}
+
 func defaultHTTPClient() *http.Client {
-	return &http.Client{Timeout: DefaultTimeout}
+	return &http.Client{}
 }
 
 func (c *Client) client() *http.Client {
@@ -92,6 +100,13 @@ func (c *Client) client() *http.Client {
 	return c.httpClient
 }
 
+func (c *Client) bound() time.Duration {
+	if c.silence <= 0 {
+		return DefaultTimeout
+	}
+	return c.silence
+}
+
 // Judge runs one judgement step against the endpoint.
 func (c *Client) Judge(ctx context.Context, in loop.JudgeInput) (loop.JudgeResult, error) {
 	started := time.Now()
@@ -99,9 +114,9 @@ func (c *Client) Judge(ctx context.Context, in loop.JudgeInput) (loop.JudgeResul
 
 	result, requestBytes, err := c.judge(ctx, in, endpoint)
 	if err != nil {
-		return loop.JudgeResult{}, fmt.Errorf("ollama: model=%s endpoint=%s request=%d B elapsed=%s (client bound %s): %w",
+		return loop.JudgeResult{}, fmt.Errorf("ollama: model=%s endpoint=%s request=%d B elapsed=%s (silence bound %s): %w",
 			c.modelID, redacturl.URL(endpoint), requestBytes,
-			time.Since(started).Round(time.Millisecond), c.client().Timeout, err)
+			time.Since(started).Round(time.Millisecond), c.bound(), err)
 	}
 	return result, nil
 }
@@ -111,7 +126,7 @@ func (c *Client) judge(ctx context.Context, in loop.JudgeInput, endpoint string)
 	reqBody := chatRequest{
 		Model:    c.modelID,
 		Messages: buildMessages(in),
-		Stream:   false,
+		Stream:   true,
 		Think:    in.Thinking,
 		Options: wireOptions{
 			NumCtx:      c.contextTokens[c.modelID],
@@ -143,7 +158,9 @@ func (c *Client) judge(ctx context.Context, in loop.JudgeInput, endpoint string)
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 
-	resp, err := c.client().Do(req)
+	watch := silence.Begin(ctx, c.bound())
+	defer watch.End()
+	resp, err := watch.Do(c.client(), req)
 	if err != nil {
 		return loop.JudgeResult{}, len(body), fmt.Errorf("request failed: %w", redacturl.Error(err))
 	}
@@ -153,24 +170,14 @@ func (c *Client) judge(ctx context.Context, in loop.JudgeInput, endpoint string)
 		return loop.JudgeResult{}, len(body), fmt.Errorf("unexpected status %d: %s", resp.StatusCode, readUpstreamMessage(resp.Body))
 	}
 
-	var wire chatResponse
-	if in.NoteDecisionOutput || in.StructuredAllowedActions != nil {
-		raw, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return loop.JudgeResult{}, len(body), fmt.Errorf("read structured response: %w", err)
-		}
-		if !utf8.Valid(raw) {
-			return loop.JudgeResult{}, len(body), fmt.Errorf("structured response is not UTF-8")
-		}
-		if err := json.Unmarshal(raw, &wire); err != nil {
-			return loop.JudgeResult{}, len(body), fmt.Errorf("decode response: %w", err)
-		}
-	} else if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
+	structured := in.NoteDecisionOutput || in.StructuredAllowedActions != nil
+	wire, err := decodeChat(resp.Body, structured, 0)
+	if err != nil {
 		return loop.JudgeResult{}, len(body), fmt.Errorf("decode response: %w", err)
 	}
 
 	var result loop.JudgeResult
-	if in.NoteDecisionOutput || in.StructuredAllowedActions != nil {
+	if structured {
 		result = loop.JudgeResult{Answer: wire.Message.Content, RawReason: wire.DoneReason, Reason: loop.Answered, ReasoningBytes: len(wire.Message.Thinking), Usage: translateUsage(wire.PromptEvalCount, wire.EvalCount), UnofferedToolCalls: len(wire.Message.ToolCalls)}
 	} else {
 		result = translate(wire, in.Offered)

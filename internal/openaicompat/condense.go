@@ -9,6 +9,7 @@ import (
 
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/redacturl"
+	"github.com/telmengedar/processor/internal/silence"
 )
 
 const (
@@ -34,19 +35,16 @@ type CondenseResult struct {
 }
 
 type condenseRequest struct {
-	Model            string        `json:"model"`
-	Messages         []wireMessage `json:"messages"`
-	MaxTokens        int           `json:"max_tokens,omitempty"`
-	ReasoningEffort  string        `json:"reasoning_effort,omitempty"`
-	Temperature      *float64      `json:"temperature,omitempty"`
-	TopP             *float64      `json:"top_p,omitempty"`
-	FrequencyPenalty float64       `json:"frequency_penalty"`
-	PresencePenalty  float64       `json:"presence_penalty"`
-}
-
-type condenseResponse struct {
-	Model   string       `json:"model"`
-	Choices []wireChoice `json:"choices"`
+	Model            string             `json:"model"`
+	Messages         []wireMessage      `json:"messages"`
+	Stream           bool               `json:"stream"`
+	StreamOptions    *wireStreamOptions `json:"stream_options,omitempty"`
+	MaxTokens        int                `json:"max_tokens,omitempty"`
+	ReasoningEffort  string             `json:"reasoning_effort,omitempty"`
+	Temperature      *float64           `json:"temperature,omitempty"`
+	TopP             *float64           `json:"top_p,omitempty"`
+	FrequencyPenalty float64            `json:"frequency_penalty"`
+	PresencePenalty  float64            `json:"presence_penalty"`
 }
 
 // Condense runs one offline condensation call: a single user message, no tools, the repetition penalties pinned to zero, and the endpoint's reasoning channel switched off.
@@ -59,6 +57,8 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 	payload := condenseRequest{
 		Model:            c.modelID,
 		Messages:         []wireMessage{{Role: "user", Content: prompt}},
+		Stream:           true,
+		StreamOptions:    &wireStreamOptions{IncludeUsage: true},
 		MaxTokens:        maxOutputTokens,
 		ReasoningEffort:  reasoningEffortNone,
 		Temperature:      c.sampling.Temperature,
@@ -81,7 +81,7 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 		if err != nil {
 			return CondenseResult{Sampling: sampling}, true, err
 		}
-		var wire condenseResponse
+		var wire chatResponse
 		if json.Unmarshal(raw, &wire) != nil {
 			return CondenseResult{Sampling: sampling}, true, errProfileUnavailable
 		}
@@ -103,7 +103,9 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 
-	resp, err := c.client().Do(req)
+	watch := silence.Begin(ctx, c.bound())
+	defer watch.End()
+	resp, err := watch.Do(c.client(), req)
 	if err != nil {
 		return CondenseResult{Sampling: sampling}, true, fmt.Errorf("openaicompat: request failed: %w", redacturl.Error(err))
 	}
@@ -113,8 +115,8 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 		return CondenseResult{Sampling: sampling}, true, fmt.Errorf("openaicompat: unexpected status %d: %s", resp.StatusCode, readUpstreamMessage(resp.Body))
 	}
 
-	var wire condenseResponse
-	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
+	wire, err := decodeCompletion(resp, false, 0)
+	if err != nil {
 		return CondenseResult{Sampling: sampling}, true, fmt.Errorf("openaicompat: decode response: %w", err)
 	}
 	if len(wire.Choices) == 0 {

@@ -80,7 +80,7 @@ func TestAnUnlimitedSiteIsAffordableExactlyWhenItsPromptFitsTheShareOfItsBoundTh
 	}
 }
 
-func TestTheJudgementBoundIsTheRunBoundsPerCallShareWhereTheClientBoundIsTheLooserOfTheTwo(t *testing.T) {
+func TestTheJudgementBoundIsTheRunBoundsPerCallShareWhereTheSilenceBoundIsTheLooserOfTheTwo(t *testing.T) {
 	t.Parallel()
 
 	const want = 80 * time.Second
@@ -90,13 +90,13 @@ func TestTheJudgementBoundIsTheRunBoundsPerCallShareWhereTheClientBoundIsTheLoos
 	}
 }
 
-func TestTheJudgementBoundIsTheClientBoundWhereThatIsTheTighterOfTheTwo(t *testing.T) {
+func TestTheJudgementBoundIsTheSilenceBoundWhereThatIsTheTighterOfTheTwo(t *testing.T) {
 	t.Parallel()
 
-	const clientBound = 20 * time.Second
+	const silenceBound = 20 * time.Second
 
-	if got := JudgementBound(clientBound, 10*time.Minute); got != clientBound {
-		t.Fatalf("JudgementBound = %v, want the adapter's own %v — a bound tighter than the run's share is the one that cuts the call", got, clientBound)
+	if got := JudgementBound(silenceBound, 10*time.Minute); got != silenceBound {
+		t.Fatalf("JudgementBound = %v, want the adapter's own %v — a bound tighter than the run's share is the one the prompt is priced against", got, silenceBound)
 	}
 }
 

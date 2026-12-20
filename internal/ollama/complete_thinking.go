@@ -10,6 +10,7 @@ import (
 
 	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/redacturl"
+	"github.com/telmengedar/processor/internal/silence"
 )
 
 func (c *Client) SelectModel(ctx context.Context, modelID string) (completion.Model, error) {
@@ -39,7 +40,9 @@ func (c *Client) modelMetadata(ctx context.Context) (map[string]json.RawMessage,
 	if c.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
-	resp, err := c.client().Do(req)
+	watch := silence.Begin(ctx, c.bound())
+	defer watch.End()
+	resp, err := watch.Do(c.client(), req)
 	if err != nil {
 		return nil, fmt.Errorf("model metadata transport: %w", redacturl.Error(err))
 	}

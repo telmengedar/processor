@@ -108,7 +108,7 @@ func TestNativeModelSelectionPrecedencePreservesWireAndDefaults(t *testing.T) {
 			io.WriteString(w, `{}`)
 			return
 		}
-		if r.URL.Path != "/base/api/chat" || string(fields["options"]) != `{"temperature":0.2,"top_p":0.9}` || string(fields["think"]) != "false" || string(fields["stream"]) != "false" || fields["tools"] != nil {
+		if r.URL.Path != "/base/api/chat" || string(fields["options"]) != `{"temperature":0.2,"top_p":0.9}` || string(fields["think"]) != "false" || string(fields["stream"]) != "true" || fields["tools"] != nil {
 			t.Errorf("wire settings changed: %s %v", r.URL.Path, fields)
 		}
 		var messages []completion.Message
@@ -258,7 +258,7 @@ func TestNativeSelectedModelThinkingUsesExactSelectedMetadata(t *testing.T) {
 					t.Error("thinking selector leaked")
 				}
 				chats++
-				io.WriteString(w, `{"message":{"content":"ok"}}`)
+				io.WriteString(w, `{"message":{"content":"ok"},"done":true}`)
 			}))
 			defer srv.Close()
 			result := (&process.Engine{Graph: g, Model: ollama.NewClient(srv.URL, "configured", "", loop.Sampling{}, srv.Client())}).Run(context.Background(), process.Request{ProcessID: p.ProcessID, Model: new("selected"), Arguments: map[string]any{"message": "message"}})
@@ -293,7 +293,7 @@ func TestNativeModelSelectionRepairUsesOwnModel(t *testing.T) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		chats = append(chats, body.Model)
-		_ = json.NewEncoder(w).Encode(map[string]any{"message": map[string]any{"content": texts[len(chats)-1]}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"message": map[string]any{"content": texts[len(chats)-1]}, "done": true})
 	}))
 	defer srv.Close()
 	result := (&process.Engine{Graph: g, Model: ollama.NewClient(srv.URL, "configured", "", loop.Sampling{}, srv.Client())}).Run(context.Background(), process.Request{ProcessID: p.ProcessID, Model: new("run"), Arguments: map[string]any{"message": "message", "persona": 90}})
@@ -320,7 +320,7 @@ func TestNativeModelSelectionConcurrentRequestsKeepConfiguredClient(t *testing.T
 			return
 		}
 		chats[body.Model]++
-		io.WriteString(w, `{"message":{"content":"ok"}}`)
+		io.WriteString(w, `{"message":{"content":"ok"},"done":true}`)
 	}))
 	defer srv.Close()
 	client := ollama.NewClient(srv.URL, "configured", "", loop.Sampling{}, srv.Client())
@@ -377,13 +377,13 @@ func TestNativeModelSelectionToolRoundUsesCurrentJudgementModel(t *testing.T) {
 			if len(body.Tools) != 2 {
 				t.Error("offered tools changed")
 			}
-			io.WriteString(w, `{"message":{"tool_calls":[{"id":"tool-call","function":{"name":"read_node","arguments":{"id":91}}}]}}`)
+			io.WriteString(w, `{"message":{"tool_calls":[{"id":"tool-call","function":{"name":"read_node","arguments":{"id":91}}}]},"done":true}`)
 			return
 		}
 		if len(chats) == 2 && (len(body.Messages) != 4 || !strings.Contains(string(body.Messages[3]), "observed-result") || !strings.Contains(string(body.Messages[3]), "tool-call")) {
 			t.Error("tool round messages changed")
 		}
-		io.WriteString(w, `{"message":{"content":"ACCEPT"}}`)
+		io.WriteString(w, `{"message":{"content":"ACCEPT"},"done":true}`)
 	}))
 	defer srv.Close()
 	result := (&process.Engine{Graph: g, Model: ollama.NewClient(srv.URL, "configured", "", loop.Sampling{}, srv.Client())}).Run(context.Background(), process.Request{ProcessID: p.ProcessID, Model: new("run"), Arguments: map[string]any{"message": "message", "persona": 90}})
@@ -417,7 +417,7 @@ func TestNativeModelSelectionShadowedDefaultAndReturnOnlySkipPreflight(t *testin
 				return
 			}
 			chats++
-			io.WriteString(w, `{"message":{"content":"ok"}}`)
+			io.WriteString(w, `{"message":{"content":"ok"},"done":true}`)
 		}))
 		result := (&process.Engine{Graph: g, Model: ollama.NewClient(srv.URL, "configured", "", loop.Sampling{}, srv.Client())}).Run(context.Background(), process.Request{ProcessID: p.ProcessID, Model: new("shadowed"), Arguments: map[string]any{"message": "message"}})
 		srv.Close()
@@ -471,7 +471,7 @@ func TestNativeModelSelectionRunDefaultSupportsV1WithoutAuthoredOverride(t *test
 			return
 		}
 		chats++
-		io.WriteString(w, `{"message":{"content":"reply"}}`)
+		io.WriteString(w, `{"message":{"content":"reply"},"done":true}`)
 	}))
 	defer srv.Close()
 	result := (&process.Engine{Graph: g, Model: ollama.NewClient(srv.URL, "configured", "", loop.Sampling{}, srv.Client())}).Run(context.Background(), process.Request{ProcessID: p.ProcessID, Model: new("selected"), Arguments: map[string]any{"message": "message", "persona": 90}})

@@ -122,13 +122,13 @@ func TestLoadedModelContextSurvivesNativeToolsAndContinuationSelection(t *testin
 			if len(body.Tools) != 2 {
 				t.Error("expected offered tools")
 			}
-			_, _ = io.WriteString(w, `{"message":{"tool_calls":[{"id":"tool-call","function":{"name":"read_node","arguments":{"id":91}}}]}}`)
+			_, _ = io.WriteString(w, `{"message":{"tool_calls":[{"id":"tool-call","function":{"name":"read_node","arguments":{"id":91}}}]},"done":true}`)
 			return
 		}
 		if len(chats) == 2 && (len(body.Messages) != 4 || !strings.Contains(string(body.Messages[3]), "observed-result")) {
 			t.Error("tool continuation not exercised")
 		}
-		_, _ = io.WriteString(w, `{"message":{"content":"ACCEPT"}}`)
+		_, _ = io.WriteString(w, `{"message":{"content":"ACCEPT"},"done":true}`)
 	}))
 	defer upstream.Close()
 	model := contextConfiguredModel(t, upstream.URL, `{"selection":65536,"continuation":32768,"run":131072}`)

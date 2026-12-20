@@ -1,0 +1,10 @@
+data: {"id":"chatcmpl-93","object":"chat.completion.chunk","created":1766221320,"model":"gemma4-served","choices":[{"index":0,"delta":{"role":"assistant","content":"The answer begins with "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-93","object":"chat.completion.chunk","created":1766221320,"model":"gemma4-served","choices":[{"index":0,"delta":{"content":"a long preamble and is cut"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-93","object":"chat.completion.chunk","created":1766221320,"model":"gemma4-served","choices":[{"index":0,"delta":{},"finish_reason":"length"}]}
+
+data: {"id":"chatcmpl-93","object":"chat.completion.chunk","created":1766221320,"model":"gemma4-served","choices":[],"usage":{"prompt_tokens":500,"completion_tokens":173,"total_tokens":673}}
+
+data: [DONE]
+

@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"time"
 
 	"github.com/telmengedar/processor/internal/boot"
@@ -148,20 +147,16 @@ func Fill(cfg boot.ModelConfig, graph condense.GraphPort, logger *slog.Logger) (
 	return fill.New(graph, model, nil, logger), nil
 }
 
-// Model builds the model port that cfg's protocol names, sending sampling with every call and cutting a call at timeout, or at the adapter's own bound where timeout is zero.
-func Model(cfg boot.ModelConfig, sampling loop.Sampling, timeout time.Duration) (loop.ModelPort, error) {
-	var client *http.Client
-	if timeout > 0 {
-		client = &http.Client{Timeout: timeout}
-	}
+// Model builds the model port that cfg's protocol names, sending sampling with every call and failing a call once the endpoint has sent nothing for silence, or for the adapter's own bound where silence is zero.
+func Model(cfg boot.ModelConfig, sampling loop.Sampling, silence time.Duration) (loop.ModelPort, error) {
 	switch cfg.Protocol {
 	case boot.ProtocolOpenAICompat:
-		return openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, client).WithProfile(cfg.OpenAIProfile)
+		return openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, nil).WithSilenceBound(silence).WithProfile(cfg.OpenAIProfile)
 	case boot.ProtocolOllama:
 		if cfg.OpenAIProfile != nil {
 			return nil, fmt.Errorf("OpenAI profile requires openai-compat protocol")
 		}
-		return ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, client).WithContextTokens(cfg.ContextTokens)
+		return ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, nil).WithSilenceBound(silence).WithContextTokens(cfg.ContextTokens)
 	}
 	return nil, fmt.Errorf("model protocol %q has no adapter in this binary", cfg.Protocol)
 }

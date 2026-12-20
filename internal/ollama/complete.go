@@ -5,14 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 
 	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/redacturl"
+	"github.com/telmengedar/processor/internal/silence"
 )
+
+const completionBytes = 1 << 20
 
 type completeMessage struct {
 	Role    string         `json:"role"`
@@ -64,7 +66,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		Stream   bool                `json:"stream"`
 		Think    completion.Thinking `json:"think"`
 		Options  wireOptions         `json:"options"`
-	}{c.modelID, messages, tools, false, thinking, wireOptions{NumCtx: c.contextTokens[c.modelID], NumPredict: in.MaxTokens, Temperature: temperature, TopP: c.sampling.TopP, FrequencyPenalty: in.FrequencyPenalty}})
+	}{c.modelID, messages, tools, true, thinking, wireOptions{NumCtx: c.contextTokens[c.modelID], NumPredict: in.MaxTokens, Temperature: temperature, TopP: c.sampling.TopP, FrequencyPenalty: in.FrequencyPenalty}})
 	if err != nil {
 		return completion.Result{}, err
 	}
@@ -76,7 +78,9 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 	if c.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
-	resp, err := c.client().Do(req)
+	watch := silence.Begin(ctx, c.bound())
+	defer watch.End()
+	resp, err := watch.Do(c.client(), req)
 	if err != nil {
 		return completion.Result{}, fmt.Errorf("completion transport: %w", redacturl.Error(err))
 	}
@@ -84,12 +88,8 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 	if resp.StatusCode != http.StatusOK {
 		return completion.Result{}, fmt.Errorf("completion status %d", resp.StatusCode)
 	}
-	var wire chatResponse
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-	if err != nil || len(raw) > 1<<20 {
-		return completion.Result{}, fmt.Errorf("completion response exceeds bound or could not be read")
-	}
-	if err = json.Unmarshal(raw, &wire); err != nil {
+	wire, err := decodeChat(resp.Body, false, completionBytes)
+	if err != nil {
 		return completion.Result{}, fmt.Errorf("decode completion: %w", err)
 	}
 	result := completion.Result{Thinking: thinking, Text: wire.Message.Content, Reasoning: wire.Message.Thinking, Temperature: temperature, FrequencyPenalty: in.FrequencyPenalty, FinishReason: wire.DoneReason, Usage: translateUsage(wire.PromptEvalCount, wire.EvalCount), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatRoute)}}

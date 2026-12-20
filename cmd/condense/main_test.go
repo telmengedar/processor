@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,12 +12,15 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/telmengedar/processor/internal/boot"
 	"github.com/telmengedar/processor/internal/condense"
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/openaiprofile"
+	"github.com/telmengedar/processor/internal/silence"
 )
 
 const oneRowCorpus = `[
@@ -380,45 +384,29 @@ func TestAPassThatCondensedNothingBecauseItsOutputBudgetRanOutExitsNonZero(t *te
 	}
 }
 
-type countingTransport struct {
-	mu    sync.Mutex
-	calls int
-}
+func TestEachProtocolsAdapterFailsNamingSilenceOnceTheEndpointHasSentNothingForTheSilenceBoundItWasBuiltWith(t *testing.T) {
+	for _, protocol := range []string{boot.ProtocolOpenAICompat, boot.ProtocolOllama} {
+		var asked atomic.Int32
+		endpoint := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			asked.Add(1)
+			_, _ = io.Copy(io.Discard, r.Body)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(2 * time.Second):
+			}
+		}))
+		t.Cleanup(endpoint.Close)
 
-func (t *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	t.mu.Lock()
-	t.calls++
-	t.mu.Unlock()
-	return http.DefaultTransport.RoundTrip(r)
-}
-
-func (t *countingTransport) count() int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.calls
-}
-
-func TestEachProtocolsAdapterCarriesItsCallOnTheHTTPClientThePassBoundsRatherThanOneOfItsOwn(t *testing.T) {
-	responses := map[string]string{
-		boot.ProtocolOpenAICompat: openAICompatCondensation,
-		boot.ProtocolOllama:       ollamaCondensation,
-	}
-
-	for protocol, response := range responses {
-		endpoint, _ := recordingModel(t, response)
-		transport := &countingTransport{}
-
-		model, err := newModel(boot.ModelConfig{Protocol: protocol, URL: endpoint.URL, ID: "ai/test-requested"},
-			loop.Sampling{}, &http.Client{Transport: transport})
+		model, err := newModel(boot.ModelConfig{Protocol: protocol, URL: endpoint.URL, ID: "ai/test-requested"}, loop.Sampling{}, 100*time.Millisecond)
 		if err != nil {
 			t.Fatalf("protocol %q: building the adapter failed: %v", protocol, err)
 		}
 
-		if _, err := model.Condense(context.Background(), "condense this", 2048); err != nil {
-			t.Fatalf("protocol %q: the condensation call failed: %v", protocol, err)
-		}
-		if transport.count() != 1 {
-			t.Fatalf("protocol %q: want the call carried on the client the pass supplied, got %d requests through it", protocol, transport.count())
+		_, err = model.Condense(context.Background(), "condense this", 2048)
+
+		var silent *silence.Error
+		if asked.Load() == 0 || !errors.As(err, &silent) || silent.Bound != 100*time.Millisecond {
+			t.Fatalf("protocol %q: asked %d times, err = %v, want a silence error carrying the 100ms bound the adapter was built with", protocol, asked.Load(), err)
 		}
 	}
 }
@@ -556,12 +544,14 @@ func TestBootStatesTheCondenseModelsControlWhenItsProtocolDiffersFromTheJudgemen
 	}
 }
 
-func TestCondenseBinaryUsesOpenAIProfileOnItsSuppliedTransport(t *testing.T) {
+func TestCondenseBinaryUsesOpenAIProfile(t *testing.T) {
 	profile, err := openaiprofile.Parse(`{"version":1,"auth":"none","metadata":{"label":"standalone-fill"}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var asked atomic.Int32
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
 		var body map[string]any
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			t.Error("bad request")
@@ -573,13 +563,12 @@ func TestCondenseBinaryUsesOpenAIProfileOnItsSuppliedTransport(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"condensed"},"finish_reason":"stop"}]}`))
 	}))
 	defer endpoint.Close()
-	transport := &countingTransport{}
-	m, err := newModel(boot.ModelConfig{Protocol: boot.ProtocolOpenAICompat, URL: endpoint.URL, ID: "opaque", OpenAIProfile: profile}, loop.Sampling{}, &http.Client{Transport: transport})
+	m, err := newModel(boot.ModelConfig{Protocol: boot.ProtocolOpenAICompat, URL: endpoint.URL, ID: "opaque", OpenAIProfile: profile}, loop.Sampling{}, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, err := m.Condense(context.Background(), "prompt", 9)
-	if err != nil || result.Text != "condensed" || transport.count() != 1 {
+	if err != nil || result.Text != "condensed" || asked.Load() != 1 {
 		t.Fatalf("condense wiring: %+v %v", result, err)
 	}
 }
