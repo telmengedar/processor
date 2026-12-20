@@ -123,7 +123,9 @@ local = context(request['context'])
 namespace = {'__name__': '__workflow__'}
 try:
     exec(compile(request['source'], '<workflow>', 'exec'), namespace)
-    if request['phase'] == 'execute':
+    if request['phase'] == 'tool':
+        response = {'value': namespace['run'](request['context'])}
+    elif request['phase'] == 'execute':
         result = namespace.get('execute', lambda c: {'mode': 'continue'})(local)
         response = {'context': local, 'result': result if isinstance(result, dict) else {}}
     else:

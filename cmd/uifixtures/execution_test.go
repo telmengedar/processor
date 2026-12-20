@@ -157,15 +157,20 @@ func TestFixtureCompletionIsDeterministicAndHonorsCancellation(t *testing.T) {
 
 func TestFixtureExecutionGraphRefusesScriptMembersAtReadBoundary(t *testing.T) {
 	t.Parallel()
-	g := newMemGraph()
-	id, _ := g.CreateProcessNode(context.Background(), "process-step-code", "Synthetic refusal")
-	_ = g.SetProcessContent(context.Background(), id, "def execute(context): return None")
-	raw, found, err := g.Node(context.Background(), id, nil)
-	if err != nil || !found || raw.Type != "process-step-code" {
-		t.Fatalf("missing refusal scenario: %+v %v", raw, err)
-	}
-	if _, found, err := (executionGraph{Graph: g}).Node(context.Background(), id, nil); found || err == nil || !strings.Contains(err.Error(), "script execution is disabled") {
-		t.Fatalf("unsafe member was not refused: found=%v err=%v", found, err)
+	for _, memberType := range []string{"process-step-code", "process-tool-code"} {
+		t.Run(memberType, func(t *testing.T) {
+			t.Parallel()
+			g := newMemGraph()
+			id, _ := g.CreateProcessNode(context.Background(), memberType, "Synthetic refusal")
+			_ = g.SetProcessContent(context.Background(), id, "def execute(context): return None")
+			raw, found, err := g.Node(context.Background(), id, nil)
+			if err != nil || !found || raw.Type != memberType {
+				t.Fatalf("missing refusal scenario: %+v %v", raw, err)
+			}
+			if _, found, err := (executionGraph{Graph: g}).Node(context.Background(), id, nil); found || err == nil || !strings.Contains(err.Error(), "script execution is disabled") {
+				t.Fatalf("unsafe member was not refused: found=%v err=%v", found, err)
+			}
+		})
 	}
 }
 

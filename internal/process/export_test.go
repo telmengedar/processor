@@ -234,6 +234,7 @@ var memberFieldDecisions = map[string]string{
 	"Step.Tool":                  "member",
 	"ContextItem.Node":           "member",
 	"Tool.Version":               "literal",
+	"Tool.Code":                  "member",
 	"GraphReadScope.Root":        "member",
 	"GraphReadScope.ResultBytes": "literal",
 	"GraphReadScope.MaxNodes":    "literal",
@@ -372,6 +373,14 @@ func TestExportRewritesEveryMemberFieldTheDecisionsName(t *testing.T) {
 			covered["GraphWriteScope.Root"] = true
 		}
 	}
+	for _, body := range exported(codeToolBlueprint()) {
+		if code, ok := body["code"]; ok {
+			if !isRef(code) {
+				t.Fatal("tool code member not rewritten")
+			}
+			covered["Tool.Code"] = true
+		}
+	}
 	for field, decision := range memberFieldDecisions {
 		if decision == "member" && !covered[field] {
 			t.Errorf("%s is decided as a member field but no test shows Export rewriting it", field)
@@ -395,4 +404,12 @@ func TestExportRefusesAMemberReferenceOutsideTheRevision(t *testing.T) {
 	if _, _, err := process.Export(snapshot); err == nil {
 		t.Fatal("a reference outside the revision was exported")
 	}
+}
+
+func codeToolBlueprint() process.Blueprint {
+	b := graphApplyBlueprint()
+	b.Name = "Code tool"
+	b.Nodes[0] = process.DraftNode{Symbol: "source", Type: "process-tool-code", Name: "source", Body: "def run(args):\n return 1"}
+	b.Nodes[1].Body = map[string]any{"version": 2, "name": "runner", "description": "Run synthetic code.", "schema": process.Schema{Type: "object", AdditionalProperties: true}, "code": symbolic("source")}
+	return b
 }

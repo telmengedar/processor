@@ -14,7 +14,7 @@ func (g executionGraph) Node(ctx context.Context, id int64, filter loop.Filter) 
 	if err != nil || !found {
 		return node, found, err
 	}
-	if node.Type == "process-step-code" {
+	if node.Type == "process-step-code" || node.Type == "process-tool-code" {
 		return loop.Anchor{}, false, errors.New("fixture script execution is disabled")
 	}
 	return node, found, nil

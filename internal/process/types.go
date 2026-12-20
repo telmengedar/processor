@@ -115,6 +115,8 @@ type Tool struct {
 	Builtin     string           `json:"builtin,omitempty"`
 	GraphWrite  *GraphWriteScope `json:"graphWrite,omitempty"`
 	Memory      *MemoryTarget    `json:"memory,omitempty"`
+	Code        int64            `json:"code,omitempty"`
+	source      string
 }
 
 type Predicate struct {

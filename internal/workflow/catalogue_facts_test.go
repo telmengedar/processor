@@ -77,7 +77,7 @@ func TestMemberTypesMatchTheLoader(t *testing.T) {
 		}
 	}
 	slices.Sort(listed)
-	if loader := loaderMemberTypes(t); len(loader) != 4 || !slices.Equal(listed, loader) {
+	if loader := loaderMemberTypes(t); len(loader) != 5 || !slices.Equal(listed, loader) {
 		t.Fatalf("catalogue lists %v, the loader treats %v", listed, loader)
 	}
 	hosts := map[string][2]string{
@@ -85,10 +85,14 @@ func TestMemberTypesMatchTheLoader(t *testing.T) {
 		"process-tool":            {"action", "pick"},
 		"process-prompt-template": {"judgement", "template"},
 		"process-step-code":       {"code", "logic"},
+		"process-tool-code":       {"code-tool", "source"},
 	}
 	for _, member := range catalogue.MemberTypes {
 		kind, symbol := hosts[member.Type][0], hosts[member.Type][1]
 		b := baseBlueprint(2, kind)
+		if kind == "code-tool" {
+			b = codeToolBlueprint()
+		}
 		if err := accepted(b); err != nil {
 			t.Fatalf("scenario broken: the base %s definition is refused: %v", kind, err)
 		}
@@ -543,7 +547,7 @@ func jsonFieldNames(t reflect.Type) []string {
 func TestFieldShapesCoverExactlyTheFieldsTheLoaderReads(t *testing.T) {
 	t.Parallel()
 	shapes := workflow.NewCatalogue().FieldShapes
-	closed := []string{"locked", "step-kind", "binding-value", "binding-map", "context-list", "model-name", "thinking", "number", "retry-policy", "text", "json-schema", "builtin-name", "memory-target", "graph-write-target", "graph-read-target"}
+	closed := []string{"locked", "step-kind", "binding-value", "binding-map", "context-list", "model-name", "thinking", "number", "retry-policy", "text", "json-schema", "builtin-name", "memory-target", "graph-write-target", "graph-read-target", "member-reference"}
 	names := func(rows []workflow.FieldShape) []string {
 		out := []string{}
 		for _, row := range rows {
@@ -654,7 +658,7 @@ func TestFieldShapesMatchWhatTheLoaderAccepts(t *testing.T) {
 	})
 	isMemory := func(r workflow.FieldShape) bool { return r.Field == "memory" }
 	check("tool", slices.DeleteFunc(slices.Clone(shapes.Tool), func(r workflow.FieldShape) bool {
-		return isMemory(r) || r.Field == "graphWrite" || r.Field == "graphRead"
+		return isMemory(r) || r.Field == "graphWrite" || r.Field == "graphRead" || r.Field == "code"
 	}), tools, func(p shapeProbe, value any) process.Blueprint {
 		b := toolBlueprint()
 		if value != nil {
@@ -674,6 +678,18 @@ func TestFieldShapesMatchWhatTheLoaderAccepts(t *testing.T) {
 	}
 	if len(memoryRows) != 1 || memoryRows[0].Shape != "memory-target" {
 		t.Errorf("the memory rows are %+v, want one memory-target row", memoryRows)
+	}
+	codeRows := slices.DeleteFunc(slices.Clone(shapes.Tool), func(r workflow.FieldShape) bool { return r.Field != "code" })
+	if len(codeRows) != 1 || codeRows[0].Shape != "member-reference" {
+		t.Errorf("the code rows are %+v, want one member-reference row", codeRows)
+	}
+	if err := accepted(codeToolBlueprint()); err != nil {
+		t.Fatalf("scenario broken: a code tool naming a tool source member is refused: %v", err)
+	}
+	wrongMember := codeToolBlueprint()
+	nodeOf(&wrongMember, "source").Type = "process-step-code"
+	if accepted(wrongMember) == nil {
+		t.Error("a code reference to a member that is not a process-tool-code was accepted")
 	}
 	plain := builtinBlueprint(2, process.BuiltinTool{Name: "select"})
 	plain.Nodes[0].Body.(map[string]any)["memory"] = map[string]any{"root": ref("pick"), "anchor": ref("pick"), "type": "fixture"}

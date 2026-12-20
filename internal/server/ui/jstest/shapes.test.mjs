@@ -140,10 +140,10 @@ test("binding sources are offered by the catalogue's legality: the exception sou
 test("the data members are the members the catalogue has no behaviour for, and a tool's fields are placed by its builtin's own lists", () => {
   const members = [{ symbol: "a", type: "process-tool" }, { symbol: "b", type: "memory-root" }, { symbol: "c", type: "process" }, { symbol: "d", type: "note" }];
   assert.deepEqual(rules.dataMembersOf(catalogue, members).map((m) => m.symbol), ["b", "d"]);
-  assert.deepEqual(rules.toolFieldPlan(catalogue, { builtin: "memorize" }), { required: ["memory"], forbidden: ["graphWrite", "graphRead"] });
-  assert.deepEqual(rules.toolFieldPlan(catalogue, { builtin: "recall" }), { required: [], forbidden: ["memory", "graphWrite", "graphRead"] });
-  assert.deepEqual(rules.toolFieldPlan(catalogue, { builtin: "graphApply" }), { required: ["graphWrite"], forbidden: ["memory", "graphRead"] });
-  assert.deepEqual(rules.toolFieldPlan(catalogue, { builtin: "graphList" }), { required: ["graphRead"], forbidden: ["memory", "graphWrite"] });
+  assert.deepEqual(rules.toolFieldPlan(catalogue, { builtin: "memorize" }), { required: ["memory"], forbidden: ["graphWrite", "graphRead", "code"] });
+  assert.deepEqual(rules.toolFieldPlan(catalogue, { builtin: "recall" }), { required: [], forbidden: ["memory", "graphWrite", "graphRead", "code"] });
+  assert.deepEqual(rules.toolFieldPlan(catalogue, { builtin: "graphApply" }), { required: ["graphWrite"], forbidden: ["memory", "graphRead", "code"] });
+  assert.deepEqual(rules.toolFieldPlan(catalogue, { builtin: "graphList" }), { required: ["graphRead"], forbidden: ["memory", "graphWrite", "code"] });
   assert.equal(rules.toolFieldPlan(catalogue, { builtin: "nope" }), null);
 });
 

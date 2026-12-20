@@ -16,7 +16,7 @@ func TestLoadRefusesToolWithRetiredOrMissingImplementation(t *testing.T) {
 		change      func(map[string]any)
 	}{
 		{"python field", "python", func(tool map[string]any) { tool["python"] = "print('{}')" }},
-		{"no implementation field", "", func(tool map[string]any) { delete(tool, "builtin") }},
+		{"neither builtin nor code", "", func(tool map[string]any) { delete(tool, "builtin") }},
 	} {
 		for _, version := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s version %d", c.name, version), func(t *testing.T) {

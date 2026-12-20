@@ -105,6 +105,14 @@ func resolveReferences(ctx context.Context, g Graph, s *Snapshot) ([]Edge, error
 	}
 	for _, id := range inMemberOrder(s.Definition, s.Tools) {
 		tool := s.Tools[id]
+		if tool.Code != 0 {
+			source, ok := s.Nodes[tool.Code]
+			if !ok || source.Type != "process-tool-code" {
+				return nil, failure("invalid_definition", "code names no tool source member").at(id, "code")
+			}
+			tool.source = source.Content
+			s.Tools[id] = tool
+		}
 		if tool.Builtin == "graphList" {
 			if tool.GraphRead == nil || !tool.GraphRead.Validate() {
 				return nil, failure("invalid_definition", "invalid graph read scope").at(id, "graphRead")

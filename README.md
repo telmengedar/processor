@@ -144,6 +144,12 @@ Landlock and seccomp support and fails closed when isolation cannot be installed
 that carries a `python` field is refused at load. Standalone Go builds need the same private runtime
 to execute the new hooks.
 
+A version 2 tool without a `builtin` may instead carry `code`, the id of a hash-pinned
+`process-tool-code` member of the process. The member holds Python source with a `run(args)` function;
+the tool calls it with the validated arguments inside the same private sandbox and observes the
+returned JSON value, or `script_sandbox_unavailable`, `script_timeout`, `script_output_bound` or
+`script_failed`. Each call adds one `tool` entry carrying the member's hash to the step's trace.
+
 For current behavior, limits and authoring syntax, read DiVoid **#34774** (engine overview),
 **#34997** (authoring guide), **#38921** (tool reference) and **#38922** (process registry). The
 `process-import` CLI publishes one blueprint read as JSON from stdin. Source availability,
