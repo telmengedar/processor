@@ -21,7 +21,7 @@ func fixtureBlueprints(t *testing.T) map[string]process.Blueprint {
 	return map[string]process.Blueprint{
 		"gangolf-chat-v1":    gangolfChat("knowledge"),
 		"gangolf-chat-v2":    v2Blueprint(t),
-		"python":             process.PythonExample(),
+		"select":             process.SelectExample(),
 		"workflow-retry":     process.WorkflowRetryExample(),
 		"workflow-exception": process.WorkflowExceptionExample(),
 		"operator":           process.OperatorBlueprint(thinking),

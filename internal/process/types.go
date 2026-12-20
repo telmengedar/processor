@@ -113,7 +113,6 @@ type Tool struct {
 	Description string           `json:"description"`
 	Schema      Schema           `json:"schema"`
 	Builtin     string           `json:"builtin,omitempty"`
-	Python      string           `json:"python,omitempty"`
 	GraphWrite  *GraphWriteScope `json:"graphWrite,omitempty"`
 	Memory      *MemoryTarget    `json:"memory,omitempty"`
 }

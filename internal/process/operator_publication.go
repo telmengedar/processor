@@ -122,7 +122,7 @@ func (o *Operator) admit(ctx context.Context, b Blueprint) (Blueprint, []string,
 		case "process-tool":
 			raw, _ := json.Marshal(node.Body)
 			var tool Tool
-			if decode(string(raw), &tool) != nil || tool.Python != "" {
+			if decode(string(raw), &tool) != nil {
 				return b, nil, failure("invalid_proposal", "generated tool implementation forbidden")
 			}
 			if tool.Builtin == "memorize" || tool.Memory != nil || tool.Builtin == "graphApply" || tool.GraphWrite != nil {

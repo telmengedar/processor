@@ -12,7 +12,7 @@ import (
 func blueprintFixtures() map[string]Blueprint {
 	thinking := completion.NamedThinking("medium")
 	return map[string]Blueprint{
-		"python":             PythonExample(),
+		"select":             SelectExample(),
 		"workflow-retry":     WorkflowRetryExample(),
 		"workflow-exception": WorkflowExceptionExample(),
 		"operator":           OperatorBlueprint(thinking),

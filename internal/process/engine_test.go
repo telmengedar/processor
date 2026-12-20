@@ -273,11 +273,54 @@ func TestInvalidArgumentsAndAmbiguousNamesStopBeforeTools(t *testing.T) {
 	}
 }
 
+func TestAuthoredSelectGraphReturnsSuppliedText(t *testing.T) {
+	t.Parallel()
+	g, _ := authored(t, process.SelectExample())
+	status, r := request(t, g, nil, `{"process":"Text passthrough","arguments":{"text":"hello world"}}`)
+	if status != 200 || r.Output["reply"] != "hello world" || len(r.Trace) != 2 {
+		t.Fatalf("%d %+v", status, r)
+	}
+}
+
+func TestContextCutsWholeOptionalItemsAndRejectsOversizedRequiredInput(t *testing.T) {
+	t.Parallel()
+	b := gangolfChat("knowledge")
+	for i := range b.Nodes {
+		if b.Nodes[i].Symbol == "assess_situation" {
+			body := b.Nodes[i].Body.(map[string]any)
+			body["context"] = []any{map[string]any{"key": "oversized", "value": strings.Repeat("x", 40000), "required": false}, map[string]any{"key": "required", "value": "distinct-required", "required": true}}
+		}
+	}
+	g, _ := authored(t, b)
+	calls := 0
+	m := modelFunc(func(_ context.Context, r completion.Request) (completion.Result, error) {
+		calls++
+		raw, _ := json.Marshal(r.Messages)
+		if strings.Contains(string(raw), strings.Repeat("x", 100)) {
+			t.Fatal("cut context leaked")
+		}
+		if calls == 1 && !strings.Contains(string(raw), "distinct-required") {
+			t.Fatal("required context missing")
+		}
+		return completion.Result{Text: "reply"}, nil
+	})
+	status, r := request(t, g, m, `{"process":"Gangolf Chat","arguments":{"message":"hello","persona":90}}`)
+	if status != 200 || len(r.Trace[3].Context) != 2 || r.Trace[3].Context[0].Included || !r.Trace[3].Context[1].Included {
+		t.Fatalf("%d %+v", status, r)
+	}
+	body, _ := json.Marshal(map[string]any{"process": "Gangolf Chat", "arguments": map[string]any{"message": strings.Repeat("z", 34000), "persona": 90}})
+	before := calls
+	status, r = request(t, g, m, string(body))
+	if status == 200 || r.Error.Code != "context_bound" || calls != before {
+		t.Fatalf("oversized required input accepted: %d %+v", status, r)
+	}
+}
+
 func TestGraphEdgesChangeExecutionWithoutEngineChanges(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{"first", "second"} {
 		t.Run(target, func(t *testing.T) {
-			b := process.PythonExample()
+			b := process.SelectExample()
 			b.Nodes = []process.DraftNode{{Symbol: "select", Type: "process-tool", Name: "select", Body: process.Tool{Version: 1, Name: "select", Description: "select", Schema: process.Schema{Type: "object", AdditionalProperties: true}, Builtin: "select"}}, {Symbol: "start", Type: "process-step", Name: "start", Body: map[string]any{"version": 1, "key": "start", "kind": "action", "tool": map[string]any{"nodeRef": "select"}, "input": map[string]any{"route": target}}}, {Symbol: "first", Type: "process-step", Name: "first", Body: process.Step{Version: 1, Key: "first", Kind: "return", Output: map[string]any{"reply": "first"}}}, {Symbol: "second", Type: "process-step", Name: "second", Body: process.Step{Version: 1, Key: "second", Kind: "return", Output: map[string]any{"reply": "second"}}}}
 			b.Entry = "start"
 			b.Edges = []process.DraftEdge{{From: "start", To: "first", When: &process.Predicate{Path: "route", Equals: "first"}}, {From: "start", To: "second", When: &process.Predicate{Path: "route", Equals: "second"}}}

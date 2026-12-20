@@ -64,7 +64,7 @@ func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profi
 			return nil, failure("invalid_operator_config", "system process signature does not match handbook")
 		}
 		for _, tool := range snapshot.Tools {
-			if tool.Python != "" || tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "execute_selected_tool" && !(o.CallerEnabled() && tool.Builtin == "ask") && !(pin == profile.Operator && (tool.Builtin == "find_process" || tool.Builtin == "publish_process" || tool.Builtin == "call_process")) {
+			if tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "execute_selected_tool" && !(o.CallerEnabled() && tool.Builtin == "ask") && !(pin == profile.Operator && (tool.Builtin == "find_process" || tool.Builtin == "publish_process" || tool.Builtin == "call_process")) {
 				return nil, failure("invalid_operator_config", "system process exceeds its control-plane role")
 			}
 		}
@@ -76,7 +76,7 @@ func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profi
 	}
 
 	for _, tool := range profile.Catalogue {
-		if tool.Version != 2 || tool.Python != "" || tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "read_node" && tool.Builtin != "recall_bounded" && tool.Builtin != "execute_selected_tool" && !(o.CallerEnabled() && tool.Builtin == "ask") || tool.Schema.check() != nil {
+		if tool.Version != 2 || tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "read_node" && tool.Builtin != "recall_bounded" && tool.Builtin != "execute_selected_tool" && !(o.CallerEnabled() && tool.Builtin == "ask") || tool.Schema.check() != nil {
 			return nil, failure("invalid_operator_config", "invalid inbound tool catalogue")
 		}
 	}

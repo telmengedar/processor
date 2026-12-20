@@ -555,7 +555,7 @@ func TestFieldShapesCoverExactlyTheFieldsTheLoaderReads(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	versionOne := map[string][]string{"step": {"prompt", "tool", "tools"}, "tool": {"python"}}
+	versionOne := map[string][]string{"step": {"prompt", "tool", "tools"}}
 	for name, row := range map[string]struct {
 		listed []string
 		engine reflect.Type
@@ -577,11 +577,6 @@ func TestFieldShapesCoverExactlyTheFieldsTheLoaderReads(t *testing.T) {
 				t.Errorf("version 2 %s step does not forbid the version 1 field %s", kind.Kind, field)
 			}
 		}
-	}
-	python := baseBlueprint(2, "action")
-	python.Nodes[0].Body = map[string]any{"version": 2, "name": "pick", "description": "d", "schema": process.Schema{Type: "object", AdditionalProperties: true}, "python": "def run(): pass"}
-	if accepted(python) == nil {
-		t.Error("a version 2 tool with python was accepted")
 	}
 }
 
