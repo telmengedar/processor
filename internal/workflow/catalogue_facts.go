@@ -86,6 +86,7 @@ func memberTypes() []MemberType {
 		{Type: "process-tool", Body: bodyJSON, Description: "A tool a step runs or a judgement may offer."},
 		{Type: "process-prompt-template", Body: bodyText, Description: "The prompt of a judgement, with placeholders for its context."},
 		{Type: "process-step-code", Body: bodyText, Description: "The code a step runs."},
+		{Type: "process-tool-code", Body: bodyText, Description: "The code a tool runs."},
 	}
 }
 
@@ -157,6 +158,7 @@ func fieldShapes() FieldShapes {
 			{Field: "graphRead", Shape: "graph-read-target", Description: "Where graphList reads: declared root, maximum row count and optional result byte budget."},
 			{Field: "graphWrite", Shape: "graph-write-target", Description: "Where graphApply writes: declared root and allowed node types."},
 			{Field: "memory", Shape: "memory-target", Description: "Where a memorize tool writes: root, anchor, node type and optional access."},
+			{Field: "code", Shape: "member-reference", Description: "The process-tool-code member a tool without a builtin runs in the isolated sandbox."},
 		},
 	}
 }

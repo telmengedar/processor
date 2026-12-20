@@ -25,6 +25,7 @@ type scriptReply struct {
 	Context map[string]any `json:"context"`
 	Result  map[string]any `json:"result"`
 	Edge    any            `json:"edge"`
+	Value   any            `json:"value"`
 }
 
 func encodable(value any) error {
@@ -98,7 +99,21 @@ func (p Python) script(ctx context.Context, source, phase string, local map[stri
 	var started struct {
 		Started bool `json:"started"`
 	}
-	if decoder.Decode(&started) != nil || !started.Started || decoder.Decode(&reply) != nil || decoder.Decode(new(any)) != io.EOF {
+	if decoder.Decode(&started) != nil || !started.Started {
+		return reply, failure("script_failed", "invalid script protocol")
+	}
+	if phase == "tool" {
+		var fields map[string]any
+		if decoder.Decode(&fields) != nil || decoder.Decode(new(any)) != io.EOF || len(fields) != 1 {
+			return reply, failure("script_failed", "invalid script protocol")
+		}
+		value, ok := fields["value"]
+		if !ok {
+			return reply, failure("script_failed", "invalid script protocol")
+		}
+		return scriptReply{Value: value}, nil
+	}
+	if decoder.Decode(&reply) != nil || decoder.Decode(new(any)) != io.EOF {
 		return reply, failure("script_failed", "invalid script protocol")
 	}
 	if phase == "execute" {
@@ -144,14 +159,29 @@ func namedEdge(edges []Edge, name any) (Edge, error) {
 }
 
 func (e *Engine) scriptPhase(ctx context.Context, s *Snapshot, step Step, phase string, local map[string]any, trace *Trace) (scriptReply, error) {
+	return e.recordedScript(ctx, s.Nodes[step.codeID].Content, s.Hashes[step.codeID], phase, local, trace)
+}
+
+func (e *Engine) recordedScript(ctx context.Context, source, hash, phase string, local map[string]any, trace *Trace) (scriptReply, error) {
 	started := time.Now()
-	reply, err := e.Python.script(ctx, s.Nodes[step.codeID].Content, phase, local)
+	reply, err := e.Python.script(ctx, source, phase, local)
 	outcome := "completed"
 	if err != nil {
 		outcome = asError(err, "script_failed").Code
 	}
-	trace.Script = append(trace.Script, ScriptPhase{Phase: phase, Hash: s.Hashes[step.codeID], Outcome: outcome, ElapsedMS: time.Since(started).Milliseconds()})
+	trace.Script = append(trace.Script, ScriptPhase{Phase: phase, Hash: hash, Outcome: outcome, ElapsedMS: time.Since(started).Milliseconds()})
 	return reply, err
+}
+
+func (e *Engine) dispatchV2(ctx context.Context, tool Tool, args map[string]any, r *transportRuntime, exposed []int64, trace *Trace) any {
+	if tool.source == "" {
+		return e.toolV2(ctx, tool, args, r, exposed)
+	}
+	reply, err := e.recordedScript(ctx, tool.source, Hash(tool.source), "tool", args, trace)
+	if err != nil {
+		return map[string]any{"ok": false, "error": asError(err, "script_failed")}
+	}
+	return map[string]any{"ok": true, "value": reply.Value}
 }
 
 func (e *Engine) exception(ctx context.Context, s *Snapshot, request Request, transport *transportRuntime, visits int, last int64, response *Response) {

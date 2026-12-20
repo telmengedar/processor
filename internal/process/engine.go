@@ -170,7 +170,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 						dispatches++
 						cap.used = true
 						transport.selected = cap.call
-						observed := e.toolV2(ctx, s.Tools[cap.call.ToolID], cap.call.Arguments, transport, cap.call.Exposed)
+						observed := e.dispatchV2(ctx, s.Tools[cap.call.ToolID], cap.call.Arguments, transport, cap.call.Exposed, &trace)
 						transport.selected = nil
 						cap.call.Result, _ = json.Marshal(observed)
 						value = map[string]any{"observation": observed, "capability": newCapability(cap.call, "round")}
@@ -197,7 +197,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					pending = nil
 				} else {
 					if transport != nil {
-						value = e.toolV2(ctx, tool, args, transport, exposedNodeIDs(transport.data))
+						value = e.dispatchV2(ctx, tool, args, transport, exposedNodeIDs(transport.data), &trace)
 					} else {
 						value = e.tool(ctx, tool, args)
 					}

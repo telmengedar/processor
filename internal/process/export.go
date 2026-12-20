@@ -130,6 +130,9 @@ func exportBody(node loop.Anchor, version int, symbols map[int64]string) (any, e
 	case "process-step":
 		err = exportStepRefs(object, symbols)
 	case "process-tool":
+		if err = exportRef(object, "code", symbols); err != nil {
+			return nil, err
+		}
 		if scope, ok := object["graphRead"].(map[string]any); ok {
 			if err = exportRef(scope, "root", symbols); err != nil {
 				return nil, err

@@ -82,6 +82,13 @@ func baseBlueprint(version int, kind string) process.Blueprint {
 	return b
 }
 
+func codeToolBlueprint() process.Blueprint {
+	b := baseBlueprint(2, "action")
+	b.Nodes[0].Body = map[string]any{"version": 2, "name": "pick", "description": "d", "schema": process.Schema{Type: "object", AdditionalProperties: true}, "code": ref("source")}
+	b.Nodes = append(b.Nodes, process.DraftNode{Symbol: "source", Type: "process-tool-code", Name: "source", Body: "def run(args): return 1"})
+	return b
+}
+
 func body(b *process.Blueprint, symbol string) map[string]any {
 	for i := range b.Nodes {
 		if b.Nodes[i].Symbol == symbol {

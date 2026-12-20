@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 func Hash(data string) string { sum := sha256.Sum256([]byte(data)); return hex.EncodeToString(sum[:]) }
@@ -210,10 +211,17 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 		case "process-tool":
 			var tool Tool
 			err := decode(node.Content, &tool)
-			if err != nil || tool.Version != d.Version || !pathKey.MatchString(tool.Name) || strings.TrimSpace(tool.Description) == "" || tool.Schema.Type != "object" || tool.Schema.check() != nil || tool.Builtin == "" || d.Version == 1 && tool.Memory != nil {
+			if err != nil || tool.Version != d.Version || !pathKey.MatchString(tool.Name) || strings.TrimSpace(tool.Description) == "" || tool.Schema.Type != "object" || tool.Schema.check() != nil || tool.Builtin == "" && tool.Code == 0 || d.Version == 1 && tool.Memory != nil {
 				return nil, refuse("invalid tool", failingField[Tool](node.Content, err))
 			}
+			if tool.Builtin != "" && tool.Code != 0 {
+				return nil, refuse("a tool takes a builtin or code, not both", "code")
+			}
 			switch tool.Builtin {
+			case "":
+				if d.Version != 2 || tool.Memory != nil || tool.GraphRead != nil || tool.GraphWrite != nil {
+					return nil, refuse("code requires v2 and no builtin scope", "code")
+				}
 			case "read_node", "recall", "select", "execute_selected_tool":
 			case "find_process", "publish_process", "call_process":
 				if d.Version != 2 {
@@ -246,6 +254,10 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 		case "process-step-code":
 			if d.Version != 2 || strings.TrimSpace(node.Content) == "" {
 				return nil, refuse("invalid step source", "")
+			}
+		case "process-tool-code":
+			if d.Version != 2 || strings.TrimSpace(node.Content) == "" || !utf8.ValidString(node.Content) {
+				return nil, refuse("invalid tool source", "")
 			}
 		case "process-prompt-template":
 			if d.Version != 2 {

@@ -107,7 +107,8 @@
       "forbidden": [
         "memory",
         "graphWrite",
-        "graphRead"
+        "graphRead",
+        "code"
       ],
       "name": "read_node",
       "needsCaller": false,
@@ -124,7 +125,8 @@
       "forbidden": [
         "memory",
         "graphWrite",
-        "graphRead"
+        "graphRead",
+        "code"
       ],
       "name": "recall",
       "needsCaller": false,
@@ -141,7 +143,8 @@
       "forbidden": [
         "memory",
         "graphWrite",
-        "graphRead"
+        "graphRead",
+        "code"
       ],
       "name": "select",
       "needsCaller": false,
@@ -158,7 +161,8 @@
       "forbidden": [
         "memory",
         "graphWrite",
-        "graphRead"
+        "graphRead",
+        "code"
       ],
       "name": "execute_selected_tool",
       "needsCaller": false,
@@ -175,7 +179,8 @@
       "forbidden": [
         "memory",
         "graphWrite",
-        "graphRead"
+        "graphRead",
+        "code"
       ],
       "name": "recall_bounded",
       "needsCaller": false,
@@ -190,7 +195,8 @@
       "effectful": false,
       "forbidden": [
         "memory",
-        "graphWrite"
+        "graphWrite",
+        "code"
       ],
       "name": "graphList",
       "needsCaller": false,
@@ -207,7 +213,8 @@
       "effectful": true,
       "forbidden": [
         "memory",
-        "graphRead"
+        "graphRead",
+        "code"
       ],
       "name": "graphApply",
       "needsCaller": false,
@@ -224,7 +231,8 @@
       "effectful": true,
       "forbidden": [
         "graphWrite",
-        "graphRead"
+        "graphRead",
+        "code"
       ],
       "name": "memorize",
       "needsCaller": false,
@@ -242,7 +250,8 @@
       "forbidden": [
         "memory",
         "graphWrite",
-        "graphRead"
+        "graphRead",
+        "code"
       ],
       "name": "ask",
       "needsCaller": true,
@@ -271,7 +280,8 @@
       "forbidden": [
         "memory",
         "graphWrite",
-        "graphRead"
+        "graphRead",
+        "code"
       ],
       "name": "find_process",
       "needsCaller": false,
@@ -287,7 +297,8 @@
       "forbidden": [
         "memory",
         "graphWrite",
-        "graphRead"
+        "graphRead",
+        "code"
       ],
       "name": "publish_process",
       "needsCaller": false,
@@ -303,7 +314,8 @@
       "forbidden": [
         "memory",
         "graphWrite",
-        "graphRead"
+        "graphRead",
+        "code"
       ],
       "name": "call_process",
       "needsCaller": false,
@@ -438,6 +450,11 @@
         "description": "Where a memorize tool writes: root, anchor, node type and optional access.",
         "field": "memory",
         "shape": "memory-target"
+      },
+      {
+        "description": "The process-tool-code member a tool without a builtin runs in the isolated sandbox.",
+        "field": "code",
+        "shape": "member-reference"
       }
     ]
   },
@@ -465,6 +482,11 @@
       "body": "text",
       "description": "The code a step runs.",
       "type": "process-step-code"
+    },
+    {
+      "body": "text",
+      "description": "The code a tool runs.",
+      "type": "process-tool-code"
     }
   ],
   "referenceRules": [

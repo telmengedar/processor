@@ -36,15 +36,15 @@ func BuiltinTools() []BuiltinTool {
 		{Name: "call_process", Description: "Run a pinned process inside the operator scope.", Versions: []int{2}, OperatorOnly: true},
 	}
 	for i := range tools {
-		tools[i].Required, tools[i].Forbidden = []string{}, []string{"memory", "graphWrite", "graphRead"}
+		tools[i].Required, tools[i].Forbidden = []string{}, []string{"memory", "graphWrite", "graphRead", "code"}
 		if tools[i].Name == "graphList" {
-			tools[i].Required, tools[i].Forbidden = []string{"graphRead"}, []string{"memory", "graphWrite"}
+			tools[i].Required, tools[i].Forbidden = []string{"graphRead"}, []string{"memory", "graphWrite", "code"}
 		}
 		if tools[i].Name == "graphApply" {
-			tools[i].Required, tools[i].Forbidden = []string{"graphWrite"}, []string{"memory", "graphRead"}
+			tools[i].Required, tools[i].Forbidden = []string{"graphWrite"}, []string{"memory", "graphRead", "code"}
 		}
 		if tools[i].Name == "memorize" {
-			tools[i].Required, tools[i].Forbidden = []string{"memory"}, []string{"graphWrite", "graphRead"}
+			tools[i].Required, tools[i].Forbidden = []string{"memory"}, []string{"graphWrite", "graphRead", "code"}
 		}
 	}
 	return tools
