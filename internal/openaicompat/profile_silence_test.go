@@ -90,21 +90,27 @@ func TestEveryProfiledCallKindFailsNamingSilenceWhereTheEndpointStallsInTheBodyA
 func TestAProfiledCallThatFailsOtherwiseThanBySilenceStillReturnsTheFixedOpaqueError(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	url := srv.URL
-	srv.Close()
-
+	const url = "http://203.0.113.7:9"
 	for _, kind := range callKinds {
-		started := time.Now()
-		_, err := kind.run(profiledClient(t, url, nil))
+		attempts := 0
+		refusing := &http.Client{Transport: profileTransport(func(*http.Request) (*http.Response, error) {
+			attempts++
+			return nil, errors.New("dial tcp 203.0.113.7:9: connect: connection refused")
+		})}
 
+		started := time.Now()
+		_, err := kind.run(profiledClient(t, url, refusing))
+
+		if attempts != 1 {
+			t.Fatalf("%s: the transport was reached %d times, so no refused connection was observed", kind.name, attempts)
+		}
 		if elapsed := time.Since(started); elapsed >= testBound {
-			t.Fatalf("%s: the refused connection took %v, so the silence bound may have fired and this proves nothing", kind.name, elapsed)
+			t.Fatalf("%s: the refusal took %v, so the silence bound may have fired and this proves nothing", kind.name, elapsed)
 		}
 		if err != errProfileUnavailable {
 			t.Fatalf("%s: err = %v, want the fixed opaque error", kind.name, err)
 		}
-		if strings.Contains(err.Error(), "127.0.0.1") || strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "dial") {
+		if strings.Contains(err.Error(), "203.0.113.7") || strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "dial") {
 			t.Fatalf("%s: err text %q carries transport words or the address", kind.name, err.Error())
 		}
 	}

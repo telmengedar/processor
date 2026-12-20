@@ -487,3 +487,16 @@ func TestCompleteBoundsTheAccumulatedReplyAtExactlyOneMebibyteWhicheverFieldAndE
 		}
 	}
 }
+
+func TestAStreamThatEndsByEOFWithNoChoiceEventAndNoDoneMarkerFailsAsIncomplete(t *testing.T) {
+	t.Parallel()
+
+	srv := eventServer(t, event(`{"model":"m","usage":{"prompt_tokens":3,"completion_tokens":0}}`))
+
+	for _, kind := range callKinds {
+		_, err := kind.run(NewClient(srv.URL, "model-x", "", loop.Sampling{}, srv.Client()))
+		if err == nil || !strings.Contains(err.Error(), "ended before its final event") {
+			t.Fatalf("%s: err = %v, want the missing final event named", kind.name, err)
+		}
+	}
+}
