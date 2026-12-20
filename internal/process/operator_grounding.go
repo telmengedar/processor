@@ -13,6 +13,7 @@ type groundObservation struct {
 	Visit           int             `json:"visit"`
 	ToolID          int64           `json:"toolId"`
 	Builtin         string          `json:"builtin"`
+	CodeHash        string          `json:"codeHash,omitempty"`
 	ToolHash        string          `json:"toolHash"`
 	ArgumentsHash   string          `json:"argumentsHash"`
 	ObservationHash string          `json:"observationHash"`
@@ -79,7 +80,7 @@ func (s *taskScope) groundingFailure(code string) *Error {
 	return err
 }
 func (s *taskScope) captureGrounding(tool Tool, args map[string]any, value any, r *transportRuntime) *Error {
-	if s == nil || s.grounding == nil || s.depth != 1 || !s.operator.grounded || (tool.Builtin != "read_node" && tool.Builtin != "recall_bounded") {
+	if s == nil || s.grounding == nil || s.depth != 1 || !s.operator.grounded || (tool.Builtin != "read_node" && tool.Builtin != "recall_bounded" && tool.source == "") {
 		return nil
 	}
 	g := s.grounding
@@ -107,7 +108,7 @@ func (s *taskScope) captureGrounding(tool Tool, args map[string]any, value any, 
 	if !exists || hashJSON(actual) != hashJSON(tool) {
 		return s.groundingFailure("verification_unavailable")
 	}
-	row := groundObservation{Process: s.pin, StepID: r.step, Visit: r.visit, ToolID: toolID, Builtin: tool.Builtin, ToolHash: s.snapshot.Hashes[toolID], ArgumentsHash: hashJSON(args), ObservationHash: Hash(string(raw)), Observation: raw}
+	row := groundObservation{Process: s.pin, StepID: r.step, Visit: r.visit, ToolID: toolID, Builtin: tool.Builtin, CodeHash: codeHash(tool), ToolHash: s.snapshot.Hashes[toolID], ArgumentsHash: hashJSON(args), ObservationHash: Hash(string(raw)), Observation: raw}
 	next := g.evidence
 	next.Observations = append(append([]groundObservation{}, next.Observations...), row)
 	body, err := json.Marshal(next)
@@ -118,6 +119,12 @@ func (s *taskScope) captureGrounding(tool Tool, args map[string]any, value any, 
 	}
 	g.evidence = next
 	return nil
+}
+func codeHash(tool Tool) string {
+	if tool.source == "" {
+		return ""
+	}
+	return Hash(tool.source)
 }
 func (s *taskScope) groundingInput(answer string) map[string]any {
 	args := s.arguments()
