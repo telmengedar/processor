@@ -187,6 +187,16 @@ func TestBootStatesTheDeclaredFloorsThemselvesAsDeclarationsRatherThanAsMeasurem
 	}
 }
 
+func TestBootStatesThatTheJudgementPromptIsPricedAgainstTheLongestSilenceAndNotACallsTotalDuration(t *testing.T) {
+	t.Parallel()
+
+	lines := report(t, declared(10, 3_000))
+
+	if !strings.Contains(lines[0], "longest silence the endpoint may keep before its first byte") || !strings.Contains(lines[0], "not the call's total duration") {
+		t.Fatalf("the first boot line does not say what the bound a judgement prompt is priced against is; line=%s", lines[0])
+	}
+}
+
 func TestADeploymentThatDeclaresNoFloorIsCheckedAgainstTheProductsOwnDeclaration(t *testing.T) {
 	t.Parallel()
 
@@ -218,8 +228,8 @@ func TestADeploymentsOwnDeclarationIsPreferredToTheProductsAndReachesTheCheck(t 
 func TestNoAffordabilityIsClaimedForAProtocolThisBinaryHasNoAdapterFor(t *testing.T) {
 	t.Parallel()
 
-	if _, err := ClientBound("responses"); err == nil {
-		t.Fatal("a protocol with no adapter reported a client bound, which is a bound nothing enforces")
+	if _, err := SilenceBound("responses"); err == nil {
+		t.Fatal("a protocol with no adapter reported a silence bound, which is a bound nothing enforces")
 	}
 
 	_, sites, err := Affordability("responses", boot.FloorsConfig{}, reportRunBound, 0)

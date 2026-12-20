@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,37 +28,49 @@ func judgeAgainst(t *testing.T, protocol string, timeout time.Duration, handler 
 	return time.Since(started), err
 }
 
-func TestAModelCallKeepsTheAdaptersFiveMinuteBoundWhereNoTimeoutIsConfigured(t *testing.T) {
+func TestAModelCallKeepsTheAdaptersFiveMinuteSilenceBoundWhereNoTimeoutIsConfigured(t *testing.T) {
 	t.Parallel()
 
 	for _, protocol := range protocols {
 		_, err := judgeAgainst(t, protocol, 0, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
-		if err == nil || !strings.Contains(err.Error(), "client bound 5m0s") {
-			t.Fatalf("%s: err = %v, want the failure to report the default client bound 5m0s", protocol, err)
+		if err == nil || !strings.Contains(err.Error(), "silence bound 5m0s") {
+			t.Fatalf("%s: err = %v, want the failure to report the default silence bound 5m0s", protocol, err)
 		}
 	}
 }
 
-func TestAConfiguredTimeoutCutsAModelCallThatOutlastsIt(t *testing.T) {
+func TestAConfiguredTimeoutFailsAModelCallTheEndpointStaysSilentThroughAndNamesTheSilence(t *testing.T) {
 	t.Parallel()
 
 	for _, protocol := range protocols {
 		elapsed, err := judgeAgainst(t, protocol, 50*time.Millisecond, func(_ http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
 			select {
 			case <-r.Context().Done():
 			case <-time.After(time.Second):
 			}
 		})
-		if err == nil || !strings.Contains(err.Error(), "client bound 50ms") {
-			t.Fatalf("%s: err = %v, want the call cut and the configured bound reported", protocol, err)
+		if err == nil || !strings.Contains(err.Error(), "silence bound 50ms") || !strings.Contains(err.Error(), "was silent") {
+			t.Fatalf("%s: err = %v, want the call failed, the configured bound reported and the silence named", protocol, err)
 		}
-		if elapsed > 3*time.Second {
+		if elapsed > 500*time.Millisecond {
 			t.Fatalf("%s: the call ran %v, so the configured timeout did not cut it", protocol, elapsed)
 		}
 	}
 }
 
-func TestAConfiguredTimeoutReplacesTheClientBoundTheAffordabilityReportPrices(t *testing.T) {
+func TestAFifteenMinuteTimeoutIsAcceptedByBothProtocolsAndReportedAsTheSilenceBound(t *testing.T) {
+	t.Parallel()
+
+	for _, protocol := range protocols {
+		_, err := judgeAgainst(t, protocol, 15*time.Minute, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
+		if err == nil || !strings.Contains(err.Error(), "silence bound 15m0s") {
+			t.Fatalf("%s: err = %v, want the failure to report the 15m silence bound", protocol, err)
+		}
+	}
+}
+
+func TestAConfiguredTimeoutReplacesTheSilenceBoundTheAffordabilityReportPrices(t *testing.T) {
 	t.Parallel()
 
 	const modelTimeout = 7 * time.Second

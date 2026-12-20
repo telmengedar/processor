@@ -9,6 +9,7 @@ import (
 
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/redacturl"
+	"github.com/telmengedar/processor/internal/silence"
 )
 
 const (
@@ -50,12 +51,6 @@ type condenseOptions struct {
 	PresencePenalty  float64  `json:"presence_penalty"`
 }
 
-type condenseResponse struct {
-	Model      string              `json:"model"`
-	Message    wireResponseMessage `json:"message"`
-	DoneReason string              `json:"done_reason"`
-}
-
 // Condense runs one offline condensation call: a single user message, no tools, the repetition penalties pinned to zero, and the reasoning stream switched off.
 func (c *Client) Condense(ctx context.Context, prompt string, maxOutputTokens int) (CondenseResult, error) {
 	result, _, err := c.condense(ctx, prompt, maxOutputTokens, thinkingOff)
@@ -66,7 +61,7 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 	body, err := json.Marshal(condenseRequest{
 		Model:    c.modelID,
 		Messages: []wireMessage{{Role: "user", Content: prompt}},
-		Stream:   false,
+		Stream:   true,
 		Think:    thinking,
 		Options: condenseOptions{
 			NumCtx:           c.contextTokens[c.modelID],
@@ -96,7 +91,9 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 		req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	}
 
-	resp, err := c.client().Do(req)
+	watch := silence.Begin(ctx, c.bound())
+	defer watch.End()
+	resp, err := watch.Do(c.client(), req)
 	if err != nil {
 		return CondenseResult{Sampling: sampling}, true, fmt.Errorf("ollama: request failed: %w", redacturl.Error(err))
 	}
@@ -106,8 +103,8 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 		return CondenseResult{Sampling: sampling}, true, fmt.Errorf("ollama: unexpected status %d: %s", resp.StatusCode, readUpstreamMessage(resp.Body))
 	}
 
-	var wire condenseResponse
-	if err := json.NewDecoder(resp.Body).Decode(&wire); err != nil {
+	wire, err := decodeChat(resp.Body, false, 0)
+	if err != nil {
 		return CondenseResult{Sampling: sampling}, true, fmt.Errorf("ollama: decode response: %w", err)
 	}
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/loop"
+	"github.com/telmengedar/processor/internal/silence"
 )
 
 func (e *Engine) Run(ctx context.Context, request Request) Response {
@@ -275,7 +276,10 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					trace.Provider = nil
 					if callErr != nil {
 						code, message := "model_unavailable", "step completion failed"
+						var silent *silence.Error
 						switch {
+						case errors.As(callErr, &silent):
+							message = silent.Error()
 						case errors.Is(callErr, completion.ErrModelBudgetRefused):
 							code, message = "model_budget_refused", "model budget refused"
 						case errors.Is(callErr, completion.ErrModelRateLimited):

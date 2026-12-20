@@ -79,7 +79,7 @@ func TestOpenAICompatibleNoHistoryProviderPayloadUnchanged(t *testing.T) {
 	if _, err := client.Judge(context.Background(), loop.JudgeInput{System: "identity", Block: "MEMORY", Input: "current", MaxOutputTokens: 173}); err != nil {
 		t.Fatal(err)
 	}
-	const want = `{"model":"gemma4:latest","messages":[{"role":"system","content":"identity"},{"role":"user","content":"===== INPUT =====\ncurrent\n\n\nMEMORY\n===== INPUT =====\ncurrent"}],"max_tokens":173,"reasoning_effort":"none","temperature":0.7,"top_p":0.9}`
+	const want = `{"model":"gemma4:latest","messages":[{"role":"system","content":"identity"},{"role":"user","content":"===== INPUT =====\ncurrent\n\n\nMEMORY\n===== INPUT =====\ncurrent"}],"stream":true,"stream_options":{"include_usage":true},"max_tokens":173,"reasoning_effort":"none","temperature":0.7,"top_p":0.9}`
 	if string(captured.Body) != want {
 		t.Fatalf("payload = %s, want byte-exact %s", captured.Body, want)
 	}

@@ -32,7 +32,7 @@ func TestOpenAIProfileFillIsolationAndEveryPort(t *testing.T) {
 				return
 			}
 			meta := body["metadata"].(map[string]any)
-			if meta["label"] != label || meta["call"] == "" || body["reasoning_effort"] != "requested" || body["stream"] != false || r.Header.Get("Authorization") != "" {
+			if meta["label"] != label || meta["call"] == "" || body["reasoning_effort"] != "requested" || body["stream"] != false || body["stream_options"] != nil || r.Header.Get("Authorization") != "" {
 				t.Error("profile wiring/isolation lost")
 			}
 			w.Header().Set("Content-Type", "application/json")

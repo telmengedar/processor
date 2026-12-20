@@ -18,12 +18,18 @@ const (
 type chatRequest struct {
 	Model           string              `json:"model"`
 	Messages        []wireMessage       `json:"messages"`
+	Stream          bool                `json:"stream"`
+	StreamOptions   *wireStreamOptions  `json:"stream_options,omitempty"`
 	MaxTokens       int                 `json:"max_tokens,omitempty"`
 	ReasoningEffort string              `json:"reasoning_effort,omitempty"`
 	Tools           []wireTool          `json:"tools,omitempty"`
 	Temperature     *float64            `json:"temperature,omitempty"`
 	TopP            *float64            `json:"top_p,omitempty"`
 	ResponseFormat  *wireResponseFormat `json:"response_format,omitempty"`
+}
+
+type wireStreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
 }
 
 type wireResponseFormat struct {
@@ -149,6 +155,7 @@ func noteTool() wireTool {
 }
 
 type chatResponse struct {
+	Model   string       `json:"model"`
 	Choices []wireChoice `json:"choices"`
 	Usage   *wireUsage   `json:"usage"`
 }

@@ -99,7 +99,7 @@ func TestOpenAIProfileAllCallSitesMetadataThinkingAndTransport(t *testing.T) {
 				if json.NewDecoder(r.Body).Decode(&body) != nil {
 					t.Fatal("bad request")
 				}
-				if body["stream"] != false || body["model"] != "opaque-configured-model" {
+				if body["stream"] != false || body["stream_options"] != nil || body["model"] != "opaque-configured-model" {
 					t.Fatal("lost request policy")
 				}
 				want := any(nil)

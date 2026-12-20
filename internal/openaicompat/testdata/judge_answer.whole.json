@@ -1,0 +1,1 @@
+{"id":"chatcmpl-91","object":"chat.completion","created":1766221200,"model":"gemma4-served","choices":[{"index":0,"message":{"role":"assistant","content":"The policy lives on node 41, café rota.","reasoning":"The question is about the escalation policy."},"finish_reason":"stop"}],"usage":{"prompt_tokens":812,"completion_tokens":29,"total_tokens":841}}

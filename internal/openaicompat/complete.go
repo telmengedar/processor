@@ -5,13 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/redacturl"
+	"github.com/telmengedar/processor/internal/silence"
 )
+
+const completionBytes = 1 << 20
 
 type completeMessage struct {
 	Role    string         `json:"role"`
@@ -49,16 +51,18 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		temperature = in.Temperature
 	}
 	payload := struct {
-		Model           string            `json:"model"`
-		Messages        []completeMessage `json:"messages"`
-		Tools           []wireTool        `json:"tools,omitempty"`
-		MaxTokens       int               `json:"max_tokens,omitempty"`
-		ReasoningEffort string            `json:"reasoning_effort"`
-		Temperature     *float64          `json:"temperature,omitempty"`
-		TopP            *float64          `json:"top_p,omitempty"`
+		Model           string             `json:"model"`
+		Messages        []completeMessage  `json:"messages"`
+		Stream          bool               `json:"stream"`
+		StreamOptions   *wireStreamOptions `json:"stream_options,omitempty"`
+		Tools           []wireTool         `json:"tools,omitempty"`
+		MaxTokens       int                `json:"max_tokens,omitempty"`
+		ReasoningEffort string             `json:"reasoning_effort"`
+		Temperature     *float64           `json:"temperature,omitempty"`
+		TopP            *float64           `json:"top_p,omitempty"`
 
 		FrequencyPenalty *float64 `json:"frequency_penalty,omitempty"`
-	}{c.modelID, messages, tools, in.MaxTokens, reasoningEffortNone, temperature, c.sampling.TopP, in.FrequencyPenalty}
+	}{c.modelID, messages, true, &wireStreamOptions{IncludeUsage: true}, tools, in.MaxTokens, reasoningEffortNone, temperature, c.sampling.TopP, in.FrequencyPenalty}
 	var wire chatResponse
 	if c.profile != nil {
 		raw, err := c.profileRequest(ctx, payload)
@@ -81,7 +85,9 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		if c.apiKey != "" {
 			req.Header.Set("Authorization", "Bearer "+c.apiKey)
 		}
-		resp, err := c.client().Do(req)
+		watch := silence.Begin(ctx, c.bound())
+		defer watch.End()
+		resp, err := watch.Do(c.client(), req)
 		if err != nil {
 			return completion.Result{}, fmt.Errorf("completion transport: %w", redacturl.Error(err))
 		}
@@ -89,11 +95,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		if resp.StatusCode != http.StatusOK {
 			return completion.Result{}, fmt.Errorf("completion status %d", resp.StatusCode)
 		}
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-		if err != nil || len(raw) > 1<<20 {
-			return completion.Result{}, fmt.Errorf("completion response exceeds bound or could not be read")
-		}
-		if err = json.Unmarshal(raw, &wire); err != nil {
+		if wire, err = decodeCompletion(resp, false, completionBytes); err != nil {
 			return completion.Result{}, fmt.Errorf("decode completion: %w", err)
 		}
 	}

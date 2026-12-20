@@ -57,7 +57,7 @@ func judgeFailure(t *testing.T, c *Client) error {
 	return err
 }
 
-var ollamaPreamble = regexp.MustCompile(`^ollama: model=([^ ]*) endpoint=(.*) request=(\d+) B elapsed=(\S+) \(client bound ([^)]*)\): `)
+var ollamaPreamble = regexp.MustCompile(`^ollama: model=([^ ]*) endpoint=(.*) request=(\d+) B elapsed=(\S+) \(silence bound ([^)]*)\): `)
 
 func preambleFields(t *testing.T, err error) []string {
 	t.Helper()
@@ -179,13 +179,13 @@ func TestOllamaJudgeFailurePreambleSizesTheRequestTheEndpointActuallyReceived(t 
 	}
 }
 
-func TestOllamaJudgeFailurePreambleNamesTheBoundTheSuppliedClientActuallyCarries(t *testing.T) {
+func TestOllamaJudgeFailurePreambleNamesTheSilenceBoundTheClientWasGiven(t *testing.T) {
 	t.Parallel()
 
-	c := NewClient("http://host.example", "model-x", "", loop.Sampling{}, &http.Client{Transport: refusingTransport{}, Timeout: 90 * time.Second})
+	c := NewClient("http://host.example", "model-x", "", loop.Sampling{}, refusingClient()).WithSilenceBound(90 * time.Second)
 
 	if got := preambleFields(t, judgeFailure(t, c))[5]; got != "1m30s" {
-		t.Fatalf("the preamble names client bound %q, want the supplied client's own 90s timeout — an injected client must not make the message lie", got)
+		t.Fatalf("the preamble names silence bound %q, want the 90s the client was given", got)
 	}
 }
 
@@ -195,7 +195,7 @@ func TestOllamaJudgeFailurePreambleNamesTheDefaultBoundWhenNoClientIsSupplied(t 
 	c := NewClient("http://127.0.0.1:1", "model-x", "", loop.Sampling{}, nil)
 
 	if got := preambleFields(t, judgeFailure(t, c))[5]; got != DefaultTimeout.String() {
-		t.Fatalf("the preamble names client bound %q, want the package default %q the client is actually running under", got, DefaultTimeout)
+		t.Fatalf("the preamble names silence bound %q, want the package default %q the client is actually running under", got, DefaultTimeout)
 	}
 }
 

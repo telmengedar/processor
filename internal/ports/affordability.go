@@ -11,25 +11,25 @@ import (
 	"github.com/telmengedar/processor/internal/openaicompat"
 )
 
-// ClientBound returns the bound the protocol's adapter puts on one model call of its own accord.
-func ClientBound(protocol string) (time.Duration, error) {
+// SilenceBound returns the longest silence the protocol's adapter tolerates from its endpoint of its own accord.
+func SilenceBound(protocol string) (time.Duration, error) {
 	switch protocol {
 	case boot.ProtocolOpenAICompat:
 		return openaicompat.DefaultTimeout, nil
 	case boot.ProtocolOllama:
 		return ollama.DefaultTimeout, nil
 	}
-	return 0, fmt.Errorf("model protocol %q has no adapter in this binary, so no client bound is in force", protocol)
+	return 0, fmt.Errorf("model protocol %q has no adapter in this binary, so no silence bound is in force", protocol)
 }
 
-// Affordability resolves the deployment's declared floors and the call sites a run issues under protocol, whose client bound modelTimeout replaces where it is not zero.
+// Affordability resolves the deployment's declared floors and the call sites a run issues under protocol, whose silence bound modelTimeout replaces where it is not zero.
 func Affordability(protocol string, declared boot.FloorsConfig, runBound, modelTimeout time.Duration) (loop.Floors, []loop.CallSite, error) {
-	clientBound, err := ClientBound(protocol)
+	silenceBound, err := SilenceBound(protocol)
 	if err != nil {
 		return loop.Floors{}, nil, err
 	}
 	if modelTimeout > 0 {
-		clientBound = modelTimeout
+		silenceBound = modelTimeout
 	}
 
 	floors := loop.Floors{}
@@ -40,13 +40,13 @@ func Affordability(protocol string, declared boot.FloorsConfig, runBound, modelT
 		floors.PromptBytesPerSecond = *declared.PromptBytesPerSecond
 	}
 
-	return floors.Resolved(), loop.CallSites(clientBound, runBound), nil
+	return floors.Resolved(), loop.CallSites(silenceBound, runBound), nil
 }
 
 // StateAffordability writes the boot lines that report, per call site, what its budget costs at the declared floors and how much of the bound that binds it is left over.
 func StateAffordability(logger *slog.Logger, floors loop.Floors, sites []loop.CallSite) {
 	resolved := floors.Resolved()
-	logger.Info("model rate floors declared: these are the deployment's assertions about its endpoint, not measurements of it; generation is priced only where a call site carries an output limit, and processor sets none",
+	logger.Info("model rate floors declared: these are the deployment's assertions about its endpoint, not measurements of it; generation is priced only where a call site carries an output limit, and processor sets none; a judgement call's prompt is priced against the longest silence the endpoint may keep before its first byte, which is not the call's total duration, so a call that keeps producing output is never cut",
 		"tokensPerSecond", resolved.TokensPerSecond, "promptBytesPerSecond", resolved.PromptBytesPerSecond, "safetyFactor", loop.AffordabilitySafety)
 
 	for _, headroom := range loop.Afford(sites, resolved) {

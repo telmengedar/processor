@@ -570,27 +570,44 @@ func TestJudgeOnEmptyChoicesReturnsAnError(t *testing.T) {
 	}
 }
 
-func TestNewModelClientDefaultsToATimeoutBoundHTTPClientWhenNoneIsSupplied(t *testing.T) {
+func TestNewModelClientFallsBackToAClientWithoutATotalTimeoutAndTheFiveMinuteSilenceBound(t *testing.T) {
 	t.Parallel()
 
 	c := NewClient("http://example.invalid", "m", "k", loop.Sampling{}, nil)
 	if c.httpClient == http.DefaultClient {
-		t.Fatal("NewClient(nil) used http.DefaultClient, which has no timeout")
+		t.Fatal("NewClient(nil) used http.DefaultClient, which is shared with every other caller")
 	}
-	if c.httpClient.Timeout <= 0 {
-		t.Fatalf("httpClient.Timeout = %v, want a positive timeout", c.httpClient.Timeout)
+	if c.httpClient.Timeout != 0 {
+		t.Fatalf("httpClient.Timeout = %v, want none: a total timeout cuts a generation that is still producing tokens", c.httpClient.Timeout)
 	}
-	if c.httpClient.Timeout != DefaultTimeout {
-		t.Fatalf("httpClient.Timeout = %v, want DefaultTimeout (%v)", c.httpClient.Timeout, DefaultTimeout)
+	if c.bound() != 5*time.Minute {
+		t.Fatalf("silence bound = %v, want 5m: a client with no silence bound hangs on a silent endpoint", c.bound())
 	}
 }
 
-func TestTheNilHTTPClientFallbackYieldsATimeoutBoundClientNotMerelyANonNilOne(t *testing.T) {
+func TestTheZeroValueModelClientAlsoYieldsAFallbackClientAndTheFiveMinuteSilenceBound(t *testing.T) {
 	t.Parallel()
 
 	c := Client{}
-	if got := c.client(); got.Timeout != DefaultTimeout {
-		t.Fatalf("zero-value Client's fallback client Timeout = %v, want DefaultTimeout (%v) — an unbounded fallback trades a panic for a hang", got.Timeout, DefaultTimeout)
+	if got := c.client(); got == nil || got.Timeout != 0 {
+		t.Fatalf("zero-value Client's fallback client = %+v, want a client without a total timeout", got)
+	}
+	if c.bound() != 5*time.Minute {
+		t.Fatalf("zero-value silence bound = %v, want 5m: a zero bound would fail every call at once", c.bound())
+	}
+}
+
+func TestWithSilenceBoundReplacesTheBoundOfTheCopyAndLeavesTheOriginalAlone(t *testing.T) {
+	t.Parallel()
+
+	original := NewClient("http://example.invalid", "m", "k", loop.Sampling{}, nil)
+	selected := original.WithSilenceBound(15 * time.Minute)
+
+	if selected.bound() != 15*time.Minute {
+		t.Fatalf("copy silence bound = %v, want 15m", selected.bound())
+	}
+	if original.bound() != 5*time.Minute {
+		t.Fatalf("original silence bound = %v, want it untouched at 5m", original.bound())
 	}
 }
 
