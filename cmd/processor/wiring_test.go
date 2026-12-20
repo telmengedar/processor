@@ -182,6 +182,13 @@ func TestRunPricesTheAffordabilityReportAtTheConfiguredModelTimeout(t *testing.T
 	}
 }
 
+func TestRunTellsTheAffordabilityReportWhetherTheJudgementModelIsProfiled(t *testing.T) {
+	args := callArguments(t, runFunc(t), "ports", "StateAffordability")
+	if len(args) != 4 || args[3] != "modelCfg.OpenAIProfile != nil" {
+		t.Fatalf("ports.StateAffordability takes %v: a profiled model would be reported as one whose bound is a silence", args)
+	}
+}
+
 func TestRunDrainsAtShutdownWithTheConfiguredGrace(t *testing.T) {
 	drain := argumentNames(t, runFunc(t), "", "serveAndDrain")
 	if len(drain) != 6 || drain[5] != "limits.ShutdownGrace" {

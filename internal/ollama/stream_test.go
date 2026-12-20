@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -377,5 +378,67 @@ func TestCompleteRefusesAReplyWhoseTextExceedsOneMebibyteWhicheverChunksCarryIt(
 
 	if err == nil || !strings.Contains(err.Error(), "size bound") {
 		t.Fatalf("err = %v, want the size bound named", err)
+	}
+}
+
+func TestAFinalChunkThatSaysDoneWithoutAReasonEndsTheStreamAsServersPredatingDoneReasonSendIt(t *testing.T) {
+	t.Parallel()
+
+	srv, _ := capturingServer(t, `{"message":{"content":"all of it"},"done":false}`+"\n"+`{"message":{"content":""},"done":true}`+"\n")
+	got, err := callKinds[0].run(NewClient(srv.URL, "model-x", "", loop.Sampling{}, srv.Client()))
+
+	if err != nil || textOf(got) != "all of it" {
+		t.Fatalf("text = %q, err = %v, want the reply a final chunk with done:true and no done_reason completed", textOf(got), err)
+	}
+}
+
+func TestSelectingAModelFailsNamingSilenceWhereTheMetadataEndpointStaysSilent(t *testing.T) {
+	t.Parallel()
+
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		holdUntilGone(r)
+	}))
+	t.Cleanup(srv.Close)
+
+	_, err := NewClient(srv.URL, "model-x", "", loop.Sampling{}, srv.Client()).WithSilenceBound(testBound).SelectModel(context.Background(), "other-model")
+
+	var silent *silence.Error
+	if asked.Load() == 0 || !errors.As(err, &silent) {
+		t.Fatalf("asked %d times, err = %v, want a silence error from the metadata call", asked.Load(), err)
+	}
+}
+
+func TestCompleteBoundsTheAccumulatedReplyAtExactlyOneMebibyteWhicheverFieldCarriesTheBytes(t *testing.T) {
+	t.Parallel()
+
+	const limit = 1 << 20
+	cases := []struct {
+		name    string
+		message func(size int) string
+	}{
+		{"content", func(size int) string { return `{"content":"` + strings.Repeat("a", size) + `"}` }},
+		{"thinking", func(size int) string { return `{"content":"","thinking":"` + strings.Repeat("a", size) + `"}` }},
+		{"tool call arguments", func(size int) string {
+			return `{"content":"","tool_calls":[{"function":{"name":"","arguments":{"k":"` + strings.Repeat("a", size-8) + `"}}}]}`
+		}},
+	}
+	for _, tc := range cases {
+		for _, over := range []int{0, 1} {
+			t.Run(tc.name+map[int]string{0: "/at the bound", 1: "/one byte over"}[over], func(t *testing.T) {
+				t.Parallel()
+				srv, _ := capturingServer(t, `{"message":`+tc.message(limit+over)+`,"done":true,"done_reason":"stop"}`+"\n")
+
+				_, err := callKinds[3].run(NewClient(srv.URL, "model-x", "", loop.Sampling{}, srv.Client()))
+
+				if over == 0 && err != nil {
+					t.Fatalf("a reply of exactly %d bytes failed: %v", limit, err)
+				}
+				if over == 1 && (err == nil || !strings.Contains(err.Error(), "size bound")) {
+					t.Fatalf("err = %v, want the size bound named for a reply one byte over", err)
+				}
+			})
+		}
 	}
 }

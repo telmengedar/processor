@@ -45,20 +45,20 @@ func (w *Watch) End() {
 func (w *Watch) Do(client *http.Client, req *http.Request) (*http.Response, error) {
 	resp, err := client.Do(req.WithContext(w.ctx))
 	if err != nil {
-		return nil, w.Cause(err)
+		return nil, err
 	}
 	w.timer.Reset(w.bound)
 	resp.Body = &body{ReadCloser: resp.Body, watch: w}
 	return resp, nil
 }
 
-// Cause returns the silence error where the watch fired and err otherwise.
-func (w *Watch) Cause(err error) error {
+// Fired returns the silence error where the watch expired and nil otherwise.
+func (w *Watch) Fired() *Error {
 	var silent *Error
 	if errors.As(context.Cause(w.ctx), &silent) {
 		return silent
 	}
-	return err
+	return nil
 }
 
 type body struct {
@@ -70,9 +70,6 @@ func (b *body) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if n > 0 {
 		b.watch.timer.Reset(b.watch.bound)
-	}
-	if err != nil && err != io.EOF {
-		err = b.watch.Cause(err)
 	}
 	return n, err
 }

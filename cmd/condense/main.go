@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -28,7 +27,7 @@ const (
 	exitError = 1
 )
 
-const condenseTimeout = 30 * time.Minute
+const condenseSilenceBound = 30 * time.Minute
 
 type options struct {
 	corpusPath string
@@ -81,7 +80,7 @@ func run(args []string, machine, human io.Writer) int {
 	graph := &graphAdapter{client: divoid.NewClient(graphCfg.URL, graphCfg.Key, nil, logger)}
 	sampling := loop.Sampling{Temperature: modelCfg.Temperature, TopP: modelCfg.TopP}
 
-	model, err := newModel(modelCfg, sampling, nil)
+	model, err := newModel(modelCfg, sampling, condenseSilenceBound)
 	if err != nil {
 		logger.Error("boot configuration", "error", err)
 		return exitError
@@ -106,10 +105,10 @@ func run(args []string, machine, human io.Writer) int {
 	return 0
 }
 
-func newModel(cfg boot.ModelConfig, sampling loop.Sampling, httpClient *http.Client) (condense.ModelPort, error) {
+func newModel(cfg boot.ModelConfig, sampling loop.Sampling, silence time.Duration) (condense.ModelPort, error) {
 	switch cfg.Protocol {
 	case boot.ProtocolOpenAICompat:
-		client, err := openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, httpClient).WithSilenceBound(condenseTimeout).WithProfile(cfg.OpenAIProfile)
+		client, err := openaicompat.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, nil).WithSilenceBound(silence).WithProfile(cfg.OpenAIProfile)
 		if err != nil {
 			return nil, err
 		}
@@ -118,7 +117,7 @@ func newModel(cfg boot.ModelConfig, sampling loop.Sampling, httpClient *http.Cli
 		if cfg.OpenAIProfile != nil {
 			return nil, fmt.Errorf("OpenAI profile requires openai-compat protocol")
 		}
-		return &ollamaModel{client: ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, httpClient).WithSilenceBound(condenseTimeout)}, nil
+		return &ollamaModel{client: ollama.NewClient(cfg.URL, cfg.ID, cfg.Key, sampling, nil).WithSilenceBound(silence)}, nil
 	}
 	return nil, fmt.Errorf("model protocol %q has no adapter in this binary", cfg.Protocol)
 }

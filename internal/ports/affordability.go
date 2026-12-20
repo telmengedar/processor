@@ -43,10 +43,19 @@ func Affordability(protocol string, declared boot.FloorsConfig, runBound, modelT
 	return floors.Resolved(), loop.CallSites(silenceBound, runBound), nil
 }
 
-// StateAffordability writes the boot lines that report, per call site, what its budget costs at the declared floors and how much of the bound that binds it is left over.
-func StateAffordability(logger *slog.Logger, floors loop.Floors, sites []loop.CallSite) {
+const (
+	streamedBoundStatement = "a judgement call's prompt is priced against the longest silence the endpoint may keep before its first byte, which is not the call's total duration, so a call that keeps producing output is never cut"
+	profiledBoundStatement = "the judgement model is profiled, so its endpoint answers unstreamed and sends nothing before its reply is complete: the bound its prompt is priced against is the longest wait for the whole reply, and a generation that outlasts it is cut"
+)
+
+// StateAffordability writes the boot lines that report, per call site, what its budget costs at the declared floors and how much of the bound that binds it is left over, and whether that bound is a silence or the wait for a whole reply (profiled).
+func StateAffordability(logger *slog.Logger, floors loop.Floors, sites []loop.CallSite, profiled bool) {
 	resolved := floors.Resolved()
-	logger.Info("model rate floors declared: these are the deployment's assertions about its endpoint, not measurements of it; generation is priced only where a call site carries an output limit, and processor sets none; a judgement call's prompt is priced against the longest silence the endpoint may keep before its first byte, which is not the call's total duration, so a call that keeps producing output is never cut",
+	statement := streamedBoundStatement
+	if profiled {
+		statement = profiledBoundStatement
+	}
+	logger.Info("model rate floors declared: these are the deployment's assertions about its endpoint, not measurements of it; generation is priced only where a call site carries an output limit, and processor sets none; "+statement,
 		"tokensPerSecond", resolved.TokensPerSecond, "promptBytesPerSecond", resolved.PromptBytesPerSecond, "safetyFactor", loop.AffordabilitySafety)
 
 	for _, headroom := range loop.Afford(sites, resolved) {

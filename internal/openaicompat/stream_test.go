@@ -429,3 +429,61 @@ func TestCompleteRefusesAStreamWhoseTextExceedsOneMebibyteWhicheverEventsCarryIt
 		t.Fatalf("err = %v, want the size bound named", err)
 	}
 }
+
+func TestAStreamThatReachesDoneWithoutAnyChoiceEventFailsAsAReplyWithNoChoices(t *testing.T) {
+	t.Parallel()
+
+	srv := eventServer(t, event(`{"model":"m","usage":{"prompt_tokens":3,"completion_tokens":0}}`)+"data: [DONE]\n\n")
+
+	for _, kind := range callKinds {
+		_, err := kind.run(NewClient(srv.URL, "model-x", "", loop.Sampling{}, srv.Client()))
+		if err == nil || !strings.Contains(err.Error(), "no choices") {
+			t.Fatalf("%s: err = %v, want the missing choice named", kind.name, err)
+		}
+	}
+}
+
+func TestCompleteBoundsTheAccumulatedReplyAtExactlyOneMebibyteWhicheverFieldAndEncodingCarriesTheBytes(t *testing.T) {
+	t.Parallel()
+
+	const limit = 1 << 20
+	delta := func(field string) string {
+		return event(`{"choices":[{"index":0,"delta":{` + field + `},"finish_reason":null}]}`)
+	}
+	cases := []struct {
+		name  string
+		serve func(t *testing.T, size int) *httptest.Server
+	}{
+		{"streamed content", func(t *testing.T, size int) *httptest.Server {
+			return eventServer(t, delta(`"content":"`+strings.Repeat("a", size)+`"`)+finishEvent)
+		}},
+		{"streamed reasoning", func(t *testing.T, size int) *httptest.Server {
+			return eventServer(t, delta(`"reasoning":"`+strings.Repeat("a", size)+`"`)+finishEvent)
+		}},
+		{"streamed tool call arguments", func(t *testing.T, size int) *httptest.Server {
+			return eventServer(t, delta(`"tool_calls":[{"index":0,"id":"c","function":{"name":"","arguments":"`+strings.Repeat("a", size)+`"}}]`)+finishEvent)
+		}},
+		{"plain JSON body", func(t *testing.T, size int) *httptest.Server {
+			const head, tail = `{"choices":[{"message":{"content":"`, `"},"finish_reason":"stop"}]}`
+			srv, _ := capturingServer(t, head+strings.Repeat("a", size-len(head)-len(tail))+tail)
+			return srv
+		}},
+	}
+	for _, tc := range cases {
+		for _, over := range []int{0, 1} {
+			t.Run(tc.name+map[int]string{0: "/at the bound", 1: "/one byte over"}[over], func(t *testing.T) {
+				t.Parallel()
+				srv := tc.serve(t, limit+over)
+
+				_, err := callKinds[3].run(NewClient(srv.URL, "model-x", "", loop.Sampling{}, srv.Client()))
+
+				if over == 0 && err != nil {
+					t.Fatalf("a reply of exactly %d bytes failed: %v", limit, err)
+				}
+				if over == 1 && (err == nil || !strings.Contains(err.Error(), "size bound")) {
+					t.Fatalf("err = %v, want the size bound named for a reply one byte over", err)
+				}
+			})
+		}
+	}
+}

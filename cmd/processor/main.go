@@ -107,7 +107,7 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 		logger.Error("boot configuration", "error", err)
 		return 1
 	}
-	ports.StateAffordability(logger, floors, sites)
+	ports.StateAffordability(logger, floors, sites, modelCfg.OpenAIProfile != nil)
 
 	if err := ports.StateModelThinking(logger, "judgement", modelCfg); err != nil {
 		logger.Error("boot configuration", "error", err)

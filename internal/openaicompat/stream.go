@@ -83,7 +83,7 @@ func decodeWhole(r io.Reader, strictUTF8 bool, limit int) (chatResponse, error) 
 
 func decodeEvents(r io.Reader, strictUTF8 bool, limit int) (chatResponse, error) {
 	reader := bufio.NewReader(r)
-	whole := chatResponse{Choices: []wireChoice{{}}}
+	var whole chatResponse
 	calls := map[int]int{}
 	ended := false
 	for !ended {
@@ -106,7 +106,7 @@ func decodeEvents(r io.Reader, strictUTF8 bool, limit int) (chatResponse, error)
 			return chatResponse{}, readErr
 		}
 	}
-	if !ended && whole.Choices[0].FinishReason == "" {
+	if !ended && (len(whole.Choices) == 0 || whole.Choices[0].FinishReason == "") {
 		return chatResponse{}, errIncomplete
 	}
 	return whole, nil
@@ -129,6 +129,9 @@ func (r *chatResponse) mergeEvent(payload []byte, strictUTF8 bool, calls map[int
 	}
 	if len(chunk.Choices) == 0 {
 		return nil
+	}
+	if len(r.Choices) == 0 {
+		r.Choices = []wireChoice{{}}
 	}
 	choice := &r.Choices[0]
 	delta := chunk.Choices[0].Delta
