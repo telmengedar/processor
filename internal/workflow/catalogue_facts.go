@@ -72,6 +72,7 @@ const (
 )
 
 const codeConstraint = "the step's input is an object without a result key"
+const userPromptConstraint = "every context item that is not a tool result, and the input when the step has one, is referenced by the prompt or the user prompt"
 
 var kindDescriptions = map[string]string{
 	"code":      "Runs the step's code member on its input and exports what the code returns.",
@@ -106,6 +107,7 @@ func referenceRules() []ReferenceRule {
 			{Kind: "action", Max: new(1), Constraint: codeConstraint},
 			{Kind: "judgement", Max: new(1), Constraint: codeConstraint},
 		}},
+		{Role: "userPrompt", Member: "process-prompt-template", Targets: []ReferenceTarget{{Kind: "judgement", Max: new(1), Constraint: userPromptConstraint}}},
 	}
 }
 

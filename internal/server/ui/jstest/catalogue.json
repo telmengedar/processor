@@ -540,6 +540,18 @@
           "min": 0
         }
       ]
+    },
+    {
+      "member": "process-prompt-template",
+      "role": "userPrompt",
+      "targets": [
+        {
+          "constraint": "every context item that is not a tool result, and the input when the step has one, is referenced by the prompt or the user prompt",
+          "kind": "judgement",
+          "max": 1,
+          "min": 0
+        }
+      ]
     }
   ],
   "stepKinds": {

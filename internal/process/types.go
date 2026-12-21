@@ -103,6 +103,8 @@ type Step struct {
 	Output           any                 `json:"output,omitempty"`
 	Exports          any                 `json:"exports,omitempty"`
 	templateID       int64
+	userTemplateID   int64
+	userPrompt       string
 	codeID           int64
 }
 
@@ -190,6 +192,7 @@ type Trace struct {
 	ModelSource      string              `json:"modelSource,omitempty"`
 	ElapsedMS        int64               `json:"elapsedMs"`
 	TemplateHash     string              `json:"templateHash,omitempty"`
+	UserTemplateHash string              `json:"userTemplateHash,omitempty"`
 	TransportHash    string              `json:"transportHash,omitempty"`
 	Receipts         []MemoryReceipt     `json:"receipts,omitempty"`
 	Repair           *MemoryResult       `json:"repair,omitempty"`
