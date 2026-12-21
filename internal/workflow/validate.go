@@ -135,7 +135,7 @@ func lintEdge(edge process.DraftEdge, rules []ReferenceRule, types, kinds map[st
 	index := slices.IndexFunc(rules, func(r ReferenceRule) bool { return r.Role == edge.Role })
 	switch {
 	case index < 0:
-		add(edge.From, "invalid_reference_role", "a reference role is prompt, tool or code")
+		add(edge.From, "invalid_reference_role", "a reference role is prompt, tool, code or userPrompt")
 	case types[edge.From] != rules[index].Member:
 		add(edge.From, "invalid_reference_role", "a "+edge.Role+" reference comes from a "+rules[index].Member+" node")
 	case kinds[edge.To] != "" && !slices.ContainsFunc(rules[index].Targets, func(t ReferenceTarget) bool { return t.Kind == kinds[edge.To] }):

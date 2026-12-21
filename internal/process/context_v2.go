@@ -14,10 +14,12 @@ func v2Messages(step Step, input any, args map[string]any, s *Snapshot, r *trans
 	values := make([]any, len(step.Context))
 	required := make([]bool, len(step.Context))
 	caps := make([]*capability, len(step.Context))
-	paths, _ := templatePaths(step.Prompt)
 	needed := map[string]bool{}
-	for _, path := range paths {
-		needed[strings.Split(path, ".")[0]] = true
+	for _, text := range []string{step.Prompt, step.userPrompt} {
+		paths, _ := templatePaths(text)
+		for _, path := range paths {
+			needed[strings.Split(path, ".")[0]] = true
+		}
 	}
 	var round []completion.Message
 	for i, item := range step.Context {
@@ -72,14 +74,20 @@ func v2Messages(step Step, input any, args map[string]any, s *Snapshot, r *trans
 		if !validContextText(data) {
 			return nil, 0, failure("invalid_template", "invalid context Unicode")
 		}
-		encoded, err := json.Marshal(data)
-		if err != nil {
-			return nil, 0, failure("invalid_binding", "context cannot be encoded")
+		user := step.userPrompt
+		if user == "" {
+			encoded, err := json.Marshal(data)
+			if err != nil {
+				return nil, 0, failure("invalid_binding", "context cannot be encoded")
+			}
+			if !utf8.Valid(encoded) {
+				return nil, 0, failure("invalid_template", "invalid context Unicode")
+			}
+			user = string(encoded)
+		} else if user, err = renderTemplate(user, data); err != nil {
+			return nil, 0, failure("invalid_template", err.Error())
 		}
-		if !utf8.Valid(encoded) {
-			return nil, 0, failure("invalid_template", "invalid context Unicode")
-		}
-		messages := append([]completion.Message{{Role: "system", Content: prompt}, {Role: "user", Content: string(encoded)}}, round...)
+		messages := append([]completion.Message{{Role: "system", Content: prompt}, {Role: "user", Content: user}}, round...)
 		wire, _ := json.Marshal(messages)
 		return messages, len(wire) + retained, nil
 	}

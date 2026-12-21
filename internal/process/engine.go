@@ -94,6 +94,9 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 		if transport != nil {
 			resolve = func(value any) (any, error) { return transport.resolve(value, request.Arguments) }
 			trace.TemplateHash = s.Hashes[step.templateID]
+			if step.userTemplateID != 0 {
+				trace.UserTemplateHash = s.Hashes[step.userTemplateID]
+			}
 			trace.TransportHash = hashJSON(transport.data)
 		}
 		input, bindErr := resolve(step.Input)

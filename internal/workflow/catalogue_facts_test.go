@@ -158,6 +158,8 @@ func referenceBlueprint(kind string, counts map[string]int) process.Blueprint {
 			switch role {
 			case "prompt":
 				node.Type, node.Body = "process-prompt-template", "Decide."
+			case "userPrompt":
+				node.Type, node.Body = "process-prompt-template", "Decide {{context.input}}."
 			case "tool":
 				node.Type, node.Body = "process-tool", process.Tool{Version: 2, Name: symbol, Description: "Select supplied data.", Schema: process.Schema{Type: "object", AdditionalProperties: true}, Builtin: "select"}
 			case "code":
@@ -186,7 +188,7 @@ func referenceCountAllowed(rules []workflow.ReferenceRule, kind string, counts m
 func TestReferenceRulesMatchTheLoader(t *testing.T) {
 	t.Parallel()
 	rules := workflow.NewCatalogue().ReferenceRules
-	if len(rules) != 3 {
+	if len(rules) != 4 {
 		t.Fatalf("catalogue lists %d reference rules", len(rules))
 	}
 	for _, kind := range []string{"code", "action", "judgement", "return"} {
@@ -195,16 +197,18 @@ func TestReferenceRulesMatchTheLoader(t *testing.T) {
 			for prompts := range 4 {
 				for tools := range 4 {
 					for codes := range 4 {
-						counts := map[string]int{"prompt": prompts, "tool": tools, "code": codes}
-						want := referenceCountAllowed(rules, kind, counts)
-						err := accepted(referenceBlueprint(kind, counts))
-						if (err == nil) != want {
-							t.Errorf("%v: catalogue says allowed=%v, loader said %v", counts, want, err)
-						}
-						if want {
-							accepting++
-						} else {
-							refusing++
+						for userPrompts := range 4 {
+							counts := map[string]int{"prompt": prompts, "tool": tools, "code": codes, "userPrompt": userPrompts}
+							want := referenceCountAllowed(rules, kind, counts)
+							err := accepted(referenceBlueprint(kind, counts))
+							if (err == nil) != want {
+								t.Errorf("%v: catalogue says allowed=%v, loader said %v", counts, want, err)
+							}
+							if want {
+								accepting++
+							} else {
+								refusing++
+							}
 						}
 					}
 				}
@@ -226,7 +230,7 @@ func TestToolReferenceConstraintMatchesTheLoader(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(constrained, []string{"tool into judgement", "code into code", "code into action", "code into judgement"}) {
+	if !slices.Equal(constrained, []string{"tool into judgement", "code into code", "code into action", "code into judgement", "userPrompt into judgement"}) {
 		t.Fatalf("constrained references are %v", constrained)
 	}
 	judgement := func(first, second process.Tool) process.Blueprint {
@@ -738,7 +742,7 @@ func TestLintMessagesOfReferenceFindingsStayAsTheyWere(t *testing.T) {
 		edit    func(*process.Blueprint)
 		message string
 	}{
-		{"unknown role", func(b *process.Blueprint) { edgeOf(b, "pick", "s").Role = "memory" }, "a reference role is prompt, tool or code"},
+		{"unknown role", func(b *process.Blueprint) { edgeOf(b, "pick", "s").Role = "memory" }, "a reference role is prompt, tool, code or userPrompt"},
 		{"wrong member", func(b *process.Blueprint) { edgeOf(b, "pick", "s").Role = "code" }, "a code reference comes from a process-step-code node"},
 		{"wrong target", func(b *process.Blueprint) { edgeOf(b, "pick", "s").Role = "tool"; body(b, "s")["kind"] = "return" }, "a tool reference cannot enter a return step"},
 	}
@@ -785,7 +789,7 @@ func TestCatalogueAddsFactsWithoutChangingTheExistingOnes(t *testing.T) {
 	if err := json.Unmarshal(wire["edgeKinds"], &edges); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(edges[1].Roles, []string{"prompt", "tool", "code"}) {
+	if !slices.Equal(edges[1].Roles, []string{"prompt", "tool", "code", "userPrompt"}) {
 		t.Errorf("the reference roles changed: %v", edges[1].Roles)
 	}
 }

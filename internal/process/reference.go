@@ -27,7 +27,7 @@ func referenceEdge(edge Edge) (Reference, bool, error) {
 		return Reference{}, false, nil
 	}
 	var ref Reference
-	if decode(edge.Context, &ref) != nil || edge.LinkType != "Unidirectional" || edge.Source == edge.Target || ref.Role != "prompt" && ref.Role != "tool" && ref.Role != "code" {
+	if decode(edge.Context, &ref) != nil || edge.LinkType != "Unidirectional" || edge.Source == edge.Target || ref.Role != "prompt" && ref.Role != "userPrompt" && ref.Role != "tool" && ref.Role != "code" {
 		return ref, true, fmt.Errorf("invalid directed reference")
 	}
 	return ref, true, nil
@@ -79,6 +79,12 @@ func resolveReferences(ctx context.Context, g Graph, s *Snapshot) ([]Edge, error
 				prompts++
 				step.Prompt = node.Content
 				step.templateID = edge.Source
+			case "userPrompt":
+				if node.Type != "process-prompt-template" || step.Kind != "judgement" || step.userTemplateID != 0 {
+					return nil, failure("invalid_definition", "invalid user prompt reference").at(id, "")
+				}
+				step.userPrompt = node.Content
+				step.userTemplateID = edge.Source
 			case "tool":
 				if (s.Tools[edge.Source].Builtin == "graphApply" || s.Tools[edge.Source].Builtin == "graphList") && step.Kind != "action" {
 					return nil, failure("invalid_definition", s.Tools[edge.Source].Builtin+" is deterministic action only").at(id, "")
@@ -225,13 +231,31 @@ func validateStepV2(step Step, s *Snapshot) error {
 		if step.Prompt == "" || step.Tool != 0 || step.Output != nil {
 			return fmt.Errorf("invalid judgement")
 		}
-		paths, err := templatePaths(step.Prompt)
-		if err != nil {
-			return err
+		referenced := map[string]bool{}
+		for _, text := range []string{step.Prompt, step.userPrompt} {
+			paths, err := templatePaths(text)
+			if err != nil {
+				return err
+			}
+			for _, path := range paths {
+				key := strings.Split(path, ".")[0]
+				if !contextKeys[key] {
+					return fmt.Errorf("unknown template context")
+				}
+				referenced[key] = true
+			}
 		}
-		for _, path := range paths {
-			if !contextKeys[strings.Split(path, ".")[0]] {
-				return fmt.Errorf("unknown template context")
+		if step.userTemplateID != 0 {
+			if step.userPrompt == "" {
+				return fmt.Errorf("invalid judgement")
+			}
+			if (step.Input != nil || step.codeID != 0) && !referenced["input"] {
+				return inField("input", fmt.Errorf("input is referenced by neither template"))
+			}
+			for _, item := range step.Context {
+				if !item.ToolResult && !referenced[item.Key] {
+					return inField("context", fmt.Errorf("context %q is referenced by neither template", item.Key))
+				}
 			}
 		}
 		names := map[string]bool{}

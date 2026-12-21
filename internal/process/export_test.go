@@ -413,3 +413,23 @@ func codeToolBlueprint() process.Blueprint {
 	b.Nodes[1].Body = map[string]any{"version": 2, "name": "runner", "description": "Run synthetic code.", "schema": process.Schema{Type: "object", AdditionalProperties: true}, "code": symbolic("source")}
 	return b
 }
+
+func TestImportExportRoundTripsUserPromptReference(t *testing.T) {
+	t.Parallel()
+	b := process.Blueprint{Version: 2, Name: "user prompt round trip", Entry: "judge", Inputs: map[string]process.Declaration{"task": {Type: "string"}}, Outputs: map[string]process.Declaration{"answer": {Type: "string"}}, Nodes: []process.DraftNode{
+		{Symbol: "judge", Type: "process-step", Name: "judge", Body: map[string]any{"version": 2, "key": "judge", "kind": "judgement", "input": map[string]any{"task": binding("argument", "task")}}},
+		{Symbol: "system_template", Type: "process-prompt-template", Name: "system_template", Body: "Judge the task."},
+		{Symbol: "user_template", Type: "process-prompt-template", Name: "user_template", Body: "Task: {{context.input.task}}"},
+		{Symbol: "end", Type: "process-step", Name: "end", Body: process.Step{Version: 2, Key: "end", Kind: "return", Output: map[string]any{"answer": "done"}}},
+	}, Edges: []process.DraftEdge{{From: "system_template", To: "judge", Role: "prompt"}, {From: "user_template", To: "judge", Role: "userPrompt"}, {From: "judge", To: "end", Default: true}}}
+	first, second := exportRoundTrip(t, b)
+	roles := map[string]string{}
+	for _, edge := range second.Edges {
+		if edge.Role != "" {
+			roles[edge.From] = edge.Role
+		}
+	}
+	if len(first.Edges) != 3 || !reflect.DeepEqual(roles, map[string]string{"system_template": "prompt", "user_template": "userPrompt"}) {
+		t.Fatalf("exported roles = %v from %+v", roles, first.Edges)
+	}
+}

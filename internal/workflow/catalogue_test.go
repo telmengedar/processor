@@ -358,7 +358,7 @@ func TestReferenceRolesAndVersionsMatchTheLoader(t *testing.T) {
 			t.Errorf("role %s is not listed or its fixture is refused", role)
 		}
 	}
-	if len(reference.Roles) != 3 || !slices.Equal(reference.Versions, []int{2}) {
+	if len(reference.Roles) != 4 || !slices.Equal(reference.Versions, []int{2}) {
 		t.Fatalf("catalogue lists roles %v for versions %v", reference.Roles, reference.Versions)
 	}
 	bogus := baseBlueprint(2, "action")
