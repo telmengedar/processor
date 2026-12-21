@@ -257,6 +257,10 @@ func TestGroundingCapturesOnlyActualAdmittedEvidence(t *testing.T) {
 	if record.ToolID != pub.Members["reader"] || record.StepID != pub.Members["read"] || record.Visit != 1 || record.Process != pin || !strings.Contains(string(record.Observation), "Public capacity:20 people.") || record.ObservationHash != Hash(string(record.Observation)) {
 		t.Fatal("evidence provenance mismatch", record)
 	}
+	ledger, _ := json.Marshal(g.evidence)
+	if strings.Contains(string(ledger), "codeHash") || !strings.Contains(string(ledger), `"builtin":"read_node"`) {
+		t.Fatal("builtin row ledger bytes changed", string(ledger))
+	}
 	_ = store.SetProcessContent(context.Background(), id, "Changed source")
 	if strings.Contains(string(record.Observation), "Changed source") {
 		t.Fatal("evidence refetched")
@@ -583,5 +587,66 @@ func TestGroundingRecallAdmittedBytesAndSelectForgery(t *testing.T) {
 	_ = child.toolV2(context.Background(), Tool{Version: 2, Name: "read_node", Builtin: "read_node"}, map[string]any{"id": 999999}, &transportRuntime{}, nil)
 	if hashJSON(g.evidence) != before {
 		t.Fatal("select or tool error forged evidence")
+	}
+}
+
+func runGroundedCodeTool(t *testing.T, b Blueprint, model completion.Model) (Response, *groundExecution, Publication) {
+	t.Helper()
+	o, store, _ := groundingFixture(t, nil)
+	b.Inputs = map[string]Declaration{"task": {Type: "string"}}
+	pub, err := Import(context.Background(), &taskPublisher{operator: o, allocated: map[int64]bool{}}, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := Member{ID: pub.ProcessID, SHA256: Hash(store.nodes[pub.ProcessID].Content)}
+	g := &groundExecution{evidence: groundEvidence{Process: pin, Execution: 1, Complete: true, Observations: []groundObservation{}}}
+	child := *o.Engine
+	child.Python = sandboxPython(t)
+	child.Model = model
+	child.Graph = operatorGraph{operator: o}
+	child.scope = &taskScope{operator: o, pin: pin, depth: 1, budget: &TaskUsage{}, grounding: g}
+	return child.Run(context.Background(), Request{ProcessID: pin.ID, Arguments: map[string]any{"task": "Sort"}}), g, pub
+}
+
+func TestGroundingCapturesCodeTool(t *testing.T) {
+	response, g, _ := runGroundedCodeTool(t, codeToolActionBlueprint(uniqueSortSource, sortInput()), nil)
+	if observationOf(t, response)["ok"] != true || len(g.evidence.Observations) != 1 {
+		t.Fatal("successful code tool not captured", response, g.evidence)
+	}
+	row := g.evidence.Observations[0]
+	if row.CodeHash != Hash(uniqueSortSource) || row.Builtin != "" || row.ToolHash == "" || !strings.Contains(string(row.Observation), `"value":["a","aa","bb"]`) || g.err != nil {
+		t.Fatal("code tool row mismatch", row)
+	}
+	ledger, _ := json.Marshal(g.evidence)
+	if !strings.Contains(string(ledger), `"codeHash":"`+Hash(uniqueSortSource)+`"`) {
+		t.Fatal("ledger bytes lack the code hash", string(ledger))
+	}
+}
+
+func TestGroundingIgnoresFailedCodeTool(t *testing.T) {
+	response, g, _ := runGroundedCodeTool(t, codeToolActionBlueprint("def run(args):\n raise ValueError('boom')", sortInput()), nil)
+	if observationOf(t, response)["ok"] != false || len(g.evidence.Observations) != 0 || g.err != nil {
+		t.Fatal("failed code tool was recorded", response, g.evidence)
+	}
+}
+
+func TestGroundingCodeToolOverBoundFailsClosed(t *testing.T) {
+	response, g, _ := runGroundedCodeTool(t, codeToolActionBlueprint("def run(args):\n return 'x'*5000", sortInput()), nil)
+	if len(response.Trace) == 0 || response.Trace[0].Script[0].Outcome != "completed" || response.Trace[0].Outcome != "tool_error" || response.Status != "failed" || g.err == nil || g.err.Code != "evidence_bound" || len(g.evidence.Observations) != 0 {
+		t.Fatal("oversize code result was not refused", response, g.err)
+	}
+}
+
+func TestGroundingCapturesSelectedCodeTool(t *testing.T) {
+	model := completionModel(func(context.Context, completion.Request) (completion.Result, error) {
+		return completion.Result{Calls: []completion.Call{{ID: "call", Name: "unique_sort", Arguments: json.RawMessage(`{"items":["bb","a","bb","aa"]}`)}}}, nil
+	})
+	response, g, pub := runGroundedCodeTool(t, codeToolSelectedBlueprint(uniqueSortSource), model)
+	if observationOf(t, response)["ok"] != true || len(g.evidence.Observations) != 1 {
+		t.Fatal("selected code tool not captured", response, g.evidence)
+	}
+	row := g.evidence.Observations[0]
+	if row.ToolID != pub.Members["sorter"] || row.StepID != pub.Members["run"] || row.CodeHash != Hash(uniqueSortSource) || g.err != nil {
+		t.Fatal("selected row names the wrong tool", row, pub.Members)
 	}
 }

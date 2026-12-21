@@ -181,7 +181,13 @@ func (e *Engine) dispatchV2(ctx context.Context, tool Tool, args map[string]any,
 	if err != nil {
 		return map[string]any{"ok": false, "error": asError(err, "script_failed")}
 	}
-	return map[string]any{"ok": true, "value": reply.Value}
+	value := map[string]any{"ok": true, "value": reply.Value}
+	if e.scope != nil {
+		if err := e.scope.captureGrounding(tool, args, value, r); err != nil {
+			return map[string]any{"ok": false, "error": err}
+		}
+	}
+	return value
 }
 
 func (e *Engine) exception(ctx context.Context, s *Snapshot, request Request, transport *transportRuntime, visits int, last int64, response *Response) {
