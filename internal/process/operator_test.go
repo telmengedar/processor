@@ -15,6 +15,7 @@ type operatorFixtureStore struct {
 	draftGraph
 	owners                           map[int64]RegistryNode
 	reads, writes, searches, creates int
+	statusWrites                     int
 	fail                             string
 }
 
@@ -57,6 +58,7 @@ func (s *operatorFixtureStore) LinkProcessNodes(ctx context.Context, e Edge) err
 	return s.draftGraph.LinkProcessNodes(ctx, e)
 }
 func (s *operatorFixtureStore) SetTaskStatus(_ context.Context, id int64, status string) error {
+	s.statusWrites++
 	if s.fail == "status" {
 		return fmt.Errorf("fixture lifecycle failure")
 	}
@@ -100,6 +102,21 @@ func (s *operatorFixtureStore) TaskRecords(_ context.Context, kind string, root,
 	if len(rows) > count {
 		rows = rows[:count]
 	}
+	return rows, nil
+}
+
+func (s *operatorFixtureStore) ToolRegistrations(_ context.Context, root int64) ([]RegistryNode, error) {
+	if s.fail == "registrations" {
+		return nil, fmt.Errorf("fixture registry failure")
+	}
+	rows := []RegistryNode{}
+	for id, n := range s.owners {
+		if n.Type == registrationType && n.RootNodeID == root {
+			n.Anchor = s.nodes[id]
+			rows = append(rows, n)
+		}
+	}
+	slices.SortFunc(rows, func(a, b RegistryNode) int { return int(a.ID - b.ID) })
 	return rows, nil
 }
 

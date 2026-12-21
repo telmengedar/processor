@@ -23,6 +23,7 @@ type OperatorStore interface {
 	OperatorNode(context.Context, int64) (RegistryNode, bool, error)
 	FindCapabilities(context.Context, string, int64, []string, int) ([]RegistryNode, error)
 	TaskRecords(context.Context, string, int64, int64, int, ...string) ([]RegistryNode, error)
+	ToolRegistrations(context.Context, int64) ([]RegistryNode, error)
 	CreateTaskNode(context.Context, string, string, int64, int) (int64, error)
 	SetTaskStatus(context.Context, int64, string) error
 }

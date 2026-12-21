@@ -150,6 +150,11 @@ the tool calls it with the validated arguments inside the same private sandbox a
 returned JSON value, or `script_sandbox_unavailable`, `script_timeout`, `script_output_bound` or
 `script_failed`. Each call adds one `tool` entry carrying the member's hash to the step's trace.
 
+With an operator profile, an administrator registers a tool for generated processes with
+`process-import -register-tool` (one JSON object `{"tool": ..., "source": ...}` on stdin) and retires it
+with `process-import -retire-tool <id>`. The operator offers each active registration like a catalogue
+tool, inserts the registered source into the generated process, and re-checks it before every child call.
+
 For current behavior, limits and authoring syntax, read DiVoid **#34774** (engine overview),
 **#34997** (authoring guide), **#38921** (tool reference) and **#38922** (process registry). The
 `process-import` CLI publishes one blueprint read as JSON from stdin. Source availability,

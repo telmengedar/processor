@@ -219,8 +219,17 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 		if hashJSON(snapshotTools(snapshot)) != hashJSON(cap.Tools) {
 			return nil, failure("definition_changed", "child inventory differs from descriptor")
 		}
-		if err = o.recheck(snapshot); err != nil {
-			return nil, err
+		retired, recheckErr := o.recheck(ctx, snapshot)
+		if retired {
+			if _, err = o.recordRejection(ctx, cap, "Registered tool retired", 0); err != nil {
+				return nil, err
+			}
+			if err = o.changeStatus(ctx, cap.DescriptorID, "failed"); err != nil {
+				return nil, err
+			}
+		}
+		if recheckErr != nil {
+			return nil, recheckErr
 		}
 	}
 	if snapshot.ID != pin.ID || snapshot.Hash != pin.SHA256 {
@@ -278,11 +287,16 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 	return result, nil
 }
 
-func (o *Operator) recheck(s *Snapshot) error {
+func (o *Operator) recheck(ctx context.Context, s *Snapshot) (bool, error) {
 	if s.Definition.Version != 2 || hashJSON(s.Definition.Inputs) != hashJSON(o.taskDeclarations()) || hashJSON(s.Definition.Outputs) != hashJSON(map[string]Declaration{"answer": {Type: "string"}}) {
-		return failure("scope_denied", "child is not a standard v2 task process")
+		return false, failure("scope_denied", "child is not a standard v2 task process")
 	}
+	coded := false
 	for _, tool := range s.Tools {
+		if tool.Code != 0 {
+			coded = true
+			continue
+		}
 		allowed := false
 		for _, base := range o.Profile.Catalogue {
 			if tool.Version == 2 && tool.Builtin == base.Builtin && tool.Name == base.Name && schemaNarrows(tool.Schema, base.Schema) {
@@ -290,10 +304,10 @@ func (o *Operator) recheck(s *Snapshot) error {
 			}
 		}
 		if !allowed || tool.Memory != nil {
-			return failure("scope_denied", "loaded child exceeds catalogue")
+			return false, failure("scope_denied", "loaded child exceeds catalogue")
 		}
 	}
-	for id, n := range s.Nodes {
+	for _, n := range s.Nodes {
 		if n.Type == "process-step-code" {
 			allowed := false
 			for _, member := range o.Profile.Snippets {
@@ -302,18 +316,47 @@ func (o *Operator) recheck(s *Snapshot) error {
 				}
 			}
 			if !allowed {
-				return failure("scope_denied", "loaded child has unapproved code")
+				return false, failure("scope_denied", "loaded child has unapproved code")
 			}
-			_ = id
 		}
+		coded = coded || n.Type == toolCodeType
 	}
 	for _, step := range s.Steps {
 		if step.Model != "" || !step.Thinking.IsZero() && hashJSON(step.Thinking) != hashJSON(o.Profile.Thinking) {
-			return failure("scope_denied", "loaded child overrides profile")
+			return false, failure("scope_denied", "loaded child overrides profile")
 		}
 	}
-	return nil
+	if !coded {
+		return false, nil
+	}
+	return o.recheckCode(ctx, s)
 }
+
+func (o *Operator) recheckCode(ctx context.Context, s *Snapshot) (bool, error) {
+	registry, err := o.readToolRegistry(ctx)
+	if err != nil {
+		return false, err
+	}
+	retired := false
+	var refusal error
+	deny := func(hash string) {
+		refusal = failure("scope_denied", "loaded child exceeds catalogue")
+		retired = retired || registry.finallyRetired(hash)
+	}
+	for _, tool := range s.Tools {
+		if tool.Code != 0 && !registry.permits(tool, Hash(tool.source)) {
+			deny(Hash(tool.source))
+		}
+	}
+	for _, n := range s.Nodes {
+		if n.Type == toolCodeType && !registry.pins(Hash(n.Content)) {
+			deny(Hash(n.Content))
+		}
+	}
+	return retired, refusal
+}
+
+func codeIdentity(hash string) string { return "python:" + hash }
 
 func effectsForTools(tools []string) []string {
 	effects := []string{"inbound"}
@@ -327,8 +370,12 @@ func effectsForTools(tools []string) []string {
 func snapshotTools(s *Snapshot) []string {
 	tools := []string{}
 	for _, tool := range s.Tools {
-		if !slices.Contains(tools, tool.Builtin) {
-			tools = append(tools, tool.Builtin)
+		identity := tool.Builtin
+		if tool.Code != 0 {
+			identity = codeIdentity(Hash(tool.source))
+		}
+		if !slices.Contains(tools, identity) {
+			tools = append(tools, identity)
 		}
 	}
 	slices.Sort(tools)

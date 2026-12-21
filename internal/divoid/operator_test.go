@@ -97,3 +97,43 @@ func TestControlEvidenceAcceptsExplicitCompleteEmptyAndBoundedFullPage(t *testin
 		})
 	}
 }
+
+func TestToolRegistrationsListEveryStatusAndPageToCompletion(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("rootNodeId") != "9" || q.Get("type") != "process-tool-registration" || q.Has("status") || q.Get("fields") != operatorFields {
+			t.Error("listing scope wrong", q)
+		}
+		row := func(id int) map[string]any {
+			return map[string]any{"id": id, "type": "process-tool-registration", "name": "tool", "rootNodeId": 9, "ownerId": 7, "access": "None", "content": "{}", "status": "retired"}
+		}
+		requests++
+		if q.Get("continue") == "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": []any{row(1), row(2)}, "continue": 2, "total": 3})
+			return
+		}
+		if q.Get("continue") != "2" {
+			t.Error("cursor not advanced", q)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": []any{row(3)}, "total": 3})
+	}))
+	defer server.Close()
+	rows, err := NewClient(server.URL, "fixture-nonsecret", nil, nil).ToolRegistrations(context.Background(), 9)
+	if err != nil || requests != 2 || len(rows) != 3 || rows[2].ID != 3 || rows[0].Status != "retired" {
+		t.Fatalf("listing did not page to completion: %v requests=%d rows=%+v", err, requests, rows)
+	}
+}
+
+func TestToolRegistrationsRefuseRowsWithoutOwnershipAndShortListings(t *testing.T) {
+	for name, body := range map[string]map[string]any{
+		"no owner":      {"result": []any{map[string]any{"id": 1, "type": "process-tool-registration", "name": "tool", "rootNodeId": 9, "access": "None"}}},
+		"short listing": {"result": []any{}, "total": 2},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(body) }))
+		if _, err := NewClient(server.URL, "fixture-nonsecret", nil, nil).ToolRegistrations(context.Background(), 9); err == nil {
+			t.Fatalf("%s was accepted", name)
+		}
+		server.Close()
+	}
+}

@@ -146,3 +146,22 @@ func (c *Client) TaskRecords(ctx context.Context, kind string, root, target int6
 	}
 	return rows, nil
 }
+
+// ToolRegistrations returns every tool registration under the root, whatever its status, paged to completion.
+func (c *Client) ToolRegistrations(ctx context.Context, root int64) ([]process.RegistryNode, error) {
+	q := url.Values{"type": {"process-tool-registration"}, "rootNodeId": {strconv.FormatInt(root, 10)}, "sort": {"id"}, "count": {"500"}, "fields": {operatorFields}}
+	rows := []process.RegistryNode{}
+	err := c.graphListPages(ctx, nodesPath, q, func(raw json.RawMessage) error {
+		var row operatorRow
+		if json.Unmarshal(raw, &row) != nil {
+			return listError("listing_incomplete", "invalid registration row")
+		}
+		n, err := row.registry()
+		if err != nil {
+			return err
+		}
+		rows = append(rows, n)
+		return nil
+	})
+	return rows, err
+}

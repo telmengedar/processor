@@ -74,6 +74,10 @@ func (s *callerHTTPStore) TaskRecords(context.Context, string, int64, int64, int
 	return nil, nil
 }
 
+func (s *callerHTTPStore) ToolRegistrations(context.Context, int64) ([]process.RegistryNode, error) {
+	return nil, nil
+}
+
 type callerHTTPModel struct{}
 
 func (callerHTTPModel) Complete(context.Context, completion.Request) (completion.Result, error) {
