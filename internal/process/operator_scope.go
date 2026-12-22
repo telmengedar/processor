@@ -2,6 +2,7 @@ package process
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/telmengedar/processor/internal/loop"
 	"slices"
@@ -11,10 +12,18 @@ import (
 type operatorGraph struct {
 	operator *Operator
 	data     bool
+	outage   *bool
+}
+
+func (g operatorGraph) observe(err error) {
+	if g.outage != nil && err != nil && !errors.Is(err, loop.ErrGraphRejected) {
+		*g.outage = true
+	}
 }
 
 func (g operatorGraph) Node(ctx context.Context, id int64, filter loop.Filter) (loop.Anchor, bool, error) {
 	n, ok, err := g.operator.Store.OperatorNode(ctx, id)
+	g.observe(err)
 	if err != nil || !ok {
 		return loop.Anchor{}, false, err
 	}
@@ -64,6 +73,7 @@ func (g operatorGraph) Recall(ctx context.Context, r loop.RecallRequest) ([]loop
 	}
 	r.Filter = filter
 	rows, err := g.operator.Store.Recall(ctx, r)
+	g.observe(err)
 	if err != nil {
 		return nil, err
 	}

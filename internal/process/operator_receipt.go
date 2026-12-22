@@ -22,6 +22,7 @@ type taskFailure struct {
 	Step    string    `json:"step,omitempty"`
 	Process *Identity `json:"process,omitempty"`
 	cause   *Error
+	refusal string
 }
 
 type taskCodeTool struct {
@@ -60,6 +61,15 @@ func (s *taskScope) failOperation(ctx context.Context, err *Error) {
 	}
 	if s.attempt.Stage != "" && cause != nil {
 		s.fail(s.attempt, cause)
+		if s.attempt.Stage != "generation" {
+			reason := s.failures[len(s.failures)-1]
+			reason.Process = nil
+			reason.Code = cmp.Or(reason.refusal, reason.Code)
+			if len(reason.Step) > 512 {
+				reason.Step = ""
+			}
+			s.lastFailure, _ = jsonValue(reason).(map[string]any)
+		}
 	}
 }
 

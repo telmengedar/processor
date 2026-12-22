@@ -95,7 +95,7 @@ func (e *Engine) toolV2(ctx context.Context, tool Tool, args map[string]any, r *
 	}
 	if e.scope != nil && tool.Builtin != "memorize" {
 		copy := *e
-		copy.Graph = operatorGraph{operator: e.scope.operator, data: true}
+		copy.Graph = operatorGraph{operator: e.scope.operator, data: true, outage: &e.scope.readOutage}
 		value := copy.tool(ctx, tool, args)
 		if err := e.scope.captureGrounding(tool, args, value, r); err != nil {
 			return map[string]any{"ok": false, "error": err}

@@ -376,7 +376,7 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 	walk(d.Entry)
 	for _, id := range inMemberOrder(d, s.Steps) {
 		if !seen[id] {
-			return nil, failure("invalid_definition", "unreachable member step").at(id, "")
+			return nil, failure("invalid_definition", "unreachable member step: the entry step does not lead to it: "+s.Steps[d.Entry].Key).at(id, "")
 		}
 	}
 	return s, nil

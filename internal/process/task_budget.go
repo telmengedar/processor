@@ -23,6 +23,7 @@ type taskScope struct {
 	childArguments map[string]any
 	clarifications map[string]any
 	lastFailure    map[string]any
+	readOutage     bool
 	current        Capability
 	ran            childExecution
 	failures       []taskFailure
