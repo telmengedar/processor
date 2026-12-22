@@ -262,8 +262,18 @@ recorded, the same task runs it once. It either declines, or submits a tool cont
 expected results and Python `code`. A case without a stated expected result fails the submission;
 `null` counts as stated. The engine runs every case in the sandbox, without the expected
 result, and registers the tool as active only if all results are equal and at least two expected results
-differ. A registered tool is offered to the next request like an administrator's tool and is retired the
-same way. The task ends as `missing_capability` in every case.
+differ. A registered tool is offered to the next request like an administrator's tool, and an
+administrator retires it the same way. The task ends as `missing_capability` in every case.
+
+Negative feedback on a task run rejects its process and also retires every active generated tool whose
+code the run's receipt names, whether or not the call returned a value. A tool is generated when a
+`tool-attempt` record is linked to its registration. A tool that an administrator registered stays
+active, even with the same source as a generated one. A tool that ran only in an earlier execution of
+the task stays active, and so does every tool when the grounding assessor rejects an answer or the
+feedback is positive. A withdrawal is attempted only on negative feedback for a receipt that names a
+code tool. If it cannot read the tool registry or a `tool-attempt` record, or a retirement is not
+confirmed, the feedback request fails; sending the same feedback again completes it. A later gap can
+generate a withdrawn tool again.
 
 After a gap, an administrator can read at most one private `tool-attempt` record under the control
 root, linked to the gap. It has an `outcome` (`skipped`, `declined`, `failed` or `qualified`), a `reason`

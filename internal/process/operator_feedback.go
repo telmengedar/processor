@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 )
 
@@ -105,4 +106,30 @@ func (o *Operator) recordRejection(ctx context.Context, cap Capability, reason s
 		return marker, failure("feedback_unknown", "negative feedback record "+strconv.FormatInt(id, 10)+" commit requires reconciliation")
 	}
 	return marker, nil
+}
+
+func (o *Operator) withdrawGeneratedTools(ctx context.Context, ran []taskCodeTool) error {
+	if len(ran) == 0 {
+		return nil
+	}
+	registry, err := o.readToolRegistry(ctx)
+	if err != nil {
+		return err
+	}
+	for _, record := range registry.records {
+		if record.status != "active" || !slices.ContainsFunc(ran, func(t taskCodeTool) bool { return t.Hash == record.Code.SHA256 }) {
+			continue
+		}
+		attempts, err := o.Store.TaskRecords(ctx, toolAttemptType, o.Profile.ControlRoot, record.id, 1)
+		if err != nil {
+			return failure("registry_unavailable", "tool generation record lookup failed")
+		}
+		if len(attempts) == 0 {
+			continue
+		}
+		if err = o.changeRecordStatus(ctx, record.id, registrationType, "retired"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
