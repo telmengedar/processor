@@ -272,6 +272,8 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 	}
 	if response.Status != "completed" {
 		s.attempt.cause, s.attempt.Step = cmp.Or(s.stopCause(ctx), response.Error), failingStep(response)
+	} else if answer, _ := response.Output["answer"].(string); !generator && strings.TrimSpace(answer) == "" {
+		s.attempt.cause, s.attempt.Step = failure("invalid_output", "workflow answer is blank"), response.Trace[len(response.Trace)-1].Key
 	}
 	result := map[string]any{"process": response.Process, "status": response.Status, "output": response.Output, "error": response.Error, "modelCalls": s.budget.ModelCalls - before.ModelCalls}
 	if !generator && o.grounded {
@@ -298,17 +300,29 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 	if !generator {
 		s.current = cap
 		s.generated = published
-		if response.Status != "completed" && !o.grounded && ctx.Err() == nil {
-			if _, err = o.recordRejection(ctx, cap, "Observed workflow execution failure", 0); err != nil {
+		if response.Status != "completed" && ctx.Err() == nil && (!o.grounded || published && !child.scope.readOutage && !externalFailure(response.Error.Code, s.ran.tools)) {
+			_, err = o.recordRejection(ctx, cap, "Observed workflow execution failure", 0)
+			if err == nil {
+				err = o.changeStatus(ctx, cap.DescriptorID, "failed")
+			}
+			if err != nil {
+				if o.grounded {
+					s.controlError = asError(err, "registry_unavailable")
+					err = s.controlError
+				}
 				return nil, err
 			}
-			if err = o.changeStatus(ctx, cap.DescriptorID, "failed"); err != nil {
-				return nil, err
-			}
-			s.lastFailure = map[string]any{"code": asError(response.Error, "process_failed").Code, "processHash": cap.Process.Hash}
 		}
 	}
 	return result, nil
+}
+
+func externalFailure(code string, tools []taskCodeTool) bool {
+	switch code {
+	case "model_unavailable", "model_rate_limited", "model_budget_refused", "graph_unavailable", "script_sandbox_unavailable", "task_budget":
+		return true
+	}
+	return slices.ContainsFunc(tools, func(t taskCodeTool) bool { return t.Outcome == "script_sandbox_unavailable" })
 }
 
 func (o *Operator) recheck(ctx context.Context, s *Snapshot) (bool, error) {

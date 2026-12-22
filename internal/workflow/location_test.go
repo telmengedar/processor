@@ -229,7 +229,7 @@ func TestAnUnreachableStepIsLocatedOnTheStepWithoutAField(t *testing.T) {
 	b := baseBlueprint(2, "action")
 	b.Nodes = append(b.Nodes, step(2, "island", "return", map[string]any{"output": map[string]any{"reply": "x"}}))
 	got := validate(b)
-	if got.Error == nil || got.Error.Message != "unreachable member step" {
+	if got.Error == nil || got.Error.Message != "unreachable member step: the entry step does not lead to it: s" {
 		t.Fatalf("scenario broken: %+v", got)
 	}
 	if want := (process.Location{Symbol: "island"}); got.Location == nil || *got.Location != want {

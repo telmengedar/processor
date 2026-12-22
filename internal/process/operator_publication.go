@@ -91,36 +91,40 @@ func (o *Operator) admit(ctx context.Context, b Blueprint) (Blueprint, []string,
 		node := &b.Nodes[i]
 		switch node.Type {
 		case "process-step":
+			refuse := func(err *Error) (Blueprint, []string, error) {
+				err.where.Symbol = node.Symbol
+				return b, nil, err
+			}
 			raw, _ := json.Marshal(node.Body)
 			var fields map[string]json.RawMessage
 			if json.Unmarshal(raw, &fields) != nil {
-				return b, nil, failure("invalid_proposal", "invalid step")
+				return refuse(failure("invalid_proposal", "invalid step"))
 			}
 			if _, ok := fields["model"]; ok {
-				return b, nil, failure("invalid_proposal", "generated model override forbidden")
+				return refuse(failure("invalid_proposal", "generated model override forbidden"))
 			}
 			if _, ok := fields["thinking"]; ok {
-				return b, nil, failure("invalid_proposal", "generated thinking override forbidden")
+				return refuse(failure("invalid_proposal", "generated thinking override forbidden"))
 			}
 			var step Step
 			if decode(string(raw), &step) != nil {
-				return b, nil, failure("invalid_proposal", "invalid generated step")
+				return refuse(failure("invalid_proposal", "invalid generated step"))
 			}
 			for _, value := range []any{step.Input, step.Output, step.Exports} {
 				if err := taskArgumentBindings(value, o.contract()); err != nil {
-					return b, nil, err
+					return refuse(asError(err, "invalid_proposal"))
 				}
 			}
 			for _, item := range step.Context {
 				if err := taskArgumentBindings(item.Value, o.contract()); err != nil {
-					return b, nil, err
+					return refuse(asError(err, "invalid_proposal"))
 				}
 			}
 			if step.Kind == "judgement" {
 				fields["thinking"], _ = json.Marshal(o.Profile.Thinking)
 				updated, _ := json.Marshal(fields)
 				if json.Unmarshal(updated, &node.Body) != nil {
-					return b, nil, failure("invalid_proposal", "thinking normalization failed")
+					return refuse(failure("invalid_proposal", "thinking normalization failed"))
 				}
 			}
 		case "process-tool":
@@ -209,6 +213,21 @@ func (o *Operator) admit(ctx context.Context, b Blueprint) (Blueprint, []string,
 	}
 	slices.Sort(tools)
 	return b, tools, nil
+}
+
+func refusedStep(b Blueprint, refusal error) string {
+	where, _ := LocationOf(refusal)
+	named := slices.DeleteFunc(slices.Clone(b.Nodes), func(node DraftNode) bool { return node.Symbol != where.Symbol })
+	if where.Symbol == "" || len(named) != 1 || named[0].Type != "process-step" {
+		return ""
+	}
+	var step Step
+	raw, _ := json.Marshal(named[0].Body)
+	_ = json.Unmarshal(raw, &step)
+	if !pathKey.MatchString(step.Key) {
+		return ""
+	}
+	return step.Key
 }
 
 func freshSymbol(nodes []DraftNode) string {
@@ -336,6 +355,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 	s.drafts[canonical] = true
 	b, tools, err := s.operator.admit(ctx, *proposal.Blueprint)
 	if err != nil {
+		s.attempt.Step = refusedStep(*proposal.Blueprint, err)
 		code := asError(err, "invalid_proposal").Code
 		if code == "missing_capability" || code == "needs_authority" {
 			s.attempt.cause = asError(err, code)
@@ -343,7 +363,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 			id, writeErr := s.operator.writeRecord(ctx, "capability-gap", "Unmet task capability", s.operator.Profile.ControlRoot, map[string]any{"outcome": code, "explanation": explanation, "proposalHash": canonical}, nil)
 			return map[string]any{"outcome": code, "explanation": explanation, "gapId": id}, writeErr
 		}
-		s.lastFailure = map[string]any{"code": code, "proposalHash": canonical}
+		s.attempt.refusal = code
 		return nil, err
 	}
 	missing, err := requiredInput(proposal.Parameters, s.arguments(), s.operator.contract())
