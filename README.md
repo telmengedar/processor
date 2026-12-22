@@ -364,7 +364,7 @@ A rollback to a build without this part needs the profile without `toolGenerator
   confinement refusal is not a `syscall.Errno` and every real filesystem failure is — so the split
   does not depend on matching an error message; what differs is which sentence each carries, not
   whether one of them carries a sentence at all. The guard is exercised on **both** host platforms:
-  `link_windows_test.go` plants a junction, `symlink_linux_test.go` plants a symlink, and each
+  `link_integration_windows_test.go` plants a junction, `symlink_linux_test.go` plants a symlink, and each
   asserts the escape is refused *and* that nothing appeared outside.
 - `internal/divoid` — the graph adapter: reads the subject node, the semantic recall query and the
   edges incident to a node, and writes the run record back as one node linked to its subject.
@@ -1248,7 +1248,11 @@ before it drains.
 ## Test
 
 ```sh
+# unit lane, run by CI: starts no OS process, every test under 5 s
 go test -count=1 -v ./...
+
+# integration lane, run locally: adds every test that starts a process or takes 5 s or more
+go test -tags integration -count=1 -v ./...
 ```
 
 `-count=1` disables Go's test cache; without it a re-run can print `(cached)` and execute nothing.
@@ -1268,7 +1272,7 @@ why there is no automated model gate at any tier — see "What is and isn't veri
 
 ```sh
 gofmt -l .
-go vet ./...
+go vet -tags integration ./...
 ```
 
 Both print nothing when clean. If `gofmt -l .` lists files after a fresh checkout on Windows, check
@@ -1299,11 +1303,11 @@ flags it.
   ```sh
   # PowerShell
   $env:DOCKER_HOST=''
-  docker run --rm -v "${PWD}:/src:ro" -w /src golang:1.27 sh -c 'go vet ./... && go test -count=1 ./...'
+  docker run --rm -v "${PWD}:/src:ro" -w /src golang:1.27 sh -c 'go vet -tags integration ./... && go test -tags integration -count=1 ./...'
 
   # Git Bash
   MSYS_NO_PATHCONV=1 DOCKER_HOST= docker run --rm -v "$PWD":/src:ro -w /src golang:1.27 \
-    sh -c 'go vet ./... && go test -count=1 ./...'
+    sh -c 'go vet -tags integration ./... && go test -tags integration -count=1 ./...'
   ```
 
   Expects the same one-`ok`-line-per-package output as the host run under "Test" above — the package set
