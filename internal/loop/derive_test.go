@@ -347,6 +347,24 @@ func TestDeriveQueriesWithConversationBoundsTheCallAtThirtySecondsAndNotAtTheAda
 	}
 }
 
+func TestDeriveQueriesWithConversationBoundsTheCallAtTheBoundItWasGiven(t *testing.T) {
+	t.Parallel()
+
+	const bound = 5 * time.Second
+	model := &deriveFake{text: "first derived?"}
+
+	if _, _, err := deriveQueriesWithConversation(context.Background(), model, "what did the split change", "", bound, false); err != nil {
+		t.Fatalf("deriveQueriesWithConversation returned %v", err)
+	}
+
+	if model.deadline.IsZero() {
+		t.Fatalf("the derivation call carried no deadline")
+	}
+	if remaining := time.Until(model.deadline); remaining <= bound-time.Second || remaining > bound {
+		t.Fatalf("the derivation call carried %s of deadline, want just under the %s it was given", remaining, bound)
+	}
+}
+
 func TestDeriveQueriesWithConversationNamesItsOwnBoundAndTheElapsedWhenTheDerivationOutlastsIt(t *testing.T) {
 	t.Parallel()
 
