@@ -230,7 +230,7 @@ func (o *Operator) privateNode(ctx context.Context, id int64, root int64, kind s
 
 func (o *Operator) writeRecord(ctx context.Context, kind, name string, root int64, value any, links []int64) (int64, error) {
 	body, err := json.Marshal(value)
-	if err != nil || len(body) > 16<<10 {
+	if err != nil || len(body) > recordBound {
 		return 0, failure("registry_unavailable", "control record exceeds bound")
 	}
 	id, err := o.Store.CreateTaskNode(ctx, kind, name, root, 0)
@@ -307,6 +307,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 	if len(args) != 2 || args["action"] != "publish" {
 		return nil, failure("tool_input", "invalid publication envelope")
 	}
+	s.attempt = taskFailure{Stage: "publication"}
 	raw, err := json.Marshal(args["proposal"])
 	if err != nil || len(raw) > 18<<10 {
 		return nil, failure("invalid_proposal", "proposal exceeds bound")
@@ -337,6 +338,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 	if err != nil {
 		code := asError(err, "invalid_proposal").Code
 		if code == "missing_capability" || code == "needs_authority" {
+			s.attempt.cause = asError(err, code)
 			explanation := asError(err, code).Message
 			id, writeErr := s.operator.writeRecord(ctx, "capability-gap", "Unmet task capability", s.operator.Profile.ControlRoot, map[string]any{"outcome": code, "explanation": explanation, "proposalHash": canonical}, nil)
 			return map[string]any{"outcome": code, "explanation": explanation, "gapId": id}, writeErr
@@ -364,6 +366,9 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 	repair := publicationRepair{publisher: publisher}
 	publication, err := Import(ctx, publisher, b)
 	repair.process.ID = publication.ProcessID
+	if publication.ProcessID > 0 {
+		s.attempt.Process = &Identity{ID: publication.ProcessID}
+	}
 	if err != nil {
 		return repair.details("definition_write"), err
 	}
@@ -376,6 +381,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 	if err != nil {
 		return repair.details("definition_load"), err
 	}
+	s.attempt.Process.Hash = snapshot.Hash
 	if _, err = s.operator.recheck(ctx, snapshot); err != nil {
 		return repair.details("definition_admission"), err
 	}

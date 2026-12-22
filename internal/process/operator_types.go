@@ -125,6 +125,8 @@ type taskReceipt struct {
 	AnswerHash     string           `json:"answerHash"`
 	Usage          TaskUsage        `json:"usage"`
 	ElapsedMS      int64            `json:"elapsedMs"`
+	Failures       []taskFailure    `json:"failures,omitempty"`
+	CodeTools      []taskCodeTool   `json:"codeTools,omitempty"`
 }
 
 type Operator struct {

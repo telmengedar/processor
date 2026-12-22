@@ -24,6 +24,9 @@ type taskScope struct {
 	clarifications map[string]any
 	lastFailure    map[string]any
 	current        Capability
+	ran            childExecution
+	failures       []taskFailure
+	attempt        taskFailure
 	generated      bool
 	pin            Member
 	operator       *Operator
