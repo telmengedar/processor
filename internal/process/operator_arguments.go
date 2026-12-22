@@ -21,11 +21,11 @@ func (s *taskScope) arguments() map[string]any {
 	return s.childArguments
 }
 
-func requiredPath(path string, version ...int) ([]string, error) {
+func requiredPath(place, path string, version ...int) ([]string, error) {
 	parts := strings.Split(path, ".")
 	for _, key := range parts {
 		if !pathKey.MatchString(key) {
-			return nil, failure("invalid_proposal", "invalid required argument path: "+path)
+			return nil, failure("invalid_proposal", place+" is not a valid path")
 		}
 	}
 	if parts[0] != "parameters" && !(len(version) > 0 && version[0] == 3 && parts[0] == "clarifications") && (parts[0] != "task" || len(parts) != 1) {
@@ -36,7 +36,7 @@ func requiredPath(path string, version ...int) ([]string, error) {
 
 func requiredPaths(parameters map[string]string, version ...int) error {
 	for path := range parameters {
-		if _, err := requiredPath(path, version...); err != nil {
+		if _, err := requiredPath("a key in the proposal's `parameters` list", path, version...); err != nil {
 			return err
 		}
 	}
@@ -53,7 +53,7 @@ func requiredInput(parameters map[string]string, arguments map[string]any, versi
 	}
 	slices.Sort(paths)
 	for _, path := range paths {
-		parts, err := requiredPath(path, version...)
+		parts, err := requiredPath("a required parameter", path, version...)
 		if err != nil {
 			return "", err
 		}
@@ -81,7 +81,7 @@ func taskArgumentBindings(value any, version ...int) error {
 	case map[string]any:
 		if x["source"] == "argument" {
 			path, _ := x["path"].(string)
-			_, err := requiredPath(path, version...)
+			_, err := requiredPath("an argument binding in the blueprint", path, version...)
 			return err
 		}
 		for _, value := range x {

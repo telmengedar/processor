@@ -3,6 +3,7 @@ package process
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -112,21 +113,21 @@ func (r *transportRuntime) resolve(value any, args map[string]any) (any, error) 
 			}
 			switch source {
 			case "argument":
-				return v2Path(args, path)
+				return readBinding(args, "argument", path)
 			case "transport":
-				return v2Path(r.data, path)
+				return readBinding(r.data, "transport", path)
 			case "local":
-				return v2Path(r.local, path)
+				return readBinding(r.local, "local", path)
 			case "exception":
-				return v2Path(r.exception, path)
+				return readBinding(r.exception, "exception", path)
 			case "result":
-				return v2Path(r.result, path)
+				return readBinding(r.result, "result", path)
 			case "receipt":
 				space := map[string]any{}
 				if len(r.receipts) > 0 {
 					space["latest"] = r.receipts[len(r.receipts)-1]
 				}
-				return v2Path(space, path)
+				return readBinding(space, "receipt", path)
 			default:
 				return nil, fmt.Errorf("unsupported v2 binding source")
 			}
@@ -277,6 +278,19 @@ func newCapability(call *selectedCall, phase string) *capability {
 	return &capability{token: rand.Text(), phase: phase, call: call}
 }
 
+var (
+	errBindingNotObject = errors.New("binding is not an object")
+	errBindingMissing   = errors.New("binding path missing")
+)
+
+func readBinding(value any, source, path string) (any, error) {
+	selected, err := v2Path(value, path)
+	if errors.Is(err, errBindingNotObject) || errors.Is(err, errBindingMissing) {
+		return nil, fmt.Errorf("%w from %s: %s", err, source, path)
+	}
+	return selected, err
+}
+
 func v2Path(value any, path string) (any, error) {
 	if path == "" {
 		return value, nil
@@ -300,11 +314,11 @@ func v2Path(value any, path string) (any, error) {
 		}
 		object, ok := value.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("binding is not an object")
+			return nil, errBindingNotObject
 		}
 		value, ok = object[key]
 		if !ok {
-			return nil, fmt.Errorf("binding path missing")
+			return nil, errBindingMissing
 		}
 	}
 	return value, nil

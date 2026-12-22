@@ -1,6 +1,7 @@
 package process
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -14,6 +15,7 @@ func (e *Engine) operatorTool(ctx context.Context, tool Tool, args map[string]an
 	}
 	var value any
 	var err error
+	e.scope.attempt = taskFailure{}
 	switch tool.Builtin {
 	case "find_process":
 		value, err = e.scope.find(ctx, args)
@@ -22,14 +24,18 @@ func (e *Engine) operatorTool(ctx context.Context, tool Tool, args map[string]an
 	case "call_process":
 		value, err = e.scope.call(ctx, args)
 	}
+	var failureValue *Error
 	if err != nil {
-		failureValue := asError(err, "operator_failed")
+		failureValue = asError(err, "operator_failed")
 		if repair, ok := value.(map[string]any); ok && repair["repairIds"] != nil {
 			e.scope.repair = repair
 			e.scope.controlError = asError(err, "registry_unavailable")
 		} else if failureValue.Code == "invalid_argument_shape" || failureValue.Code == "registry_unavailable" || failureValue.Code == "publication_unknown" || failureValue.Code == "task_budget" || failureValue.Code == "process_cancelled" {
 			e.scope.controlError = failureValue
 		}
+	}
+	e.scope.failOperation(ctx, failureValue)
+	if err != nil {
 		result := map[string]any{"ok": false, "error": failureValue}
 		if value != nil {
 			result["repair"] = value
@@ -157,6 +163,10 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 	var request Request
 	generator := args["generator"] == true
 	var cap Capability
+	s.attempt = taskFailure{Stage: "execution"}
+	if generator {
+		s.attempt.Stage = "generation"
+	}
 	if generator {
 		if len(args) != 1 {
 			return nil, failure("tool_input", "generator target is runtime owned")
@@ -185,6 +195,8 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 		if !valid || !ok {
 			return nil, failure("scope_denied", "child was not offered by this task")
 		}
+		offered := cap.Process
+		s.attempt.Process = &offered
 
 		if rejected, err := o.rejection(ctx, cap); err != nil || rejected {
 			return nil, failure("registry_unavailable", "child revision has negative feedback or uncertain rejection evidence")
@@ -246,9 +258,20 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 	child.Model = taskModel{Model: o.Engine.Model, profile: o.Profile}
 	before := *s.budget
 	response := child.Run(ctx, request)
+	_, published := s.published[cap.DescriptorID]
+	if generator && response.Process.ID > 0 {
+		s.attempt.Process = &response.Process
+	}
+	if !generator {
+		s.ran = childExecution{cap: cap, generated: published, tools: codeTools(response.Trace)}
+	}
 	if !generator && o.grounded && s.grounding != nil && s.grounding.err != nil {
+		s.attempt.Step = s.grounding.step
 		s.controlError = s.grounding.err
 		return nil, s.controlError
+	}
+	if response.Status != "completed" {
+		s.attempt.cause, s.attempt.Step = cmp.Or(s.stopCause(ctx), response.Error), failingStep(response)
 	}
 	result := map[string]any{"process": response.Process, "status": response.Status, "output": response.Output, "error": response.Error, "modelCalls": s.budget.ModelCalls - before.ModelCalls}
 	if !generator && o.grounded {
@@ -270,10 +293,11 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 		response.Status = "failed"
 		response.Error = failure("context_bound", "child result exceeds bounded operator transport")
 		result = map[string]any{"status": "failed", "error": response.Error, "process": response.Process}
+		s.attempt.cause = cmp.Or(s.attempt.cause, response.Error)
 	}
 	if !generator {
 		s.current = cap
-		_, s.generated = s.published[cap.DescriptorID]
+		s.generated = published
 		if response.Status != "completed" && !o.grounded && ctx.Err() == nil {
 			if _, err = o.recordRejection(ctx, cap, "Observed workflow execution failure", 0); err != nil {
 				return nil, err

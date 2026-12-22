@@ -226,7 +226,7 @@ func TestRequiredPathContractVersionAndNamespace(t *testing.T) {
 		})
 	}
 	for _, path := range []string{"task", "parameters", "parameters.text", "parameters.document.title", "parameters.parameters", "parameters.a-b", "parameters._value"} {
-		if _, err := requiredPath(path); err != nil {
+		if _, err := requiredPath("a parameter", path); err != nil {
 			t.Fatal("valid native grammar rejected", path, err)
 		}
 	}

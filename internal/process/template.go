@@ -62,7 +62,7 @@ func scanTemplate(text string, lookup func(string) (string, error)) (string, err
 
 func renderTemplate(text string, data map[string]any) (string, error) {
 	return scanTemplate(text, func(path string) (string, error) {
-		value, err := v2Path(data, path)
+		value, err := readBinding(data, "template data", path)
 		if err != nil {
 			return "", err
 		}

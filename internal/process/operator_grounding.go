@@ -40,6 +40,7 @@ type groundExecution struct {
 	rejected     bool
 	reason       string
 	err          *Error
+	step         string
 }
 
 func groundingSchema() Schema {
@@ -86,6 +87,9 @@ func (s *taskScope) captureGrounding(tool Tool, args map[string]any, value any, 
 	g := s.grounding
 	if g.err != nil {
 		return g.err
+	}
+	if r != nil && s.snapshot != nil {
+		g.step = s.snapshot.Steps[r.step].Key
 	}
 	result, ok := value.(map[string]any)
 	if !ok || result["ok"] != true {

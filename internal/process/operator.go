@@ -170,6 +170,13 @@ func (o *Operator) run(ctx context.Context, request TaskRequest, caller *callerT
 			}
 		}
 	}
+	stopped := scope.stopCause(ctx)
+	if response.Status != "completed" || stopped != nil {
+		scope.failControl(ctx, response)
+	}
+	if caller != nil && stopped != nil {
+		result.Outcome = "failed"
+	}
 	result.Repair = scope.repair
 	result.Usage = *scope.budget
 	result.ElapsedMS = time.Since(started).Milliseconds()
@@ -180,8 +187,13 @@ func (o *Operator) run(ctx context.Context, request TaskRequest, caller *callerT
 	if caller != nil {
 		logicalID = caller.id
 	}
-	receipt := taskReceipt{Grounding: scope.groundingRecord(), Repair: result.Repair, RunID: logicalID, Principal: o.Profile.PrincipalID, Process: result.Process, DescriptorID: scope.current.DescriptorID, DescriptorHash: scope.current.DescriptorHash, Generated: result.Generated, Outcome: result.Outcome, RequestHash: Hash(string(raw)), AnswerHash: Hash(result.Answer), Usage: result.Usage, ElapsedMS: result.ElapsedMS}
-	id, writeErr := o.writeRecord(ctx, "task-run", "Task run "+receipt.RunID, o.Profile.ControlRoot, receipt, []int64{scope.current.DescriptorID})
+	receipt := taskReceipt{Grounding: scope.groundingRecord(), Repair: result.Repair, RunID: logicalID, Principal: o.Profile.PrincipalID, DescriptorID: scope.ran.cap.DescriptorID, DescriptorHash: scope.ran.cap.DescriptorHash, Generated: scope.ran.generated, Outcome: result.Outcome, RequestHash: Hash(string(raw)), AnswerHash: Hash(result.Answer), Usage: result.Usage, ElapsedMS: result.ElapsedMS, Failures: scope.failures, CodeTools: scope.ran.tools}
+	if scope.ran.cap.Process.ID > 0 {
+		receipt.Process = &scope.ran.cap.Process
+	}
+	writeContext, cancel := receiptContext(ctx, caller)
+	defer cancel()
+	id, writeErr := o.writeReceipt(writeContext, receipt, scope.ran.cap.DescriptorID)
 	result.RunID = id
 	if writeErr != nil {
 		if caller != nil {
