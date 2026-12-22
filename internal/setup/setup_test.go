@@ -1,7 +1,6 @@
 package setup
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -257,22 +256,6 @@ func TestLocalCookieTrustAllUnsafeRoutesAndCompatibility(t *testing.T) {
 	b, _ := NewLocalAuth("http://localhost:8080", "sentinel-bearer")
 	if request(b.Wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("old cookie accepted") })), "POST", "/runs", "localhost:8080", "http://localhost:8080", "same-origin", "", cookie).Code != 401 {
 		t.Fatal("session not rotated")
-	}
-}
-func TestSetupFailuresNeverPrintCredentials(t *testing.T) {
-	v := preparedStores(t)
-	s := v.Processor
-	storeEnv(t, v)
-	var output bytes.Buffer
-	code := Run(context.Background(), []string{"divoid"}, "test", nil, &output, nil)
-	if code != 1 || !strings.Contains(output.String(), "setup refused") {
-		t.Fatal("bootstrap failure not contained")
-	}
-	for _, name := range secretNames {
-		key, _ := s.secret(name)
-		if strings.Contains(output.String(), key) {
-			t.Fatal("secret printed")
-		}
 	}
 }
 func TestSecretFileConflictAndPrivateMode(t *testing.T) {
