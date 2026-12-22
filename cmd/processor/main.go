@@ -199,7 +199,7 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 	var loops *workflow.Loops
 	if operatorEnabled {
 		reader.OperatorRoots = append([]int64{operatorProfile.DefinitionRoot, operatorProfile.RegistryRoot, operatorProfile.ControlRoot}, operatorProfile.DataRoots...)
-		reader.OperatorPins = []int64{operatorProfile.Operator.ID, operatorProfile.Generator.ID}
+		reader.OperatorPins = []int64{operatorProfile.Operator.ID, operatorProfile.Generator.ID, operatorProfile.ToolGenerator.ID}
 	}
 	if workflowRoot > 0 {
 		loops = workflow.NewLoops(graph, reader, workflowRoot)

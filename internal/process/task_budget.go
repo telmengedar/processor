@@ -2,6 +2,13 @@ package process
 
 import "context"
 
+const (
+	taskVisitLimit    = 64
+	taskModelLimit    = 16
+	taskDispatchLimit = 32
+	taskRunLimit      = 5
+)
+
 type TaskUsage struct {
 	Visits      int `json:"visits"`
 	Exceptions  int `json:"exceptions"`
@@ -51,19 +58,19 @@ func (s *taskScope) charge(ctx context.Context, kind string) error {
 	switch kind {
 	case "visit":
 		count = &s.budget.Visits
-		limit = 64
+		limit = taskVisitLimit
 	case "exception":
 		count = &s.budget.Exceptions
 		limit = s.budget.Runs
 	case "model":
 		count = &s.budget.ModelCalls
-		limit = 16
+		limit = taskModelLimit
 	case "dispatch":
 		count = &s.budget.Dispatches
-		limit = 32
+		limit = taskDispatchLimit
 	case "run":
 		count = &s.budget.Runs
-		limit = 5
+		limit = taskRunLimit
 	case "generation":
 		count = &s.budget.Generations
 		limit = 2

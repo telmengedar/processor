@@ -88,10 +88,7 @@ func (o *Operator) materials(ctx context.Context) (map[string]any, error) {
 			if err != nil {
 				return nil, err
 			}
-			for _, registered := range registry.eligible() {
-				catalogue = append(catalogue, registered.Tool)
-			}
-			materials["catalogue"] = catalogue
+			materials["catalogue"] = registry.offered(catalogue)
 		}
 	}
 	return materials, nil

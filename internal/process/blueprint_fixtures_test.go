@@ -20,6 +20,7 @@ func blueprintFixtures() map[string]Blueprint {
 		"operator-grounded":  OperatorBlueprintGrounded(thinking),
 		"generator":          GeneratorBlueprint(thinking),
 		"generator-ask":      GeneratorBlueprintV3(thinking),
+		"tool-generator-ask": ToolGeneratorBlueprintV3(thinking),
 	}
 }
 

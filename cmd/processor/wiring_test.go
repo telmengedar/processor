@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"slices"
 	"testing"
 )
 
@@ -193,5 +194,24 @@ func TestRunDrainsAtShutdownWithTheConfiguredGrace(t *testing.T) {
 	drain := argumentNames(t, runFunc(t), "", "serveAndDrain")
 	if len(drain) != 6 || drain[5] != "limits.ShutdownGrace" {
 		t.Fatalf("serveAndDrain takes %v: a configured shutdown grace would never reach the servers", drain)
+	}
+}
+
+func TestRunKeepsEveryPinnedSystemProcessOutOfTheOrdinaryList(t *testing.T) {
+	var pins []string
+	ast.Inspect(runFunc(t), func(node ast.Node) bool {
+		assign, ok := node.(*ast.AssignStmt)
+		if !ok || types.ExprString(assign.Lhs[0]) != "reader.OperatorPins" {
+			return true
+		}
+		if literal, isLiteral := assign.Rhs[0].(*ast.CompositeLit); isLiteral {
+			for _, element := range literal.Elts {
+				pins = append(pins, types.ExprString(element))
+			}
+		}
+		return false
+	})
+	if !slices.Equal(pins, []string{"operatorProfile.Operator.ID", "operatorProfile.Generator.ID", "operatorProfile.ToolGenerator.ID"}) {
+		t.Fatalf("the Reader hides %v: a pinned system process would be listed", pins)
 	}
 }
