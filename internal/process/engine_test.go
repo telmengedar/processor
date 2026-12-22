@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -320,14 +321,72 @@ func TestGraphEdgesChangeExecutionWithoutEngineChanges(t *testing.T) {
 	t.Parallel()
 	for _, target := range []string{"first", "second"} {
 		t.Run(target, func(t *testing.T) {
-			b := process.SelectExample()
-			b.Nodes = []process.DraftNode{{Symbol: "select", Type: "process-tool", Name: "select", Body: process.Tool{Version: 1, Name: "select", Description: "select", Schema: process.Schema{Type: "object", AdditionalProperties: true}, Builtin: "select"}}, {Symbol: "start", Type: "process-step", Name: "start", Body: map[string]any{"version": 1, "key": "start", "kind": "action", "tool": map[string]any{"nodeRef": "select"}, "input": map[string]any{"route": target}}}, {Symbol: "first", Type: "process-step", Name: "first", Body: process.Step{Version: 1, Key: "first", Kind: "return", Output: map[string]any{"reply": "first"}}}, {Symbol: "second", Type: "process-step", Name: "second", Body: process.Step{Version: 1, Key: "second", Kind: "return", Output: map[string]any{"reply": "second"}}}}
-			b.Entry = "start"
-			b.Edges = []process.DraftEdge{{From: "start", To: "first", When: &process.Predicate{Path: "route", Equals: "first"}}, {From: "start", To: "second", When: &process.Predicate{Path: "route", Equals: "second"}}}
+			b := routingBlueprint(map[string]any{"route": target}, process.DraftEdge{From: "start", To: "first", When: &process.Predicate{Path: "route", Equals: "first"}}, process.DraftEdge{From: "start", To: "second", When: &process.Predicate{Path: "route", Equals: "second"}})
 			g, p := authored(t, b)
 			r := (&process.Engine{Graph: g}).Run(context.Background(), process.Request{ProcessID: p.ProcessID, Arguments: map[string]any{"text": "irrelevant"}})
 			if r.Status != "completed" || r.Output["reply"] != target {
 				t.Fatalf("%+v", r)
+			}
+		})
+	}
+}
+
+func routingBlueprint(input any, edges ...process.DraftEdge) process.Blueprint {
+	b := process.SelectExample()
+	b.Nodes = []process.DraftNode{{Symbol: "select", Type: "process-tool", Name: "select", Body: process.Tool{Version: 1, Name: "select", Description: "select", Schema: process.Schema{Type: "object", AdditionalProperties: true}, Builtin: "select"}}, {Symbol: "start", Type: "process-step", Name: "start", Body: map[string]any{"version": 1, "key": "start", "kind": "action", "tool": map[string]any{"nodeRef": "select"}, "input": input}}}
+	for _, edge := range edges {
+		b.Nodes = append(b.Nodes, process.DraftNode{Symbol: edge.To, Type: "process-step", Name: edge.To, Body: process.Step{Version: 1, Key: edge.To, Kind: "return", Output: map[string]any{"reply": edge.To}}})
+	}
+	b.Entry = "start"
+	b.Edges = edges
+	return b
+}
+
+func routed(t *testing.T, selected map[string]any, edges ...process.DraftEdge) process.Response {
+	t.Helper()
+	b := routingBlueprint(map[string]any{"source": "input", "path": "text"}, edges...)
+	b.Inputs = map[string]process.Declaration{"text": {Type: "object"}}
+	g, p := authored(t, b)
+	r := (&process.Engine{Graph: g}).Run(context.Background(), process.Request{ProcessID: p.ProcessID, Arguments: map[string]any{"text": selected}})
+	if len(r.Trace) == 0 || r.Trace[0].Key != "start" {
+		t.Fatalf("the routing step never ran: %+v", r)
+	}
+	return r
+}
+
+func TestTwoMatchingConditionalEdgesAreAnInvalidTransition(t *testing.T) {
+	t.Parallel()
+	overlapping := []process.DraftEdge{{From: "start", To: "first", When: &process.Predicate{Path: "route", Equals: "go"}}, {From: "start", To: "second", When: &process.Predicate{Path: "urgent", Equals: true}}}
+	for name, edges := range map[string][]process.DraftEdge{
+		"without a default": overlapping,
+		"beside a default":  append(slices.Clone(overlapping), process.DraftEdge{From: "start", To: "fallback", Default: true}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := routed(t, map[string]any{"route": "go", "urgent": true}, edges...)
+			if r.Status != "failed" || r.Error == nil || r.Error.Code != "invalid_transition" || len(r.Trace) != 1 || r.Trace[0].Edge != nil || len(r.Output) != 0 {
+				t.Fatalf("an ambiguous route was followed: %+v", r)
+			}
+		})
+	}
+}
+
+func TestANullConditionIsEqualOnlyToAPresentNull(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		equals   any
+		selected map[string]any
+		want     string
+	}{
+		{"null condition, present null", nil, map[string]any{"route": nil}, "first"},
+		{"null condition, missing path", nil, map[string]any{}, "fallback"},
+		{"null condition, present value", nil, map[string]any{"route": "go"}, "fallback"},
+		{"value condition, present null", "go", map[string]any{"route": nil}, "fallback"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := routed(t, tc.selected, process.DraftEdge{From: "start", To: "first", When: &process.Predicate{Path: "route", Equals: tc.equals}}, process.DraftEdge{From: "start", To: "fallback", Default: true})
+			if r.Status != "completed" || r.Output["reply"] != tc.want {
+				t.Fatalf("want the %s edge: %+v", tc.want, r)
 			}
 		})
 	}
