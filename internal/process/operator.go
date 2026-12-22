@@ -252,7 +252,10 @@ func (o *Operator) Feedback(ctx context.Context, request FeedbackRequest) error 
 		if _, err = o.recordRejection(ctx, cap, request.Comment, request.RunID); err != nil {
 			return err
 		}
-		return o.changeStatus(ctx, receipt.DescriptorID, "failed")
+		if err = o.changeStatus(ctx, receipt.DescriptorID, "failed"); err != nil {
+			return err
+		}
+		return o.withdrawGeneratedTools(ctx, receipt.CodeTools)
 	}
 	_, err = o.writeRecord(ctx, "process-feedback", positiveName, o.Profile.ControlRoot, o.feedbackBinding(cap, true, request.Comment, request.RunID), []int64{request.RunID, receipt.DescriptorID})
 	return err
