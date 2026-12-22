@@ -41,6 +41,7 @@ type OperatorProfile struct {
 	ReadOnly          []Member            `json:"readOnly"`
 	Operator          Member              `json:"operator"`
 	Generator         Member              `json:"generator"`
+	ToolGenerator     Member              `json:"toolGenerator,omitzero"`
 	Catalogue         []Tool              `json:"catalogue"`
 	Snippets          []Member            `json:"snippets"`
 	Documentation     []HandbookBinding   `json:"documentation"`
@@ -130,13 +131,14 @@ type taskReceipt struct {
 }
 
 type Operator struct {
-	grounded        bool
-	contractVersion int
-	Engine          *Engine
-	Store           OperatorStore
-	Profile         OperatorProfile
-	gate            chan struct{}
-	tokenDigest     [32]byte
+	grounded            bool
+	contractVersion     int
+	toolGeneratorLimits Definition
+	Engine              *Engine
+	Store               OperatorStore
+	Profile             OperatorProfile
+	gate                chan struct{}
+	tokenDigest         [32]byte
 }
 
 func DecodeOperatorJSON(body []byte, value any) error { return decode(string(body), value) }

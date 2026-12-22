@@ -295,6 +295,15 @@ func (o *Operator) changeRecordStatus(ctx context.Context, id int64, kind, statu
 	return nil
 }
 
+func (s *taskScope) recordGap(ctx context.Context, gap map[string]any) (any, error) {
+	o := s.operator
+	id, err := o.writeRecord(ctx, "capability-gap", "Unmet task capability", o.Profile.ControlRoot, gap, nil)
+	if err == nil && gap["outcome"] == "missing_capability" && o.Profile.ToolGenerator.ID > 0 {
+		s.generateTool(ctx, id, gap["explanation"].(string))
+	}
+	return map[string]any{"outcome": gap["outcome"], "explanation": gap["explanation"], "gapId": id}, err
+}
+
 func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, error) {
 	if action, _ := args["action"].(string); action == "reject" {
 		if len(args) != 3 {
@@ -339,8 +348,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 		if proposal.Blueprint != nil || strings.TrimSpace(proposal.Explanation) == "" || len(proposal.Explanation) > 2048 {
 			return nil, failure("invalid_proposal", "gap requires a bounded explanation without executable source")
 		}
-		id, err := s.operator.writeRecord(ctx, "capability-gap", "Unmet task capability", s.operator.Profile.ControlRoot, map[string]any{"outcome": proposal.Outcome, "explanation": proposal.Explanation}, nil)
-		return map[string]any{"outcome": proposal.Outcome, "explanation": proposal.Explanation, "gapId": id}, err
+		return s.recordGap(ctx, map[string]any{"outcome": proposal.Outcome, "explanation": proposal.Explanation})
 	}
 	if proposal.Outcome != "propose" || proposal.Blueprint == nil || len(proposal.TaskClass) > 256 || strings.TrimSpace(proposal.TaskClass) == "" || len(proposal.Applicability) > 512 || len(proposal.Exclusions) > 256 || len(proposal.Examples) > 2 {
 		return nil, failure("invalid_proposal", "invalid generated descriptor")
@@ -359,9 +367,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 		code := asError(err, "invalid_proposal").Code
 		if code == "missing_capability" || code == "needs_authority" {
 			s.attempt.cause = asError(err, code)
-			explanation := asError(err, code).Message
-			id, writeErr := s.operator.writeRecord(ctx, "capability-gap", "Unmet task capability", s.operator.Profile.ControlRoot, map[string]any{"outcome": code, "explanation": explanation, "proposalHash": canonical}, nil)
-			return map[string]any{"outcome": code, "explanation": explanation, "gapId": id}, writeErr
+			return s.recordGap(ctx, map[string]any{"outcome": code, "explanation": asError(err, code).Message, "proposalHash": canonical})
 		}
 		s.attempt.refusal = code
 		return nil, err

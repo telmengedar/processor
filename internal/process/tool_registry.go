@@ -162,6 +162,13 @@ func (r toolRegistry) eligible() []eligibleTool {
 	return eligible
 }
 
+func (r toolRegistry) offered(base []Tool) []Tool {
+	for _, c := range r.eligible() {
+		base = append(base, c.Tool)
+	}
+	return base
+}
+
 func (r toolRegistry) named(name string) (eligibleTool, bool) {
 	for _, c := range r.eligible() {
 		if c.Tool.Name == name {
@@ -229,6 +236,11 @@ func RegisterTool(ctx context.Context, store OperatorStore, profile OperatorProf
 	if registry.carries(name) {
 		return ToolReceipt{}, failure("invalid_registration", "tool name is already registered")
 	}
+	return o.writeRegistration(ctx, registration, func(ToolReceipt) error { return nil })
+}
+
+func (o *Operator) writeRegistration(ctx context.Context, registration ToolRegistration, beforeActivation func(ToolReceipt) error) (ToolReceipt, error) {
+	name := registration.Tool.Name
 	root := o.Profile.RegistryRoot
 	codeID, err := o.Store.CreateTaskNode(ctx, toolCodeType, name, root, 0)
 	receipt := ToolReceipt{CodeID: codeID}
@@ -253,6 +265,9 @@ func RegisterTool(ctx context.Context, store OperatorStore, profile OperatorProf
 		return receipt, err
 	}
 	receipt.Status = "unknown"
+	if err = beforeActivation(receipt); err != nil {
+		return receipt, err
+	}
 	if err = o.changeRecordStatus(ctx, receipt.RegistrationID, registrationType, "active"); err != nil {
 		return receipt, err
 	}

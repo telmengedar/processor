@@ -44,7 +44,12 @@ func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profi
 	}
 	o.contractVersion = manifest.ContractVersion
 	o.grounded = manifest.AssessmentContract == "grounding-v1"
-	for _, pin := range []Member{profile.Operator, profile.Generator} {
+	pins := []Member{profile.Operator, profile.Generator}
+	if profile.ToolGenerator != (Member{}) {
+		pins = append(pins, profile.ToolGenerator)
+	}
+	for role, pin := range pins {
+		toolAuthor := role == 2
 		snapshot, err := Load(ctx, operatorGraph{operator: o}, Request{ProcessID: pin.ID})
 		if err != nil || snapshot.Hash != pin.SHA256 || snapshot.Definition.Version != 2 {
 			return nil, failure("invalid_operator_config", "system process pin does not match realm")
@@ -55,16 +60,21 @@ func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profi
 				return nil, err
 			}
 		}
-		inputs := o.taskDeclarations()
-		if pin == profile.Generator {
+		inputs, outputs := o.taskDeclarations(), snapshot.Definition.Outputs
+		switch {
+		case toolAuthor:
+			inputs["gap"] = Declaration{Type: "object"}
+			outputs = map[string]Declaration{"submission": {Type: "object"}}
+			o.toolGeneratorLimits = snapshot.Definition
+		case pin == profile.Generator:
 			inputs["materials"] = Declaration{Type: "object"}
 			inputs["failure"] = Declaration{Type: "object"}
 		}
-		if hashJSON(snapshot.Definition.Inputs) != hashJSON(inputs) {
+		if hashJSON(snapshot.Definition.Inputs) != hashJSON(inputs) || hashJSON(snapshot.Definition.Outputs) != hashJSON(outputs) {
 			return nil, failure("invalid_operator_config", "system process signature does not match handbook")
 		}
 		for _, tool := range snapshot.Tools {
-			if tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "execute_selected_tool" && !(o.CallerEnabled() && tool.Builtin == "ask") && !(pin == profile.Operator && (tool.Builtin == "find_process" || tool.Builtin == "publish_process" || tool.Builtin == "call_process")) {
+			if tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "execute_selected_tool" && !(o.CallerEnabled() && !toolAuthor && tool.Builtin == "ask") && !(pin == profile.Operator && (tool.Builtin == "find_process" || tool.Builtin == "publish_process" || tool.Builtin == "call_process")) {
 				return nil, failure("invalid_operator_config", "system process exceeds its control-plane role")
 			}
 		}

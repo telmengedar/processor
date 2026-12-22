@@ -224,7 +224,7 @@ never recorded.
 **Configured task operator.** Optional authenticated `POST /task-runs` and `/task-feedback` routes
 serve one configured principal and private namespace. The graph-authored operator reuses an eligible
 workflow or generates an inbound-only composition of approved tools; feedback can disable an exact
-revision. This is not a public multi-tenant identity service or a tool generator. Ordinary
+revision. This is not a public multi-tenant identity service. Ordinary
 `/process-runs` calls cannot acquire the operator's publication or child-execution privileges.
 Among otherwise equally suitable eligible workflows, validated positive experience breaks a tie.
 Actual suitability and sticky negative rejection take priority; feedback comments grant no authority.
@@ -252,6 +252,34 @@ Missing configuration leaves the new routes unavailable. Online documentation ID
 runtime IDs; no cross-realm fetch or built-in handbook fallback occurs. Source review, handbook
 release qualification and runtime activation remain separate delivery stages tracked in DiVoid
 **#38898** / design **#38987**. External effects and critical writes are not enabled by this path.
+
+**Tool generation (optional).** A profile may pin a second generator as `toolGenerator` (`id` and
+`sha256`, like `generator`). Without it a capability gap is only recorded. The pinned process takes the
+generator's task inputs plus `gap:object` (the gap's explanation and the offered tool contracts),
+returns `submission:object`, and may use only `select` and `execute_selected_tool`; a different
+signature, another builtin or a model override refuses the boot. After a `missing_capability` gap is
+recorded, the same task runs it once. It either declines, or submits a tool contract, cases with exact
+expected results and Python `code`. A case without a stated expected result fails the submission;
+`null` counts as stated. The engine runs every case in the sandbox, without the expected
+result, and registers the tool as active only if all results are equal and at least two expected results
+differ. A registered tool is offered to the next request like an administrator's tool and is retired the
+same way. The task ends as `missing_capability` in every case.
+
+After a gap, an administrator can read at most one private `tool-attempt` record under the control
+root, linked to the gap. It has an `outcome` (`skipped`, `declined`, `failed` or `qualified`), a `reason`
+unless neither the engine nor the model gives one, and the zero-based index of the `case` at which the
+check or the test stopped, if it stopped at one. `submission` is what the generator returned. A
+`skipped` or `declined` record has none; a `failed` record has none when the generator returned nothing
+or when what it returned is too large for the record. A `qualified` record is also linked to the
+registration, whose status says whether the tool is active. Where the time window closes during the
+generator, a registry read or a case, the record is `failed` with reason `the time window closed`; a
+registry read that fails otherwise gives `failed` with reason `registry_unavailable` and sets no note of
+its own. The `repair` field of the answer and the task receipt carries `phase: "tool_generation"`, a
+`reason` and any `repairIds` already written in two cases: the task had three minutes or less left, so
+that no record is written; or a write of the record, the registration or the activation was not
+confirmed. Generation is
+skipped when the task's remaining budget does not cover the limits the pinned process declares.
+A rollback to a build without this part needs the profile without `toolGenerator`.
 
 ## What's here
 

@@ -34,7 +34,7 @@ func (g operatorGraph) Node(ctx context.Context, id int64, filter loop.Filter) (
 	}
 	shared = append(shared, p.LocalManifest)
 	if !g.data {
-		shared = append(shared, p.Operator, p.Generator)
+		shared = append(shared, p.Operator, p.Generator, p.ToolGenerator)
 	}
 	for _, member := range shared {
 		if member.ID == id {
