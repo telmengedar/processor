@@ -242,6 +242,10 @@
       "type": "process-step",
       "name": "query",
       "body": {
+        "noAnswerRetry": {
+          "attempts": 1,
+          "temperature": 0.2
+        },
         "version": 2,
         "thinking": "medium",
         "key": "query",

@@ -71,7 +71,11 @@ func operatorBlueprint(thinking completion.Thinking, caller bool, grounding ...b
 		baseInput["clarifications"] = argument("clarifications")
 	}
 	judgement := func(key, submission string, input any, exports any) {
-		node(key, "process-step", Step{Version: 2, Key: key, Kind: "judgement", Thinking: thinking, Input: input, Exports: exports})
+		step := Step{Version: 2, Key: key, Kind: "judgement", Thinking: thinking, Input: input, Exports: exports}
+		if grounded && key == "query" {
+			step.NoAnswerRetry = &RetryPolicy{Attempts: 1, Temperature: new(0.2)}
+		}
+		node(key, "process-step", step)
 		node(key+"_prompt", "process-prompt-template", "Placeholder instruction for "+key+"_prompt.")
 		ref(key+"_prompt", key, "prompt")
 		ref(submission, key, "tool")
