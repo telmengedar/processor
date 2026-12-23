@@ -88,6 +88,25 @@ func TestOperatorQueryNoAnswerIsRetriedWithinTheTask(t *testing.T) {
 	})
 }
 
+func TestOperatorAssessmentSendsItsFrequencyPenaltyOnTheFirstCallAndTheRetry(t *testing.T) {
+	penalties, others := []*float64{}, 0
+	o, _, _ := groundingFixture(t, func(r completion.Request) (completion.Result, bool) {
+		if len(r.Tools) == 0 || r.Tools[0].Name != "assessment_submission" {
+			if r.FrequencyPenalty != nil {
+				others++
+			}
+			return completion.Result{}, false
+		}
+		penalties = append(penalties, r.FrequencyPenalty)
+		return completion.Result{FinishReason: "stop"}, len(penalties) == 1
+	})
+	event := groundedTask(t, o)
+	if len(penalties) != 2 || penalties[0] == nil || *penalties[0] != 0.3 || penalties[1] == nil || *penalties[1] != 0.3 || others != 0 {
+		sent, _ := json.Marshal(penalties)
+		t.Fatalf("assessment penalties: %s, other calls with a penalty: %d, event=%+v", sent, others, event)
+	}
+}
+
 func TestOperatorAssessmentNoAnswerIsRetriedWithoutRunningTheWorkflowAgain(t *testing.T) {
 	empty := completion.Result{FinishReason: "stop", Usage: &loop.Usage{InTokens: 1000, OutTokens: 2000}}
 	run := func(t *testing.T, silent int) (TaskEvent, []*float64, int, int) {
