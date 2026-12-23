@@ -72,7 +72,7 @@ func operatorBlueprint(thinking completion.Thinking, caller bool, grounding ...b
 	}
 	judgement := func(key, submission string, input any, exports any) {
 		step := Step{Version: 2, Key: key, Kind: "judgement", Thinking: thinking, Input: input, Exports: exports}
-		if grounded && key == "query" {
+		if grounded && (key == "query" || key == "assess") {
 			step.NoAnswerRetry = &RetryPolicy{Attempts: 1, Temperature: new(0.2)}
 		}
 		node(key, "process-step", step)
