@@ -295,12 +295,12 @@ func TestUndecodableToolSubmissionIsKeptAsEvidence(t *testing.T) {
 	extended := maps.Clone(contract)
 	extended["flavour"] = "sweet"
 	for _, test := range []struct {
-		name, kept string
-		contract   map[string]any
-		cases      []any
+		name, reason, violation, kept string
+		contract                      map[string]any
+		cases                         []any
 	}{
-		{"unknown contract field", `"flavour":"sweet"`, extended, []any{}},
-		{"misspelled case key", `"expect":"q1"`, contract, []any{map[string]any{"arguments": map[string]any{"text": "q"}, "expect": "q1"}}},
+		{"unknown contract field", "tool_input", "property contract: unknown property: flavour", `"flavour":"sweet"`, extended, []any{}},
+		{"misspelled case key", "invalid_submission", "", `"expect":"q1"`, contract, []any{map[string]any{"arguments": map[string]any{"text": "q"}, "expect": "q1"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -312,7 +312,7 @@ func TestUndecodableToolSubmissionIsKeptAsEvidence(t *testing.T) {
 			})
 			publishGap(t, context.Background(), newTaskScope(o), gapProposal())
 			attempt := oneAttempt(t, store)
-			if attempt.Outcome != "failed" || attempt.Reason != "invalid_submission" || !strings.Contains(string(attempt.Submission), test.kept) || nodesOfType(store, registrationType) != 0 {
+			if attempt.Outcome != "failed" || attempt.Reason != test.reason || attempt.Violation != test.violation || !strings.Contains(string(attempt.Submission), test.kept) || nodesOfType(store, registrationType) != 0 {
 				t.Fatalf("unexpected record %+v %s", attempt, attempt.Submission)
 			}
 		})

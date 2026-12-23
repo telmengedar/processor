@@ -529,8 +529,18 @@ func decision(s *Snapshot, step Step, id int64, result completion.Result) (any, 
 			continue
 		}
 		var args map[string]any
-		if decode(string(call.Arguments), &args) != nil || args == nil || tool.Schema.validate(args) != nil {
-			return nil, nil, failure("tool_input", "model tool arguments do not satisfy schema")
+		violation := decode(string(call.Arguments), &args)
+		switch {
+		case violation != nil:
+		case args == nil:
+			violation = errors.New("expected object")
+		default:
+			violation = tool.Schema.validate(args)
+		}
+		if violation != nil {
+			refusal := failure("tool_input", "model tool arguments do not satisfy schema")
+			refusal.violation, refusal.submitted = shortened(violation.Error(), receiptTextBound), string(call.Arguments)
+			return nil, nil, refusal
 		}
 		if call.ID == "" {
 			return nil, nil, failure("invalid_decision", "tool call has no identity")

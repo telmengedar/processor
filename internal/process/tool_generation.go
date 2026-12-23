@@ -19,7 +19,10 @@ type toolAttempt struct {
 	Outcome      string          `json:"outcome"`
 	Reason       string          `json:"reason,omitempty"`
 	Case         *int            `json:"case,omitempty"`
+	Step         string          `json:"step,omitempty"`
+	Violation    string          `json:"violation,omitempty"`
 	Submission   json.RawMessage `json:"submission,omitempty"`
+	RefusedDraft *toolAttempt    `json:"refusedDraft,omitempty"`
 	registration ToolRegistration
 }
 
@@ -72,15 +75,32 @@ func (s *taskScope) authorTool(ctx context.Context, explanation string) toolAtte
 	if err != nil {
 		return toolAttempt{Outcome: "failed", Reason: closing(ctx, asError(err, "registry_unavailable").Code)}
 	}
+	gap := map[string]any{"explanation": explanation, "contracts": registry.offered(slices.Clone(o.Profile.Catalogue))}
+	first := s.draftTool(ctx, gap)
+	if first.Violation == "" || ctx.Err() != nil || !s.affords(o.toolGeneratorLimits) {
+		return first
+	}
+	gap["refused"] = first.Violation
+	second := s.draftTool(ctx, gap)
+	second.RefusedDraft = &first
+	return second
+}
+
+func (s *taskScope) draftTool(ctx context.Context, gap map[string]any) toolAttempt {
+	o := s.operator
 	arguments := maps.Clone(s.arguments())
-	arguments["gap"] = map[string]any{"explanation": explanation, "contracts": registry.offered(slices.Clone(o.Profile.Catalogue))}
+	arguments["gap"] = gap
 	child := *o.Engine
 	child.Graph = operatorGraph{operator: o}
 	child.Model = taskModel{Model: o.Engine.Model, profile: o.Profile}
 	child.scope = &taskScope{pin: o.Profile.ToolGenerator, operator: o, budget: s.budget, depth: 1}
 	response := child.Run(ctx, Request{ProcessID: o.Profile.ToolGenerator.ID, Arguments: arguments})
 	if response.Status != "completed" {
-		return toolAttempt{Outcome: "failed", Reason: closing(ctx, response.Error.Code)}
+		attempt := toolAttempt{Outcome: "failed", Reason: closing(ctx, response.Error.Code), Step: failingStep(response)}
+		if response.Error.violation != "" {
+			attempt.Violation, attempt.Submission = response.Error.violation, asSent(response.Error.submitted)
+		}
+		return attempt
 	}
 	raw, _ := json.Marshal(response.Output["submission"])
 	var submission toolSubmission
@@ -95,7 +115,18 @@ func (s *taskScope) authorTool(ctx context.Context, explanation string) toolAtte
 	return toolAttempt{Outcome: "failed", Reason: "invalid_submission", Submission: raw}
 }
 
+func asSent(arguments string) json.RawMessage {
+	if json.Valid([]byte(arguments)) {
+		return json.RawMessage(arguments)
+	}
+	text, _ := json.Marshal(arguments)
+	return text
+}
+
 func (s *taskScope) recordAttempt(ctx context.Context, attempt toolAttempt, gap, registration int64) (int64, error) {
+	if !attempt.fits() && attempt.RefusedDraft != nil {
+		attempt.RefusedDraft.Submission = nil
+	}
 	if !attempt.fits() {
 		attempt.Submission = nil
 	}
