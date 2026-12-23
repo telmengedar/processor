@@ -254,7 +254,7 @@ func TestOperatorMissingCapabilityIsRecorded(t *testing.T) {
 		return completion.Result{}, false
 	})
 	result := operator.Run(context.Background(), TaskRequest{Task: "Email this document", Parameters: map[string]any{}})
-	if result.Outcome != "missing_capability" || result.Answer != "" || result.Process != nil {
+	if result.Outcome != "missing_capability" || result.Explanation != "No email delivery tool exists." || result.Answer != "" || result.Process != nil {
 		t.Fatalf("%+v", result)
 	}
 	gaps := 0

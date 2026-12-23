@@ -10,6 +10,13 @@ import (
 	"unicode/utf8"
 )
 
+var withheldExplanations = map[string]string{
+	"missing_capability": "The ability to do this is missing, so there is no answer.",
+	"needs_authority":    "Doing this needs an authority that has not been granted, so there is no answer.",
+	"needs_input":        "More input is needed before this can be answered.",
+	"failed":             "The task failed, so there is no confirmed result.",
+}
+
 type CallerInput struct {
 	InputID   string    `json:"inputId"`
 	Question  string    `json:"question"`
@@ -48,6 +55,7 @@ type callerTask struct {
 	clarifications map[string]any
 	done           bool
 	stopCode       string
+	grounded       bool
 }
 
 func NewTaskController(ctx context.Context, o *Operator) *TaskController {
@@ -88,7 +96,7 @@ func (c *TaskController) Start(ctx context.Context, request TaskRequest) (TaskEv
 	if actual, ok := worker.Deadline(); ok {
 		deadline = actual
 	}
-	task := &callerTask{id: rand.Text(), ctx: worker, cancel: cancel, deadline: deadline, started: time.Now(), changed: make(chan struct{}), answers: make(chan string, 1), clarifications: map[string]any{"turns": []any{}}}
+	task := &callerTask{id: rand.Text(), ctx: worker, cancel: cancel, deadline: deadline, started: time.Now(), changed: make(chan struct{}), answers: make(chan string, 1), clarifications: map[string]any{"turns": []any{}}, grounded: c.operator.grounded}
 	task.event = TaskEvent{TaskResponse: TaskResponse{Outcome: "running", Model: c.operator.Profile.Model, Thinking: c.operator.Profile.Thinking}, TaskID: task.id}
 	c.task = task
 	c.mu.Unlock()
@@ -219,6 +227,9 @@ func (t *callerTask) snapshotLocked() TaskEvent {
 	raw, _ := json.Marshal(t.event)
 	var copy TaskEvent
 	_ = decode(string(raw), &copy)
+	if t.grounded && copy.Outcome != "answered" {
+		copy.Explanation = withheldExplanations[copy.Outcome]
+	}
 	return copy
 }
 func (t *callerTask) wait(ctx context.Context) (TaskEvent, error) {
