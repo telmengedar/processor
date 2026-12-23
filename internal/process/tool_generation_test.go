@@ -202,7 +202,6 @@ func TestToolQualificationRefusesDisagreeingCases(t *testing.T) {
 	}{
 		{"wrong value", "def run(args):\n return args['n'] * 2", "result differs from the expected result", json.Number("5"), 1},
 		{"sandbox error", "def run(args):\n if args['n'] == 2: raise ValueError()\n return args['n'] * 2", "script_failed", json.Number("4"), 1},
-		{"a number that differs only in form", "def run(args):\n return args['n'] * 2", "result differs from the expected result", json.Number("4.0"), 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -217,6 +216,56 @@ func TestToolQualificationRefusesDisagreeingCases(t *testing.T) {
 	}
 }
 
+func TestToolQualificationComparesResultsByValue(t *testing.T) {
+	t.Parallel()
+	contract := Tool{Version: 2, Name: "by_value", Description: "Computes from n.", Schema: objectSchema(map[string]Schema{"n": {Type: "integer"}}, "n")}
+	for _, test := range []struct {
+		name, returns, first, second string
+		equal                        bool
+	}{
+		{"integral float for an integer", "args['n'] * 16.0", `16`, `32`, true},
+		{"integer for a decimal spelling", "args['n'] * 2", `2.0`, `4.0`, true},
+		{"exponent for plain digits", "args['n'] * 1e20", `100000000000000000000`, `200000000000000000000`, true},
+		{"numbers inside arrays and objects", "{'m': [args['n'] * 1.0, {'low': -args['n']}]}", `{"m":[1,{"low":-1.0}]}`, `{"m":[2,{"low":-2.0}]}`, true},
+		{"adjacent large integers as two results", "9007199254740991 + args['n']", `9007199254740992`, `9007199254740993`, true},
+		{"adjacent large integers", "[1, 9007199254740993][args['n'] - 1]", `1`, `9007199254740992`, false},
+		{"decimals a float would merge", "[1, 2.5][args['n'] - 1]", `1`, `2.5000000000000001`, false},
+		{"a different number deep inside", "{'m': [args['n'], 3]}", `{"m":[1,3]}`, `{"m":[2,4]}`, false},
+		{"an additional member", "{'m': args['n'], **({'x': 0} if args['n'] == 2 else {})}", `{"m":1}`, `{"m":2}`, false},
+		{"an additional element", "[0] * (2 * args['n'] - 1)", `[0]`, `[0,0]`, false},
+		{"a string for a number", "args['n']", `1`, `"2"`, false},
+		{"a boolean for a number", "args['n'] == 2", `false`, `1`, false},
+		{"an opposite sign", "args['n']", `1`, `-2`, false},
+		{"a null member expected but missing", "{'m': args['n']}", `{"m":1}`, `{"m":2,"x":null}`, false},
+		{"a null member under another name", "{'m': args['n'], **({'y': None} if args['n'] == 2 else {})}", `{"m":1}`, `{"m":2,"x":null}`, false},
+		{"elements in another order", "[args['n'], 3]", `[1,3]`, `[3,2]`, false},
+		{"a returned string for a number", "1 if args['n'] == 1 else '2'", `1`, `2`, false},
+		{"a returned number for a boolean", "1 if args['n'] == 2 else False", `false`, `true`, false},
+		{"a returned number for a null", "[args['n']] * args['n']", `[1]`, `[null,null]`, false},
+		{"a returned null for a number", "[1] if args['n'] == 1 else [None, None]", `[1]`, `[2,2]`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			submission := toolSubmission{Outcome: "tool", Contract: &contract, Source: "def run(args):\n return " + test.returns, Cases: []toolCase{
+				{Arguments: map[string]any{"n": 1}, Expected: json.RawMessage(test.first)},
+				{Arguments: map[string]any{"n": 2}, Expected: json.RawMessage(test.second)},
+			}}
+			o, store := toolFixture(t, authoring(submission))
+			publishGap(t, context.Background(), newTaskScope(o), gapProposal())
+			attempt := oneAttempt(t, store)
+			if test.equal {
+				if attempt.Outcome != "qualified" || nodesOfType(store, registrationType) != 1 {
+					t.Fatalf("equal values were refused: %+v", attempt)
+				}
+				return
+			}
+			if attempt.Reason != "result differs from the expected result" || attempt.Case == nil || *attempt.Case != 1 || nodesOfType(store, registrationType) != 0 {
+				t.Fatalf("unexpected record %+v", attempt)
+			}
+		})
+	}
+}
+
 func TestToolQualificationRequiresTwoDistinctExpectedResults(t *testing.T) {
 	t.Parallel()
 	a := runLength()
@@ -224,6 +273,14 @@ func TestToolQualificationRequiresTwoDistinctExpectedResults(t *testing.T) {
 		"no case":   {},
 		"one case":  a.cases[:1],
 		"same pair": {a.cases[0], a.cases[0]},
+		"one number spelled twice": {
+			{Arguments: a.cases[0].Arguments, Expected: json.RawMessage(`32`)},
+			{Arguments: a.cases[1].Arguments, Expected: json.RawMessage(`32.0`)},
+		},
+		"one nested value spelled twice": {
+			{Arguments: a.cases[0].Arguments, Expected: json.RawMessage(`{"m":[100]}`)},
+			{Arguments: a.cases[1].Arguments, Expected: json.RawMessage(`{"m":[1e2]}`)},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

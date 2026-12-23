@@ -4,7 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
+	"maps"
+	"math/big"
 	"slices"
 )
 
@@ -28,6 +29,30 @@ func closing(ctx context.Context, cause string) string {
 		return windowClosed
 	}
 	return cause
+}
+
+func sameJSON(a, b any) bool {
+	switch x := a.(type) {
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		return ok && maps.EqualFunc(x, y, sameJSON)
+	case []any:
+		y, ok := b.([]any)
+		return ok && slices.EqualFunc(x, y, sameJSON)
+	case json.Number:
+		y, ok := b.(json.Number)
+		return ok && sameNumber(x, y)
+	}
+	return a == b
+}
+
+func sameNumber(a, b json.Number) bool {
+	if a == b {
+		return true
+	}
+	x, xok := new(big.Rat).SetString(a.String())
+	y, yok := new(big.Rat).SetString(b.String())
+	return xok && yok && x.Cmp(y) == 0
 }
 
 func (o *Operator) qualify(ctx context.Context, submission toolSubmission, returned json.RawMessage) toolAttempt {
@@ -61,7 +86,7 @@ func (o *Operator) qualify(ctx context.Context, submission toolSubmission, retur
 		}
 	}
 	differs := func(c toolCase) bool {
-		return !reflect.DeepEqual(jsonValue(c.Expected), jsonValue(submission.Cases[0].Expected))
+		return !sameJSON(jsonValue(c.Expected), jsonValue(submission.Cases[0].Expected))
 	}
 	if !slices.ContainsFunc(submission.Cases, differs) {
 		return refused("fewer than two different expected results")
@@ -75,7 +100,7 @@ func (o *Operator) qualify(ctx context.Context, submission toolSubmission, retur
 		if err != nil {
 			return refused(closing(ctx, asError(err, "script_failed").Code), i)
 		}
-		if !reflect.DeepEqual(jsonValue(c.Expected), jsonValue(reply.Value)) {
+		if !sameJSON(jsonValue(c.Expected), jsonValue(reply.Value)) {
 			return refused("result differs from the expected result", i)
 		}
 	}
