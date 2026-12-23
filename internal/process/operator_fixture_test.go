@@ -214,7 +214,8 @@ func generatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 func ToolGeneratorBlueprintV3(thinking completion.Thinking) Blueprint {
 	contract := Tool{Version: 2, Name: "tool_contract_submission", Description: "Decline the gap or submit a tool specification with exact tests", Builtin: "select", Schema: objectSchema(map[string]Schema{"outcome": {Type: "string"}, "reason": {Type: "string"}, "specification": objectSchema(map[string]Schema{"version": {Type: "integer"}, "name": {Type: "string"}, "description": {Type: "string"}, "schema": unrestrictedObject()}), "tests": {Type: "array", Items: &Schema{Type: "object", AdditionalProperties: true}}}, "outcome", "reason", "specification", "tests")}
 	source := Tool{Version: 2, Name: "tool_source_submission", Description: "Submit the Python source of the contract", Builtin: "select", Schema: objectSchema(map[string]Schema{"code": {Type: "string"}}, "code")}
-	b := Blueprint{Version: 2, Name: "Task tool generator", Entry: "specify", MaxVisits: 6, MaxJudgements: 2, MaxDispatches: 4, Inputs: map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}, "clarifications": {Type: "object"}, "gap": {Type: "object"}}, Outputs: map[string]Declaration{"submission": {Type: "object"}}}
+	b := Blueprint{Version: 2, Name: "Task tool generator", Entry: "specify", MaxVisits: 6, MaxJudgements: 4, MaxDispatches: 4, Inputs: map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}, "clarifications": {Type: "object"}, "gap": {Type: "object"}}, Outputs: map[string]Declaration{"submission": {Type: "object"}}}
+	repeatTemperature := 0.2
 	node := func(symbol, kind string, body any) {
 		b.Nodes = append(b.Nodes, DraftNode{Symbol: symbol, Type: kind, Name: symbol, Body: body})
 	}
@@ -225,9 +226,9 @@ func ToolGeneratorBlueprintV3(thinking completion.Thinking) Blueprint {
 		}
 		return exports
 	}
-	judgement := func(key, submission string, input, exports map[string]any) {
+	judgement := func(key, submission string, input, exports map[string]any, limit int, retry *RetryPolicy) {
 		exports["selection"], exports["capability"] = selectedResult(), observed("capability")
-		node(key, "process-step", Step{Version: 2, Key: key, Kind: "judgement", Thinking: thinking, Input: input, Exports: exports})
+		node(key, "process-step", Step{Version: 2, Key: key, Kind: "judgement", Thinking: thinking, Input: input, Exports: exports, MaxOutputTokens: &limit, NoAnswerRetry: retry})
 		node(key+"_prompt", "process-prompt-template", "Placeholder instruction for "+key+"_prompt.")
 		ref(key+"_prompt", key, "prompt")
 		ref(submission, key, "tool")
@@ -239,9 +240,9 @@ func ToolGeneratorBlueprintV3(thinking completion.Thinking) Blueprint {
 	node("tool_contract_submission", "process-tool", contract)
 	node("tool_source_submission", "process-tool", source)
 	node("dispatch", "process-tool", Tool{Version: 2, Name: "execute_selected_tool", Description: "Execute the selected submission", Builtin: "execute_selected_tool", Schema: objectSchema(map[string]Schema{"selection": unrestrictedObject(), "capability": {Type: "string"}}, "selection", "capability")})
-	judgement("specify", "tool_contract_submission", map[string]any{"task": argument("task"), "parameters": argument("parameters"), "clarifications": argument("clarifications"), "gap": argument("gap")}, map[string]any{})
+	judgement("specify", "tool_contract_submission", map[string]any{"task": argument("task"), "parameters": argument("parameters"), "clarifications": argument("clarifications"), "gap": argument("gap")}, map[string]any{}, 10000, nil)
 	dispatch("specify_dispatch", map[string]any{"outcome": observed("observation.outcome"), "reason": observed("observation.reason"), "contract": observed("observation.specification"), "cases": observed("observation.tests")})
-	judgement("write", "tool_source_submission", map[string]any{"contract": carried("contract")}, held(map[string]any{}))
+	judgement("write", "tool_source_submission", map[string]any{"contract": carried("contract")}, held(map[string]any{}), 3000, &RetryPolicy{Attempts: 2, Temperature: &repeatTemperature})
 	dispatch("write_dispatch", held(map[string]any{"code": observed("observation.code")}))
 	node("declined", "process-step", Step{Version: 2, Key: "declined", Kind: "return", Output: map[string]any{"submission": map[string]any{"outcome": carried("outcome"), "reason": carried("reason")}}})
 	node("finish", "process-step", Step{Version: 2, Key: "finish", Kind: "return", Output: map[string]any{"submission": held(map[string]any{"code": carried("code")})}})

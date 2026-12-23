@@ -1,6 +1,6 @@
 {
   "maxVisits": 6,
-  "maxJudgements": 2,
+  "maxJudgements": 4,
   "maxDispatches": 4,
   "version": 2,
   "name": "Task tool generator",
@@ -146,6 +146,7 @@
       "body": {
         "version": 2,
         "thinking": "medium",
+        "maxOutputTokens": 10000,
         "key": "specify",
         "kind": "judgement",
         "input": {
@@ -237,8 +238,13 @@
       "type": "process-step",
       "name": "write",
       "body": {
+        "noAnswerRetry": {
+          "attempts": 2,
+          "temperature": 0.2
+        },
         "version": 2,
         "thinking": "medium",
+        "maxOutputTokens": 3000,
         "key": "write",
         "kind": "judgement",
         "input": {

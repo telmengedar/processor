@@ -93,6 +93,7 @@ type Step struct {
 	Model            completion.ModelID  `json:"model,omitempty"`
 	Temperature      *float64            `json:"temperature,omitempty"`
 	FrequencyPenalty *float64            `json:"frequencyPenalty,omitempty"`
+	MaxOutputTokens  *int                `json:"maxOutputTokens,omitempty"`
 	Key              string              `json:"key"`
 	Kind             string              `json:"kind"`
 	Input            any                 `json:"input,omitempty"`

@@ -405,9 +405,14 @@
         "shape": "number"
       },
       {
-        "description": "Further calls only after no_answer: positive attempts and at least one of temperature, frequencyPenalty or thinking; omitted settings stay the same.",
+        "description": "Further calls only after no_answer or output_limit: positive attempts and at least one of temperature, frequencyPenalty or thinking; omitted settings stay the same.",
         "field": "noAnswerRetry",
         "shape": "retry-policy"
+      },
+      {
+        "description": "The most tokens one call of a judgement may generate, a positive integer; a call cut off there fails as output_limit, and absent sends no limit.",
+        "field": "maxOutputTokens",
+        "shape": "number"
       }
     ],
     "tool": [
@@ -568,7 +573,8 @@
           "exports",
           "temperature",
           "frequencyPenalty",
-          "noAnswerRetry"
+          "noAnswerRetry",
+          "maxOutputTokens"
         ],
         "kind": "action",
         "required": [
@@ -602,7 +608,8 @@
           "exports",
           "temperature",
           "frequencyPenalty",
-          "noAnswerRetry"
+          "noAnswerRetry",
+          "maxOutputTokens"
         ],
         "kind": "return",
         "required": [
@@ -623,7 +630,8 @@
           "thinking",
           "temperature",
           "frequencyPenalty",
-          "noAnswerRetry"
+          "noAnswerRetry",
+          "maxOutputTokens"
         ],
         "kind": "code",
         "required": [
@@ -642,7 +650,8 @@
           "thinking",
           "temperature",
           "frequencyPenalty",
-          "noAnswerRetry"
+          "noAnswerRetry",
+          "maxOutputTokens"
         ],
         "kind": "action",
         "required": []
@@ -671,7 +680,8 @@
           "thinking",
           "temperature",
           "frequencyPenalty",
-          "noAnswerRetry"
+          "noAnswerRetry",
+          "maxOutputTokens"
         ],
         "kind": "return",
         "required": [

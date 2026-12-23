@@ -37,7 +37,7 @@ type receipt struct {
 
 func safeCode(s string) string {
 	switch s {
-	case "invalid_request", "invalid_arguments", "invalid_definition", "definition_changed", "graph_unavailable", "model_unavailable", "model_budget_refused", "model_rate_limited", "process_cancelled", "invalid_model", "process_not_unique", "context_bound", "context_budget", "visit_limit", "judgement_limit", "dispatch_limit", "invalid_binding", "invalid_execute", "invalid_output", "invalid_decision", "invalid_transition", "no_answer", "tool_input", "tool_not_allowed", "caller_unavailable", "script_failed", "script_timeout", "task_budget", "shutdown":
+	case "invalid_request", "invalid_arguments", "invalid_definition", "definition_changed", "graph_unavailable", "model_unavailable", "model_budget_refused", "model_rate_limited", "process_cancelled", "invalid_model", "process_not_unique", "context_bound", "context_budget", "visit_limit", "judgement_limit", "dispatch_limit", "invalid_binding", "invalid_execute", "invalid_output", "invalid_decision", "invalid_transition", "no_answer", "output_limit", "tool_input", "tool_not_allowed", "caller_unavailable", "script_failed", "script_timeout", "task_budget", "shutdown":
 		return s
 	default:
 		return "native_failure"
