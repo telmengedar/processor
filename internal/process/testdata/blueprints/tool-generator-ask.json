@@ -46,7 +46,25 @@
             },
             "contract": {
               "type": "object",
-              "additionalProperties": true
+              "properties": {
+                "description": {
+                  "type": "string",
+                  "additionalProperties": false
+                },
+                "name": {
+                  "type": "string",
+                  "additionalProperties": false
+                },
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "version": {
+                  "type": "integer",
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
             },
             "outcome": {
               "type": "string",

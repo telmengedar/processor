@@ -208,7 +208,7 @@ func generatorBlueprint(thinking completion.Thinking, caller bool) Blueprint {
 }
 
 func ToolGeneratorBlueprintV3(thinking completion.Thinking) Blueprint {
-	contract := Tool{Version: 2, Name: "tool_contract_submission", Description: "Decline the gap or submit a tool contract with exact cases", Builtin: "select", Schema: objectSchema(map[string]Schema{"outcome": {Type: "string"}, "reason": {Type: "string"}, "contract": unrestrictedObject(), "cases": {Type: "array", Items: &Schema{Type: "object", AdditionalProperties: true}}}, "outcome", "reason", "contract", "cases")}
+	contract := Tool{Version: 2, Name: "tool_contract_submission", Description: "Decline the gap or submit a tool contract with exact cases", Builtin: "select", Schema: objectSchema(map[string]Schema{"outcome": {Type: "string"}, "reason": {Type: "string"}, "contract": objectSchema(map[string]Schema{"version": {Type: "integer"}, "name": {Type: "string"}, "description": {Type: "string"}, "schema": unrestrictedObject()}), "cases": {Type: "array", Items: &Schema{Type: "object", AdditionalProperties: true}}}, "outcome", "reason", "contract", "cases")}
 	source := Tool{Version: 2, Name: "tool_source_submission", Description: "Submit the Python source of the contract", Builtin: "select", Schema: objectSchema(map[string]Schema{"code": {Type: "string"}}, "code")}
 	b := Blueprint{Version: 2, Name: "Task tool generator", Entry: "specify", MaxVisits: 6, MaxJudgements: 2, MaxDispatches: 4, Inputs: map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}, "clarifications": {Type: "object"}, "gap": {Type: "object"}}, Outputs: map[string]Declaration{"submission": {Type: "object"}}}
 	node := func(symbol, kind string, body any) {
