@@ -299,14 +299,14 @@ func TestUndecodableToolSubmissionIsKeptAsEvidence(t *testing.T) {
 		contract                      map[string]any
 		cases                         []any
 	}{
-		{"unknown contract field", "tool_input", "property contract: unknown property: flavour", `"flavour":"sweet"`, extended, []any{}},
+		{"unknown contract field", "tool_input", "property specification: unknown property: flavour", `"flavour":"sweet"`, extended, []any{}},
 		{"misspelled case key", "invalid_submission", "", `"expect":"q1"`, contract, []any{map[string]any{"arguments": map[string]any{"text": "q"}, "expect": "q1"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			o, store := toolFixture(t, func(r completion.Request) (completion.Result, bool) {
 				if offeredTool(r) == "tool_contract_submission" {
-					return taskSubmission("tool_contract_submission", map[string]any{"outcome": "tool", "reason": "", "contract": test.contract, "cases": test.cases}), true
+					return taskSubmission("tool_contract_submission", map[string]any{"outcome": "tool", "reason": "", "specification": test.contract, "tests": test.cases}), true
 				}
 				return authored(r, a.submission())
 			})

@@ -81,7 +81,7 @@ func authored(r completion.Request, submission toolSubmission) (completion.Resul
 		if cases == nil {
 			cases = []toolCase{}
 		}
-		return taskSubmission("tool_contract_submission", map[string]any{"outcome": submission.Outcome, "reason": submission.Reason, "contract": contract, "cases": cases}), true
+		return taskSubmission("tool_contract_submission", map[string]any{"outcome": submission.Outcome, "reason": submission.Reason, "specification": contract, "tests": cases}), true
 	case "tool_source_submission":
 		return taskSubmission("tool_source_submission", map[string]any{"code": submission.Source}), true
 	}

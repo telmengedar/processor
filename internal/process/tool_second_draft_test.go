@@ -54,7 +54,7 @@ func (d *draftScript) calls() []string {
 }
 
 func contractArguments(a algorithm) map[string]any {
-	return map[string]any{"outcome": "tool", "reason": "", "contract": jsonValue(a.contract()), "cases": a.cases}
+	return map[string]any{"outcome": "tool", "reason": "", "specification": jsonValue(a.contract()), "tests": a.cases}
 }
 
 func withoutKey(a algorithm, key string) completion.Result {
@@ -65,7 +65,7 @@ func withoutKey(a algorithm, key string) completion.Result {
 
 func flattened(a algorithm) completion.Result {
 	arguments := contractArguments(a)
-	arguments["contract"] = jsonValue(a.contract().Schema)
+	arguments["specification"] = jsonValue(a.contract().Schema)
 	return taskSubmission(contractCall, arguments)
 }
 
@@ -87,9 +87,9 @@ func TestRejectedSubmissionIsExplainedToASecondDraftWhichRegisters(t *testing.T)
 			name, violation string
 			first           completion.Result
 		}{
-			{"missing cases", "required property missing: cases", withoutKey(a, "cases")},
+			{"missing tests", "required property missing: tests", withoutKey(a, "tests")},
 			{"missing outcome", "required property missing: outcome", withoutKey(a, "outcome")},
-			{"flattened contract", "property contract: unknown property: ", flattened(a)},
+			{"flattened contract", "property specification: unknown property: ", flattened(a)},
 		} {
 			t.Run(a.name+" "+test.name, func(t *testing.T) {
 				t.Parallel()
@@ -129,7 +129,7 @@ func TestFlattenedContractIsRejectedBeforeAnySourceIsWritten(t *testing.T) {
 func TestSecondRejectionIsFinal(t *testing.T) {
 	t.Parallel()
 	a := runLength()
-	first, second := withoutKey(a, "cases"), taskSubmission(sourceCall, map[string]any{})
+	first, second := withoutKey(a, "tests"), taskSubmission(sourceCall, map[string]any{})
 	script := &draftScript{submission: a.submission(), specify: []completion.Result{first}, write: []completion.Result{second}}
 	attempt, store := gapDraft(t, script)
 	if !slices.Equal(script.calls(), []string{contractCall, contractCall, sourceCall}) {
@@ -139,7 +139,7 @@ func TestSecondRejectionIsFinal(t *testing.T) {
 		t.Fatalf("unexpected second draft %+v %s", attempt, attempt.Submission)
 	}
 	refused := attempt.RefusedDraft
-	if refused == nil || refused.Step != "specify" || refused.Violation != "required property missing: cases" || string(refused.Submission) != sent(first) {
+	if refused == nil || refused.Step != "specify" || refused.Violation != "required property missing: tests" || string(refused.Submission) != sent(first) {
 		t.Fatalf("unexpected first draft %+v", refused)
 	}
 	if nodesOfType(store, registrationType)+nodesOfType(store, toolCodeType) != 0 {
@@ -247,7 +247,7 @@ func TestSecondDraftRunsOnlyWithinRemainingTaskBudget(t *testing.T) {
 func TestSecondDraftStaysInsideTheWindow(t *testing.T) {
 	t.Parallel()
 	a := runLength()
-	rejected := withoutKey(a, "cases")
+	rejected := withoutKey(a, "tests")
 	for _, test := range []struct {
 		name    string
 		slowAt  int
@@ -294,7 +294,7 @@ func TestSecondDraftStaysInsideTheWindow(t *testing.T) {
 			if test.refused {
 				first = attempt.RefusedDraft
 			}
-			if first.Violation != "required property missing: cases" || string(first.Submission) != sent(rejected) {
+			if first.Violation != "required property missing: tests" || string(first.Submission) != sent(rejected) {
 				t.Fatalf("the first rejection was not recorded: %+v", first)
 			}
 		})
@@ -305,7 +305,7 @@ func TestAttemptRecordDropsTheRefusedSubmissionFirst(t *testing.T) {
 	t.Parallel()
 	a := runLength()
 	rejected := func(bytes int) completion.Result {
-		return taskSubmission(contractCall, map[string]any{"outcome": "tool", "reason": strings.Repeat("r", bytes), "contract": map[string]any{}})
+		return taskSubmission(contractCall, map[string]any{"outcome": "tool", "reason": strings.Repeat("r", bytes), "specification": map[string]any{}})
 	}
 	for _, test := range []struct {
 		name          string
@@ -322,10 +322,10 @@ func TestAttemptRecordDropsTheRefusedSubmissionFirst(t *testing.T) {
 			t.Parallel()
 			attempt, _ := gapDraft(t, &draftScript{submission: a.submission(), specify: test.specify})
 			refused := attempt.RefusedDraft
-			if attempt.Outcome != test.outcome || refused == nil || refused.Step != "specify" || refused.Violation != "required property missing: cases" {
+			if attempt.Outcome != test.outcome || refused == nil || refused.Step != "specify" || refused.Violation != "required property missing: tests" {
 				t.Fatalf("unexpected record %+v", attempt)
 			}
-			if test.outcome == "failed" && (attempt.Step != "specify" || attempt.Violation != "required property missing: cases") {
+			if test.outcome == "failed" && (attempt.Step != "specify" || attempt.Violation != "required property missing: tests") {
 				t.Fatalf("the second draft lost its step or violation: %+v", attempt)
 			}
 			if (refused.Submission != nil) != test.refused || (attempt.Submission != nil) != test.kept {
@@ -338,7 +338,7 @@ func TestAttemptRecordDropsTheRefusedSubmissionFirst(t *testing.T) {
 func TestRejectedArgumentsStayOutOfResponsesAndReceipts(t *testing.T) {
 	t.Parallel()
 	a := runLength()
-	rejected := taskSubmission(contractCall, map[string]any{"outcome": "SECRETVALUE", "reason": "", "contract": map[string]any{"SECRETKEY": 1}, "cases": []any{}})
+	rejected := taskSubmission(contractCall, map[string]any{"outcome": "SECRETVALUE", "reason": "", "specification": map[string]any{"SECRETKEY": 1}, "tests": []any{}})
 	script := &draftScript{submission: a.submission(), specify: []completion.Result{rejected, rejected, rejected}}
 	o, store := toolFixture(t, script.reply)
 	response, err := NewTaskController(context.Background(), o).Start(context.Background(), TaskRequest{Task: a.task, Parameters: map[string]any{}})
@@ -346,7 +346,7 @@ func TestRejectedArgumentsStayOutOfResponsesAndReceipts(t *testing.T) {
 		t.Fatalf("%v %+v", err, response)
 	}
 	attempt := oneAttempt(t, store)
-	if attempt.RefusedDraft == nil || attempt.Violation != "property contract: unknown property: SECRETKEY" || !strings.Contains(string(attempt.Submission), "SECRETVALUE") {
+	if attempt.RefusedDraft == nil || attempt.Violation != "property specification: unknown property: SECRETKEY" || !strings.Contains(string(attempt.Submission), "SECRETVALUE") {
 		t.Fatalf("the rejection did not happen: %+v", attempt)
 	}
 	child := *o.Engine
@@ -369,7 +369,7 @@ func TestRejectedArgumentsStayOutOfResponsesAndReceipts(t *testing.T) {
 
 func TestUnparsableArgumentsAreKeptAsText(t *testing.T) {
 	t.Parallel()
-	const broken = `{"outcome": "tool", "contract"`
+	const broken = `{"outcome": "tool", "specification"`
 	rejected := completion.Result{Calls: []completion.Call{{ID: "submission", Name: contractCall, Arguments: json.RawMessage(broken)}}}
 	attempt, _ := gapDraft(t, &draftScript{specify: []completion.Result{rejected, rejected}})
 	var kept, refused string
@@ -392,9 +392,9 @@ func TestNullArgumentsAreRefusedAsNotAnObject(t *testing.T) {
 
 func TestLongViolationIsCutToTheFailureBound(t *testing.T) {
 	t.Parallel()
-	rejected := taskSubmission(contractCall, map[string]any{"outcome": "tool", "reason": "", "contract": map[string]any{strings.Repeat("k", 5000): 1}, "cases": []any{}})
+	rejected := taskSubmission(contractCall, map[string]any{"outcome": "tool", "reason": "", "specification": map[string]any{strings.Repeat("k", 5000): 1}, "tests": []any{}})
 	attempt, _ := gapDraft(t, &draftScript{specify: []completion.Result{rejected, rejected}})
-	want := ("property contract: unknown property: " + strings.Repeat("k", 5000))[:512]
+	want := ("property specification: unknown property: " + strings.Repeat("k", 5000))[:512]
 	if attempt.RefusedDraft == nil || attempt.RefusedDraft.Violation != want || attempt.Violation != want {
 		t.Fatalf("the violation was not cut: %d bytes, refused %+v", len(attempt.Violation), attempt.RefusedDraft != nil)
 	}
