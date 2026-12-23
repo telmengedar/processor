@@ -219,8 +219,8 @@ func TestSecondDraftRunsOnlyWithinRemainingTaskBudget(t *testing.T) {
 	}{
 		{"runs at the need", func(u *TaskUsage) { u.Runs = 3 }, true},
 		{"runs below", func(u *TaskUsage) { u.Runs = 4 }, false},
-		{"model calls at the need", func(u *TaskUsage) { u.ModelCalls = 12 }, true},
-		{"model calls below", func(u *TaskUsage) { u.ModelCalls = 13 }, false},
+		{"model calls at the need", func(u *TaskUsage) { u.ModelCalls = 10 }, true},
+		{"model calls below", func(u *TaskUsage) { u.ModelCalls = 11 }, false},
 		{"dispatches at the need", func(u *TaskUsage) { u.Dispatches = 26 }, true},
 		{"dispatches below", func(u *TaskUsage) { u.Dispatches = 27 }, false},
 		{"visits at the need", func(u *TaskUsage) { u.Visits = 53 }, true},

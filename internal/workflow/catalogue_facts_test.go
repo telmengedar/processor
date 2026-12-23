@@ -614,6 +614,7 @@ func TestFieldShapesMatchWhatTheLoaderAccepts(t *testing.T) {
 		{"temperature", "number", "judgement", []any{0, 0.3, 5}, []any{-0.1, "hot"}},
 		{"frequencyPenalty", "number", "judgement", []any{0, -2, 2.5}, []any{"hot", true}},
 		{"noAnswerRetry", "retry-policy", "judgement", []any{map[string]any{"attempts": 1, "thinking": "medium"}}, []any{map[string]any{"attempts": 1}, "retry"}},
+		{"maxOutputTokens", "number", "judgement", []any{1, 3000, 10000000}, []any{0, -1, 1.5, "3000", true}},
 	}
 	tools := []shapeProbe{
 		{"version", "locked", "", nil, []any{1}},

@@ -375,6 +375,9 @@ func TestNativeContextBoundPreservedWithoutModelCallOrRawPrompt(t *testing.T) {
 	if bytes.Contains(b, []byte("PRIVATE")) {
 		t.Fatal("raw diagnostic escaped")
 	}
+	if safeCode("output_limit") != "output_limit" {
+		t.Fatal("output_limit was hidden")
+	}
 	if safeCode("PRIVATE_UNKNOWN_CODE") != "native_failure" {
 		t.Fatal("unknown diagnostic escaped")
 	}

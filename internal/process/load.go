@@ -193,6 +193,9 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 					field := canonicalField[Step](key)
 					return nil, refuse(field+" must be a finite number", field)
 				}
+				if strings.EqualFold(key, "maxOutputTokens") && strings.TrimSpace(string(raw)) == "null" {
+					return nil, refuse("maxOutputTokens must be a positive integer", "maxOutputTokens")
+				}
 				if !strings.EqualFold(key, "noAnswerRetry") {
 					continue
 				}
@@ -388,6 +391,12 @@ func validateSampling(step Step) error {
 	}
 	if (step.Temperature != nil || step.FrequencyPenalty != nil) && step.Kind != "judgement" {
 		return fmt.Errorf("temperature and frequencyPenalty require a judgement")
+	}
+	if step.MaxOutputTokens != nil && step.Kind != "judgement" {
+		return inField("maxOutputTokens", fmt.Errorf("maxOutputTokens requires a judgement"))
+	}
+	if step.MaxOutputTokens != nil && *step.MaxOutputTokens <= 0 {
+		return inField("maxOutputTokens", fmt.Errorf("maxOutputTokens must be a positive integer"))
 	}
 	return nil
 }

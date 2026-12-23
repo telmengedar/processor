@@ -256,6 +256,9 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					break
 				}
 				call := completion.Request{Messages: messages, Tools: tools, Thinking: step.Thinking, Temperature: step.Temperature, FrequencyPenalty: step.FrequencyPenalty}
+				if step.MaxOutputTokens != nil {
+					call.MaxTokens = *step.MaxOutputTokens
+				}
 				var attempts []Attempt
 				for attempt := 0; ; attempt++ {
 					if ctx.Err() != nil {
@@ -321,7 +324,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 						trace.Attempts = attempts
 					}
 					retry := step.NoAnswerRetry
-					if entry.Outcome != "no_answer" || retry == nil || attempt >= retry.Attempts {
+					if entry.Outcome != "no_answer" && entry.Outcome != "output_limit" || retry == nil || attempt >= retry.Attempts {
 						break
 					}
 					if retry.Temperature != nil {
@@ -513,6 +516,9 @@ func selectedValue(call *selectedCall) map[string]any {
 }
 
 func decision(s *Snapshot, step Step, id int64, result completion.Result) (any, *selectedCall, error) {
+	if step.MaxOutputTokens != nil && result.FinishReason == "length" {
+		return nil, nil, failure("output_limit", fmt.Sprintf("model call was cut off at the output limit of %d tokens (reasoning %d bytes)", *step.MaxOutputTokens, len(result.Reasoning)))
+	}
 	if result.FinishReason == "length" || len(result.Calls) > 1 {
 		return nil, nil, failure("invalid_decision", "truncated or multiple tool decisions")
 	}
