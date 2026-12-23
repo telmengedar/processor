@@ -4,7 +4,9 @@ package process
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/telmengedar/processor/internal/completion"
+	"github.com/telmengedar/processor/internal/loop"
 	"testing"
 )
 
@@ -43,4 +45,45 @@ func TestOperatorGenerationSubmissionRetryUsesNamedBridge(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOperatorQueryNoAnswerIsRetriedWithinTheTask(t *testing.T) {
+	empty := completion.Result{FinishReason: "stop", Usage: &loop.Usage{InTokens: 1000, OutTokens: 2000}}
+	run := func(t *testing.T, silent int) (TaskEvent, []*float64, int) {
+		temperatures := []*float64{}
+		o, _, calls := groundingFixture(t, func(r completion.Request) (completion.Result, bool) {
+			if len(r.Tools) == 0 || r.Tools[0].Name != "query_submission" {
+				return completion.Result{}, false
+			}
+			temperatures = append(temperatures, r.Temperature)
+			return empty, len(temperatures) <= silent
+		})
+		return groundedTask(t, o), temperatures, *calls
+	}
+	t.Run("second_reply_recovers", func(t *testing.T) {
+		clean, _, _ := run(t, 0)
+		event, temperatures, calls := run(t, 1)
+		if len(temperatures) != 2 || temperatures[0] != nil || temperatures[1] == nil || *temperatures[1] != 0.2 {
+			sent, _ := json.Marshal(temperatures)
+			t.Fatalf("query temperatures: %s", sent)
+		}
+		if clean.Outcome != "answered" || event.Outcome != "answered" || event.Answer != groundedDraft {
+			t.Fatalf("clean=%+v retried=%+v", clean, event)
+		}
+		if event.Usage.ModelCalls != calls || calls != clean.Usage.ModelCalls+1 || event.Usage.InTokens != clean.Usage.InTokens+empty.Usage.InTokens || event.Usage.OutTokens != clean.Usage.OutTokens+empty.Usage.OutTokens {
+			t.Fatalf("calls=%d clean=%+v retried=%+v", calls, clean.Usage, event.Usage)
+		}
+	})
+	t.Run("both_replies_empty", func(t *testing.T) {
+		event, temperatures, calls := run(t, 2)
+		if len(temperatures) != 2 || calls != 2 || event.Usage.ModelCalls != 2 {
+			t.Fatalf("queries=%d calls=%d event=%+v", len(temperatures), calls, event)
+		}
+		if event.Outcome != "failed" || event.Error == nil || event.Error.Code != "no_answer" {
+			t.Fatalf("event=%+v error=%+v", event, event.Error)
+		}
+		if event.Usage.InTokens != 2*empty.Usage.InTokens || event.Usage.OutTokens != 2*empty.Usage.OutTokens {
+			t.Fatalf("usage=%+v", event.Usage)
+		}
+	})
 }
