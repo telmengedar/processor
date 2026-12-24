@@ -88,7 +88,7 @@ func callerFixture(t *testing.T, override func(completion.Request) (completion.R
 			p.Generator = pin
 		}
 	}
-	o, err := NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", "")
+	o, err := NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", OutboundCredentials{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +447,7 @@ func TestAskActualR3ReleaseExampleAndRenderedContext(t *testing.T) {
 		}
 	}
 	p.SourceRelease = ArtifactOrigin{Authority: "divoid-shared-online", ID: 39289, SHA256: Hash(string(manifest))}
-	o, err = NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", "")
+	o, err = NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", OutboundCredentials{})
 	if err != nil {
 		t.Fatal(err)
 	}

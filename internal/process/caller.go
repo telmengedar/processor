@@ -30,8 +30,9 @@ type CallerAnswer struct {
 
 type TaskEvent struct {
 	TaskResponse
-	TaskID string       `json:"taskId"`
-	Input  *CallerInput `json:"input,omitempty"`
+	TaskID   string           `json:"taskId"`
+	Input    *CallerInput     `json:"input,omitempty"`
+	Approval *ApprovalRequest `json:"approval,omitempty"`
 }
 
 type TaskController struct {
@@ -56,6 +57,10 @@ type callerTask struct {
 	done           bool
 	stopCode       string
 	grounded       bool
+	approval       *ApprovalRequest
+	decided        chan struct{}
+	verdict        string
+	decidedAt      time.Time
 }
 
 func NewTaskController(ctx context.Context, o *Operator) *TaskController {
@@ -187,7 +192,7 @@ func (c *TaskController) Cancel(id string) (TaskEvent, error) {
 	t.expireLocked()
 	if !t.done && t.stopCode == "" {
 		t.stopCode = "caller_cancelled"
-		t.event.Input = nil
+		t.closeRequestsLocked()
 		t.event.Outcome = "failed"
 		t.event.Error = failure(t.stopCode, "caller cancelled logical task")
 		t.cancel()
@@ -196,10 +201,19 @@ func (c *TaskController) Cancel(id string) (TaskEvent, error) {
 	return t.snapshotLocked(), nil
 }
 
-func (t *callerTask) reportOutbound(state *OutboundState) {
+func (t *callerTask) closeRequestsLocked() {
+	t.event.Input, t.event.Approval = nil, nil
+	if state := t.event.Outbound; state != nil && state.State == outboundAwaitingApproval {
+		closed := *state
+		closed.State = outboundTestPassed
+		t.event.Outbound = &closed
+	}
+}
+
+func (t *callerTask) reportOutbound(state OutboundState) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.event.Outbound = state
+	t.event.Outbound = &state
 	t.publishLocked()
 }
 
@@ -228,7 +242,7 @@ func (t *callerTask) expireLocked() {
 	} else {
 		return
 	}
-	t.event.Input = nil
+	t.closeRequestsLocked()
 	t.event.Outcome = "failed"
 	t.event.Error = failure(t.stopCode, "logical task stopped")
 	t.publishLocked()

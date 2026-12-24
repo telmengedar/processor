@@ -81,7 +81,7 @@ func (s *taskScope) groundingFailure(code string) *Error {
 	return err
 }
 func (s *taskScope) captureGrounding(tool Tool, args map[string]any, value any, r *transportRuntime) *Error {
-	if s == nil || s.grounding == nil || s.depth != 1 || !s.operator.grounded || (tool.Builtin != "read_node" && tool.Builtin != "recall_bounded" && tool.source == "") {
+	if s == nil || s.grounding == nil || s.depth != 1 || !s.operator.grounded || (tool.Builtin != "read_node" && tool.Builtin != "recall_bounded" && tool.Builtin != "outbound_record" && tool.source == "") {
 		return nil
 	}
 	g := s.grounding

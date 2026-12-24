@@ -12,6 +12,7 @@ const (
 	outboundSendBound    = 10 * time.Second
 	outboundAckBound     = 2048
 	outboundReceiptBound = 128
+	outboundAckStatus    = "appended"
 )
 
 type outboundSender struct {
@@ -53,7 +54,7 @@ func (s *outboundSender) send(ctx context.Context, operationKey string, record [
 		return "", false
 	}
 	receipt, ok := ack["receiptId"].(string)
-	if !ok || receipt == "" || len(receipt) > outboundReceiptBound || len(ack) != 4 || ack["operationKey"] != operationKey || ack["recordHash"] != recordHash || ack["status"] != "appended" {
+	if !ok || receipt == "" || len(receipt) > outboundReceiptBound || len(ack) != 4 || ack["operationKey"] != operationKey || ack["recordHash"] != recordHash || ack["status"] != outboundAckStatus {
 		return "", false
 	}
 	return receipt, true

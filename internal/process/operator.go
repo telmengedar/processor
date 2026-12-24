@@ -24,7 +24,7 @@ func (m taskModel) Complete(ctx context.Context, r completion.Request) (completi
 	return m.Model.Complete(ctx, r)
 }
 
-func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profile OperatorProfile, token, outboundToken string) (*Operator, error) {
+func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profile OperatorProfile, token string, outbound OutboundCredentials) (*Operator, error) {
 	if engine == nil || engine.Model == nil || store == nil || token == "" || strings.TrimSpace(token) != token || profile.Realm != store.OperatorRealm() || profile.PrincipalID <= 0 || profile.DefinitionRoot <= 0 || profile.RegistryRoot <= 0 || profile.ControlRoot <= 0 || profile.DocumentationRoot <= 0 || profile.Operator.ID <= 0 || profile.Generator.ID <= 0 || len(profile.Operator.SHA256) != 64 || len(profile.Generator.SHA256) != 64 || completion.ModelID(profile.Model).Validate() != nil || profile.Thinking.IsZero() || profile.Thinking.Validate() != nil {
 		return nil, failure("invalid_operator_config", "operator profile is incomplete or in another realm")
 	}
@@ -96,15 +96,8 @@ func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profi
 			outboundTools++
 		}
 	}
-	configured := profile.Outbound != nil
-	if outboundTools > 1 || (outboundTools == 1) != configured || (outboundToken != "") != configured {
-		return nil, failure("invalid_operator_config", "outbound section, credential and catalogue tool must be configured together, once")
-	}
-	if configured {
-		if !profile.Outbound.Test.admissible() || strings.TrimSpace(outboundToken) != outboundToken || strings.ContainsFunc(outboundToken, unicode.IsControl) || outboundToken == token {
-			return nil, failure("invalid_operator_config", "outbound test target or credential is not admitted")
-		}
-		o.sender = newOutboundSender(profile.Outbound.Test.URL, outboundToken)
+	if err = o.admitOutbound(outboundTools, token, outbound); err != nil {
+		return nil, err
 	}
 	if _, err = o.materials(ctx); err != nil {
 		return nil, err
@@ -112,12 +105,50 @@ func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profi
 	return o, nil
 }
 
-func (o *Operator) Authorized(header string) bool {
-	if o == nil || !strings.HasPrefix(header, "Bearer ") {
-		return false
+func (o *Operator) admitOutbound(tools int, token string, credentials OutboundCredentials) error {
+	section := o.Profile.Outbound
+	configured := section != nil
+	live := configured && section.Real != nil
+	if tools > 1 || (tools == 1) != configured || (credentials.Test != "") != configured || (credentials.Real != "") != live || (credentials.Approver != "") != live {
+		return failure("invalid_operator_config", "outbound section, credentials and catalogue tool must be configured together, once")
 	}
-	digest := sha256.Sum256([]byte(strings.TrimPrefix(header, "Bearer ")))
-	return subtle.ConstantTimeCompare(digest[:], o.tokenDigest[:]) == 1
+	if !configured {
+		return nil
+	}
+	seen := map[string]bool{token: true}
+	for _, secret := range []string{credentials.Test, credentials.Real, credentials.Approver} {
+		if secret == "" {
+			continue
+		}
+		if strings.TrimSpace(secret) != secret || strings.ContainsFunc(secret, unicode.IsControl) || seen[secret] {
+			return failure("invalid_operator_config", "outbound credential is not admitted")
+		}
+		seen[secret] = true
+	}
+	if !admissibleTarget(section.Test.URL, section.Test.Isolation) || live && (!admissibleTarget(section.Real.URL, section.Real.Purpose) || canonicalAddress(section.Real.URL) == canonicalAddress(section.Test.URL)) {
+		return failure("invalid_operator_config", "outbound target is not admitted")
+	}
+	o.sender = newOutboundSender(section.Test.URL, credentials.Test)
+	if live {
+		o.realSender = newOutboundSender(section.Real.URL, credentials.Real)
+		o.approverDigest = sha256.Sum256([]byte(credentials.Approver))
+	}
+	return nil
+}
+
+func (o *Operator) Authorized(header string) bool {
+	return o != nil && bearerMatches(header, o.tokenDigest)
+}
+
+// ApproverAuthorized reports whether the header carries the configured approver credential.
+func (o *Operator) ApproverAuthorized(header string) bool {
+	return o != nil && bearerMatches(header, o.approverDigest)
+}
+
+func bearerMatches(header string, want [32]byte) bool {
+	token, ok := strings.CutPrefix(header, "Bearer ")
+	digest := sha256.Sum256([]byte(token))
+	return ok && subtle.ConstantTimeCompare(digest[:], want[:]) == 1
 }
 
 func (o *Operator) acquire(ctx context.Context) bool {
@@ -187,10 +218,10 @@ func (o *Operator) run(ctx context.Context, request TaskRequest, caller *callerT
 			}
 		}
 	}
-	if scope.outbound != nil {
-		result.Outbound = scope.outbound
+	result.Outbound = scope.outbound
+	if scope.outbound != nil && scope.outbound.State != outboundSent {
 		result.Outcome, result.Answer, result.Error = "failed", "", scope.controlError
-		if scope.outbound.State == outboundTestPassed {
+		if scope.controlError.Code == "needs_authority" {
 			result.Outcome, result.Explanation, result.Error = "needs_authority", withheldExplanations["needs_authority"], nil
 		}
 	}

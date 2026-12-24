@@ -70,6 +70,9 @@ func (s *callerHTTPStore) SetTaskStatus(context.Context, int64, string) error { 
 func (s *callerHTTPStore) FindCapabilities(context.Context, string, int64, []string, int) ([]process.RegistryNode, error) {
 	return nil, nil
 }
+func (s *callerHTTPStore) NamedRecords(context.Context, string, string, int64, string) ([]process.RegistryNode, error) {
+	return nil, nil
+}
 func (s *callerHTTPStore) TaskRecords(context.Context, string, int64, int64, int, ...string) ([]process.RegistryNode, error) {
 	return nil, nil
 }
@@ -85,6 +88,11 @@ func (callerHTTPModel) Complete(context.Context, completion.Request) (completion
 }
 
 func callerHTTPFixture(t *testing.T) *process.Operator {
+	t.Helper()
+	return callerHTTPFixtureWith(t, func(*process.OperatorProfile) {}, process.OutboundCredentials{})
+}
+
+func callerHTTPFixtureWith(t *testing.T, change func(*process.OperatorProfile), credentials process.OutboundCredentials) *process.Operator {
 	t.Helper()
 	s := &callerHTTPStore{nodes: map[int64]process.RegistryNode{}}
 	for i := 0; i < 5; i++ {
@@ -103,6 +111,7 @@ func callerHTTPFixture(t *testing.T) *process.Operator {
 			p.Generator = pin
 		}
 	}
+	change(&p)
 	tools, _ := json.Marshal(p.Catalogue)
 	manifest := process.HandbookManifest{ContractVersion: 3, Implementation: "fixture", Sources: []process.ArtifactOrigin{{Authority: "fixture", ID: 1, SHA256: process.Hash("fixture")}}}
 	for role, body := range map[string]string{"authoring": "Explicit contract3 fixture", "tools": string(tools)} {
@@ -120,7 +129,7 @@ func callerHTTPFixture(t *testing.T) *process.Operator {
 	_ = s.SetProcessContent(context.Background(), id, string(body))
 	p.LocalManifest = process.Member{ID: id, SHA256: process.Hash(string(body))}
 	p.SourceRelease = process.ArtifactOrigin{Authority: "fixture", ID: 1, SHA256: p.LocalManifest.SHA256}
-	o, err := process.NewOperator(context.Background(), &process.Engine{Graph: s, Model: callerHTTPModel{}}, s, p, "fixture-caller", "")
+	o, err := process.NewOperator(context.Background(), &process.Engine{Graph: s, Model: callerHTTPModel{}}, s, p, "fixture-caller", credentials)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +156,14 @@ func (c *callerHTTPController) Input(context.Context, string, process.CallerAnsw
 	return c.event()
 }
 func (c *callerHTTPController) Cancel(string) (process.TaskEvent, error) { return c.event() }
+func (c *callerHTTPController) Approval(string) (process.ApprovalRequest, error) {
+	_, err := c.event()
+	return process.ApprovalRequest{ApprovalID: "approval"}, err
+}
+func (c *callerHTTPController) Decide(string, process.ApprovalDecision) error {
+	_, err := c.event()
+	return err
+}
 
 func TestAskHTTPAuthorityClosedInputAndStatus(t *testing.T) {
 	o := callerHTTPFixture(t)
@@ -169,7 +186,7 @@ func TestAskHTTPAuthorityClosedInputAndStatus(t *testing.T) {
 			t.Fatal("input admitted authority or duplicate key")
 		}
 	}
-	for code, status := range map[string]int{"": 202, "task_busy": 409, "input_consumed": 409, "continuation_unavailable": 404, "task_expired": 410} {
+	for code, status := range map[string]int{"": 202, "approval_unavailable": 409, "approval_expired": 410, "task_busy": 409, "input_consumed": 409, "continuation_unavailable": 404, "task_expired": 410} {
 		c.code = code
 		req := httptest.NewRequest("GET", "/task-runs/logical", nil)
 		req.Header.Set("Authorization", "Bearer fixture-caller")
@@ -193,5 +210,71 @@ func TestAskHTTPAuthorityClosedInputAndStatus(t *testing.T) {
 		if rec.Code != 404 {
 			t.Fatal("new route failed unavailable-ID boundary", method, rec.Code)
 		}
+	}
+}
+
+func TestApprovalRoutesAcceptOnlyTheApproverCredential(t *testing.T) {
+	o := callerHTTPFixtureWith(t, func(p *process.OperatorProfile) {
+		p.Catalogue = append(p.Catalogue, process.Tool{Version: 2, Name: "append_note", Description: "Append one note", Builtin: "outbound_record", Schema: process.Schema{Type: "object"}})
+		p.Outbound = &process.OutboundProfile{Test: process.OutboundTarget{URL: "https://test.invalid", Isolation: "sink"}, Real: &process.OutboundRealTarget{URL: "https://real.invalid", Purpose: "notes"}}
+	}, process.OutboundCredentials{Test: "fixture-test", Real: "fixture-real", Approver: "fixture-approver"})
+	c := &callerHTTPController{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /task-runs/{taskId}/approval", handleTaskApproval(o, c))
+	mux.HandleFunc("POST /task-runs/{taskId}/approval", handleTaskDecision(o, c))
+	mux.HandleFunc("POST /task-runs", handleTaskRunsWithController(o, c))
+	mux.HandleFunc("GET /task-runs/{taskId}", handleTaskState(o, c))
+	mux.HandleFunc("POST /task-runs/{taskId}/input", handleTaskInput(o, c))
+	mux.HandleFunc("DELETE /task-runs/{taskId}", handleTaskCancel(o, c))
+	mux.HandleFunc("POST /task-feedback", handleTaskFeedback(o))
+	serve := func(method, path, credential, body string) int {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+credential)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, method := range []string{"GET", "POST"} {
+		for _, credential := range []string{"fixture-caller", "fixture-test", "fixture-real", ""} {
+			if code := serve(method, "/task-runs/logical/approval", credential, "bad JSON"); code != 401 || c.calls != 0 {
+				t.Fatalf("%s with %q: status=%d calls=%d", method, credential, code, c.calls)
+			}
+		}
+	}
+	for _, route := range [][2]string{{"POST", "/task-runs"}, {"GET", "/task-runs/logical"}, {"POST", "/task-runs/logical/input"}, {"DELETE", "/task-runs/logical"}, {"POST", "/task-feedback"}} {
+		if code := serve(route[0], route[1], "fixture-approver", "{}"); code != 401 || c.calls != 0 {
+			t.Fatalf("approver on %v: status=%d calls=%d", route, code, c.calls)
+		}
+	}
+	for _, body := range []string{`{"approvalId":"a","decision":"approve","by":"me"}`, `{"approvalId":"a","approvalId":"b","decision":"approve"}`} {
+		if code := serve("POST", "/task-runs/logical/approval", "fixture-approver", body); code != 400 || c.calls != 0 {
+			t.Fatalf("body %s: status=%d calls=%d", body, code, c.calls)
+		}
+	}
+	for code, status := range map[string]int{"": 200, "continuation_unavailable": 404, "approval_unavailable": 409, "approval_expired": 410, "invalid_request": 400} {
+		c.code = code
+		get := serve("GET", "/task-runs/logical/approval", "fixture-approver", "")
+		post := serve("POST", "/task-runs/logical/approval", "fixture-approver", `{"approvalId":"a","decision":"approve"}`)
+		if get != status || post != status {
+			t.Fatalf("%q: get=%d post=%d want=%d", code, get, post, status)
+		}
+	}
+	router := NewHandlerWithRuns(context.Background(), &loop.Turn{}, nil, &process.Engine{Operator: o})
+	for _, method := range []string{"GET", "POST"} {
+		req := httptest.NewRequest(method, "/task-runs/unknown/approval", strings.NewReader(`{"approvalId":"a","decision":"approve"}`))
+		req.Header.Set("Authorization", "Bearer fixture-approver")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != 404 || !strings.Contains(rec.Body.String(), "continuation_unavailable") {
+			t.Fatalf("%s on the router: %d %s", method, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestWriteTaskEventAnswersAwaitingApprovalWith202(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeTaskEvent(rec, httptest.NewRequest("GET", "/task-runs/logical", nil), process.TaskEvent{TaskResponse: process.TaskResponse{Outcome: "awaiting_approval"}}, nil)
+	if rec.Code != 202 {
+		t.Fatal(rec.Code)
 	}
 }

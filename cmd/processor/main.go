@@ -185,7 +185,7 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 
 	engine := &process.Engine{Graph: graph, Model: model.(completion.Model), ContextBytes: limits.ContextBytes, RunBound: limits.RunBound}
 	if operatorEnabled {
-		engine.Operator, operatorErr = process.NewOperator(ctx, engine, graph, operatorProfile, operatorToken, boot.LoadOutboundToken())
+		engine.Operator, operatorErr = process.NewOperator(ctx, engine, graph, operatorProfile, operatorToken, boot.LoadOutboundCredentials())
 		if operatorErr != nil {
 			logger.Error("operator profile qualification failed")
 			return 1

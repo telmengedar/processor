@@ -1048,11 +1048,11 @@ func TestToolGeneratorPinRole(t *testing.T) {
 	}
 	profile := o.Profile
 	profile.ToolGenerator = Member{ID: o.Profile.Generator.ID}
-	if _, err := NewOperator(context.Background(), o.Engine, store, profile, "fixture-credential", ""); asError(err, "").Code != "invalid_operator_config" {
+	if _, err := NewOperator(context.Background(), o.Engine, store, profile, "fixture-credential", OutboundCredentials{}); asError(err, "").Code != "invalid_operator_config" {
 		t.Fatalf("a partial pin was admitted: %v", err)
 	}
 	profile.ToolGenerator = Member{SHA256: o.Profile.Generator.SHA256}
-	if _, err := NewOperator(context.Background(), o.Engine, store, profile, "fixture-credential", ""); asError(err, "").Code != "invalid_operator_config" {
+	if _, err := NewOperator(context.Background(), o.Engine, store, profile, "fixture-credential", OutboundCredentials{}); asError(err, "").Code != "invalid_operator_config" {
 		t.Fatalf("a pin without an id was admitted: %v", err)
 	}
 }
@@ -1067,7 +1067,7 @@ func TestToolGeneratorPinMayLieOutsideTheDefinitionRoot(t *testing.T) {
 	held := store.owners[pin.ID]
 	held.RootNodeID = moved.RootNodeID
 	store.owners[pin.ID] = held
-	if _, err := NewOperator(context.Background(), o.Engine, store, o.Profile, "fixture-credential", ""); err != nil {
+	if _, err := NewOperator(context.Background(), o.Engine, store, o.Profile, "fixture-credential", OutboundCredentials{}); err != nil {
 		t.Fatalf("the pinned generator was not shared: %v", err)
 	}
 }

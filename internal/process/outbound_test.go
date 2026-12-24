@@ -443,13 +443,13 @@ func TestOutboundProfileAdmission(t *testing.T) {
 		})
 	}
 	var profile OperatorProfile
-	accepted := `{"outbound":{"test":{"url":"https://sink.invalid","isolation":"sink"}}}`
+	accepted := `{"outbound":{"test":{"url":"https://sink.invalid","isolation":"sink"},"real":{"url":"https://real.invalid","purpose":"orders"}}}`
 	if err := DecodeOperatorJSON([]byte(accepted), &profile); err != nil {
 		t.Fatal("control section refused", err)
 	}
-	real := `{"outbound":{"test":{"url":"https://sink.invalid","isolation":"sink"},"real":{"url":"https://real.invalid","purpose":"orders"}}}`
-	if err := DecodeOperatorJSON([]byte(real), &profile); err == nil {
-		t.Fatal("a real target was accepted")
+	unknown := `{"outbound":{"test":{"url":"https://sink.invalid","isolation":"sink"},"real":{"url":"https://real.invalid","purpose":"orders","token":"x"}}}`
+	if err := DecodeOperatorJSON([]byte(unknown), &profile); err == nil {
+		t.Fatal("an unknown field was accepted")
 	}
 }
 

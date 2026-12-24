@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/telmengedar/processor/internal/process"
 )
 
 func TestOperatorConfigIsOptionalAndRejectsPartialOrAmbiguousBindings(t *testing.T) {
@@ -26,13 +28,18 @@ func TestOperatorConfigIsOptionalAndRejectsPartialOrAmbiguousBindings(t *testing
 	}
 }
 
-func TestLoadOutboundTokenReadsOnlyTheConfiguredCredential(t *testing.T) {
-	t.Setenv("PROCESSOR_OUTBOUND_TEST_TOKEN", "fixture-receiver")
-	if got := LoadOutboundToken(); got != "fixture-receiver" {
+func TestLoadOutboundCredentials_EachVariable_ReadsItsOwnCredential(t *testing.T) {
+	t.Setenv("PROCESSOR_OUTBOUND_TEST_TOKEN", "fixture-test")
+	t.Setenv("PROCESSOR_OUTBOUND_REAL_TOKEN", "fixture-real")
+	t.Setenv("PROCESSOR_OUTBOUND_APPROVER_TOKEN", "fixture-approver")
+	want := process.OutboundCredentials{Test: "fixture-test", Real: "fixture-real", Approver: "fixture-approver"}
+	if got := LoadOutboundCredentials(); got != want {
 		t.Fatal("credential not read", got)
 	}
 	os.Unsetenv("PROCESSOR_OUTBOUND_TEST_TOKEN")
-	if got := LoadOutboundToken(); got != "" {
+	os.Unsetenv("PROCESSOR_OUTBOUND_REAL_TOKEN")
+	os.Unsetenv("PROCESSOR_OUTBOUND_APPROVER_TOKEN")
+	if got := LoadOutboundCredentials(); got != (process.OutboundCredentials{}) {
 		t.Fatal("absent credential invented", got)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"testing"
 )
 
@@ -135,5 +137,29 @@ func TestToolRegistrationsRefuseRowsWithoutOwnershipAndShortListings(t *testing.
 			t.Fatalf("%s was accepted", name)
 		}
 		server.Close()
+	}
+}
+
+func TestNamedRecordsAsksForExactlyTheNamedOpenRecords(t *testing.T) {
+	var asked url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Query()
+		_, _ = w.Write([]byte(`{"result":[{"id":31,"type":"outbound-note","name":"Outbound note a","rootNodeId":9,"ownerId":7,"access":0,"status":"sending","content":"{}"}],"total":1}`))
+	}))
+	defer server.Close()
+	rows, err := NewClient(server.URL, "fixture-nonsecret", nil, nil).NamedRecords(context.Background(), "outbound-note", "Outbound note a", 9, "sending")
+	want := url.Values{"type": {"outbound-note"}, "name": {"Outbound note a"}, "rootNodeId": {"9"}, "status": {"sending"}, "count": {"2"}, "fields": {operatorFields}}
+	if err != nil || len(rows) != 1 || rows[0].ID != 31 || !reflect.DeepEqual(asked, want) {
+		t.Fatalf("rows=%+v err=%v asked=%v", rows, err, asked)
+	}
+}
+
+func TestNamedRecordsRefusesAnIncompleteAnswer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"result":[],"total":1}`))
+	}))
+	defer server.Close()
+	if rows, err := NewClient(server.URL, "fixture-nonsecret", nil, nil).NamedRecords(context.Background(), "outbound-note", "Outbound note a", 9, "sending"); err == nil {
+		t.Fatalf("an incomplete lookup granted absence: %+v", rows)
 	}
 }

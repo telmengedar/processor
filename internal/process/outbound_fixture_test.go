@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -24,15 +25,16 @@ type receivedRecord struct {
 
 type testReceiver struct {
 	*httptest.Server
-	mu   sync.Mutex
-	got  []receivedRecord
-	seen chan struct{}
+	mu          sync.Mutex
+	got         []receivedRecord
+	connections int
+	seen        chan struct{}
 }
 
 func newTestReceiver(t *testing.T, answer func(http.ResponseWriter, *http.Request, string)) *testReceiver {
 	t.Helper()
 	receiver := &testReceiver{seen: make(chan struct{}, 8)}
-	receiver.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	receiver.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		receiver.mu.Lock()
 		receiver.got = append(receiver.got, receivedRecord{header: r.Header.Clone(), body: string(body), remote: r.RemoteAddr})
@@ -44,6 +46,14 @@ func newTestReceiver(t *testing.T, answer func(http.ResponseWriter, *http.Reques
 		}
 		answer(w, r, string(body))
 	}))
+	receiver.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			receiver.mu.Lock()
+			receiver.connections++
+			receiver.mu.Unlock()
+		}
+	}
+	receiver.StartTLS()
 	t.Cleanup(receiver.Close)
 	return receiver
 }
@@ -52,6 +62,12 @@ func (r *testReceiver) requests() []receivedRecord {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]receivedRecord{}, r.got...)
+}
+
+func (r *testReceiver) connected() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.connections
 }
 
 func (r *testReceiver) trustedBy(sender *outboundSender) *outboundSender {
@@ -79,22 +95,32 @@ func outboundTestTool() Tool {
 }
 
 func outboundLeaf(sends int) Blueprint {
+	return outboundLeafFor(outboundTestTool(), map[string]any{"name": argument("parameters.name")}, sends)
+}
+
+func outboundLeafFor(tool Tool, input map[string]any, sends int) Blueprint {
 	inputs := map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}, "clarifications": {Type: "object"}}
 	b := Blueprint{Version: 2, Name: "Append a note", Entry: "send0", Inputs: inputs, Outputs: map[string]Declaration{"answer": {Type: "string"}}}
-	b.Nodes = append(b.Nodes, DraftNode{Symbol: "tool", Type: "process-tool", Name: "append_note", Body: outboundTestTool()})
+	b.Nodes = append(b.Nodes, DraftNode{Symbol: "tool", Type: "process-tool", Name: tool.Name, Body: tool})
 	for i := range sends {
 		key, next := fmt.Sprintf("send%d", i), fmt.Sprintf("send%d", i+1)
 		if i == sends-1 {
 			next = "finish"
 		}
-		b.Nodes = append(b.Nodes, DraftNode{Symbol: key, Type: "process-step", Name: key, Body: Step{Version: 2, Key: key, Kind: "action", Input: map[string]any{"name": argument("parameters.name")}, Exports: map[string]any{}}})
+		b.Nodes = append(b.Nodes, DraftNode{Symbol: key, Type: "process-step", Name: key, Body: Step{Version: 2, Key: key, Kind: "action", Input: input, Exports: map[string]any{}}})
 		b.Edges = append(b.Edges, DraftEdge{From: "tool", To: key, Role: "tool"}, DraftEdge{From: key, To: next, Default: true})
 	}
 	b.Nodes = append(b.Nodes, DraftNode{Symbol: "finish", Type: "process-step", Name: "finish", Body: Step{Version: 2, Key: "finish", Kind: "return", Output: map[string]any{"answer": "done"}}})
 	return b
 }
 
-func scriptlessOperator(thinking completion.Thinking) Blueprint {
+const (
+	goesOn   = "goes on"
+	answers  = "answers"
+	assesses = "assesses"
+)
+
+func scriptlessOperator(thinking completion.Thinking, after string) Blueprint {
 	b := Blueprint{Version: 2, Name: "Scriptless operator", Entry: "generate", Inputs: map[string]Declaration{"task": {Type: "string"}, "parameters": {Type: "object"}, "clarifications": {Type: "object"}}, Outputs: map[string]Declaration{"outcome": {Type: "string"}, "answer": {Type: "string"}, "explanation": {Type: "string"}}}
 	action := func(key, builtin string, input, exports map[string]any, next string) {
 		b.Nodes = append(b.Nodes,
@@ -111,9 +137,32 @@ func scriptlessOperator(thinking completion.Thinking) Blueprint {
 		DraftNode{Symbol: "pick_tool", Type: "process-tool", Name: "pick_tool", Body: Tool{Version: 2, Name: "execute_selected_tool", Description: "Execute the choice", Builtin: "execute_selected_tool", Schema: unrestrictedObject()}},
 		DraftNode{Symbol: "pick", Type: "process-step", Name: "pick", Body: Step{Version: 2, Key: "pick", Kind: "action", Input: map[string]any{"selection": carried("selection"), "capability": carried("capability")}, Exports: map[string]any{"descriptorId": observed("observation.descriptorId")}}})
 	b.Edges = append(b.Edges, DraftEdge{From: "choose_prompt", To: "choose", Role: "prompt"}, DraftEdge{From: "choice", To: "choose", Role: "tool"}, DraftEdge{From: "pick_tool", To: "pick", Role: "tool"}, DraftEdge{From: "choose", To: "pick", Default: true}, DraftEdge{From: "pick", To: "execute", Default: true})
-	action("execute", "call_process", map[string]any{"descriptorId": carried("descriptorId")}, map[string]any{}, "again")
-	action("again", "call_process", map[string]any{"generator": true}, map[string]any{}, "finish")
-	b.Nodes = append(b.Nodes, DraftNode{Symbol: "finish", Type: "process-step", Name: "finish", Body: Step{Version: 2, Key: "finish", Kind: "return", Output: map[string]any{"outcome": "needs_input", "answer": "", "explanation": "the operator went on"}}})
+	finish := func(outcome string, answer any) {
+		b.Nodes = append(b.Nodes, DraftNode{Symbol: "finish", Type: "process-step", Name: "finish", Body: Step{Version: 2, Key: "finish", Kind: "return", Output: map[string]any{"outcome": outcome, "answer": answer, "explanation": "the operator finished"}}})
+	}
+	execute := map[string]any{"descriptorId": carried("descriptorId")}
+	switch after {
+	case goesOn:
+		action("execute", "call_process", execute, map[string]any{}, "again")
+		action("again", "call_process", map[string]any{"generator": true}, map[string]any{}, "finish")
+		finish("needs_input", "")
+	case answers:
+		action("execute", "call_process", execute, map[string]any{"answer": observed("value.output.answer")}, "finish")
+		finish("answered", carried("answer"))
+	case assesses:
+		action("execute", "call_process", execute, map[string]any{"answer": observed("value.output.answer"), "evidence": observed("value.evidence"), "descriptorId": carried("descriptorId")}, "assess")
+		b.Nodes = append(b.Nodes,
+			DraftNode{Symbol: "assess", Type: "process-step", Name: "assess", Body: Step{Version: 2, Key: "assess", Kind: "judgement", Thinking: thinking, Input: map[string]any{"task": argument("task"), "parameters": argument("parameters"), "clarifications": argument("clarifications"), "answer": carried("answer"), "evidence": carried("evidence")}, Exports: map[string]any{"selection": selectedResult(), "capability": observed("capability"), "answer": carried("answer"), "descriptorId": carried("descriptorId")}}},
+			DraftNode{Symbol: "assess_prompt", Type: "process-prompt-template", Name: "assess_prompt", Body: "Assess the answer."},
+			DraftNode{Symbol: "verdict", Type: "process-tool", Name: "verdict", Body: Tool{Version: 2, Name: "assessment_submission", Description: "Assess", Builtin: "select", Schema: groundingSchema()}},
+			DraftNode{Symbol: "judge_tool", Type: "process-tool", Name: "judge_tool", Body: Tool{Version: 2, Name: "execute_selected_tool", Description: "Execute the verdict", Builtin: "execute_selected_tool", Schema: unrestrictedObject()}},
+			DraftNode{Symbol: "assessment_dispatch", Type: "process-step", Name: "assessment_dispatch", Body: Step{Version: 2, Key: "assessment_dispatch", Kind: "action", Input: map[string]any{"selection": carried("selection"), "capability": carried("capability")}, Exports: map[string]any{"answer": carried("answer"), "descriptorId": carried("descriptorId")}}})
+		b.Edges = append(b.Edges, DraftEdge{From: "assess_prompt", To: "assess", Role: "prompt"}, DraftEdge{From: "verdict", To: "assess", Role: "tool"}, DraftEdge{From: "judge_tool", To: "assessment_dispatch", Role: "tool"}, DraftEdge{From: "assess", To: "assessment_dispatch", Default: true},
+			DraftEdge{From: "assessment_dispatch", To: "reject", When: &Predicate{Path: "observation.accepted", Equals: false}}, DraftEdge{From: "assessment_dispatch", To: "finish", Default: true})
+		action("reject", "publish_process", map[string]any{"action": "reject", "descriptorId": carried("descriptorId"), "reason": "not accepted"}, map[string]any{"answer": carried("answer")}, "again")
+		action("again", "call_process", map[string]any{"generator": true}, map[string]any{}, "finish")
+		finish("answered", carried("answer"))
+	}
 	return b
 }
 
@@ -142,24 +191,48 @@ func releaseHandbook(t *testing.T, store *operatorFixtureStore, profile *Operato
 }
 
 type outboundSetup struct {
-	engine   *Engine
-	store    *operatorFixtureStore
-	profile  OperatorProfile
-	token    string
-	contract int
-	calls    *int
-	receiver *testReceiver
+	engine    *Engine
+	store     *operatorFixtureStore
+	profile   OperatorProfile
+	token     string
+	contract  int
+	calls     *int
+	reject    *bool
+	receiver  *testReceiver
+	real      *testReceiver
+	realToken string
+	approver  string
 }
 
 func (s outboundSetup) boot() (*Operator, error) {
-	operator, err := NewOperator(context.Background(), s.engine, s.store, s.profile, "fixture-credential", s.token)
+	operator, err := NewOperator(context.Background(), s.engine, s.store, s.profile, "fixture-credential", OutboundCredentials{Test: s.token, Real: s.realToken, Approver: s.approver})
 	if err == nil {
 		s.receiver.trustedBy(operator.sender)
+		if s.real != nil {
+			s.real.trustedBy(operator.realSender)
+		}
 	}
 	return operator, err
 }
 
 func newOutboundSetup(t *testing.T, receiver *testReceiver, contract, sends int) outboundSetup {
+	t.Helper()
+	return newOutboundSetupFor(t, receiver, contract, goesOn, outboundTestTool(), outboundLeaf(sends))
+}
+
+func approvedSetup(t *testing.T, test, real *testReceiver, after string, sends int) outboundSetup {
+	t.Helper()
+	setup := newOutboundSetupFor(t, test, 3, after, outboundTestTool(), outboundLeaf(sends))
+	setup.withReal(real)
+	return setup
+}
+
+func (s *outboundSetup) withReal(real *testReceiver) {
+	s.real, s.realToken, s.approver = real, "real-credential", "approver-credential"
+	s.profile.Outbound.Real = &OutboundRealTarget{URL: real.URL + "/records", Purpose: "the real notes"}
+}
+
+func newOutboundSetupFor(t *testing.T, receiver *testReceiver, contract int, after string, tool Tool, leaf Blueprint) outboundSetup {
 	t.Helper()
 	store := &operatorFixtureStore{draftGraph: draftGraph{nodes: map[int64]loop.Anchor{}}, owners: map[int64]RegistryNode{}}
 	roots := []int64{}
@@ -170,17 +243,21 @@ func newOutboundSetup(t *testing.T, receiver *testReceiver, contract, sends int)
 		}
 		roots = append(roots, id)
 	}
-	profile := OperatorProfile{Realm: store.OperatorRealm(), PrincipalID: 7, DefinitionRoot: roots[0], RegistryRoot: roots[1], ControlRoot: roots[2], DataRoots: []int64{roots[3]}, DocumentationRoot: roots[4], Model: "fixture", Thinking: completion.NamedThinking("medium"), Catalogue: []Tool{outboundTestTool()}, Outbound: &OutboundProfile{Test: OutboundTarget{URL: receiver.URL + "/records", Isolation: "throwaway fixture sink"}}}
-	releaseHandbook(t, store, &profile, contract, "")
+	profile := OperatorProfile{Realm: store.OperatorRealm(), PrincipalID: 7, DefinitionRoot: roots[0], RegistryRoot: roots[1], ControlRoot: roots[2], DataRoots: []int64{roots[3]}, DocumentationRoot: roots[4], Model: "fixture", Thinking: completion.NamedThinking("medium"), Catalogue: []Tool{tool}, Outbound: &OutboundProfile{Test: OutboundTarget{URL: receiver.URL + "/records", Isolation: "throwaway fixture sink"}}}
+	assessment := ""
+	if after == assesses {
+		assessment = "grounding-v1"
+	}
+	releaseHandbook(t, store, &profile, contract, assessment)
 	generator := GeneratorBlueprint(profile.Thinking)
 	if contract == 3 {
 		generator = GeneratorBlueprintV3(profile.Thinking)
 	}
-	control := scriptlessOperator(profile.Thinking)
+	control := scriptlessOperator(profile.Thinking, after)
 	if contract != 3 {
 		delete(control.Inputs, "clarifications")
 	}
-	owner := &Operator{Store: store, Profile: profile}
+	owner := &Operator{Store: store, Profile: profile, contractVersion: contract, grounded: assessment != ""}
 	for i, b := range []Blueprint{control, generator} {
 		publication, err := Import(context.Background(), &taskPublisher{operator: owner, allocated: map[int64]bool{}}, b)
 		if err != nil {
@@ -194,19 +271,26 @@ func newOutboundSetup(t *testing.T, receiver *testReceiver, contract, sends int)
 		}
 	}
 	calls := 0
+	reject := false
 	model := completionModel(func(_ context.Context, r completion.Request) (completion.Result, error) {
 		calls++
 		if r.Tools[0].Name == "choice_submission" {
+			newest := int64(0)
 			for id, n := range store.owners {
-				if n.Type == "process-capability" && n.Status == "active" {
-					return taskSubmission("choice_submission", map[string]any{"descriptorId": id}), nil
+				if n.Type == "process-capability" && n.Status == "active" && id > newest {
+					newest = id
 				}
 			}
-			return completion.Result{}, fmt.Errorf("nothing published")
+			if newest == 0 {
+				return completion.Result{}, fmt.Errorf("nothing published")
+			}
+			return taskSubmission("choice_submission", map[string]any{"descriptorId": newest}), nil
 		}
-		leaf := outboundLeaf(sends)
+		if r.Tools[0].Name == "assessment_submission" {
+			return taskSubmission("assessment_submission", map[string]any{"accepted": !reject, "grounded": true, "explanation": "checked"}), nil
+		}
 		return taskSubmission("workflow_submission", Proposal{Outcome: "propose", TaskClass: "Append a note", Examples: []string{}, Parameters: map[string]string{}, Blueprint: &leaf}), nil
 	})
 	engine := &Engine{Graph: store, Model: model}
-	return outboundSetup{engine: engine, store: store, profile: profile, token: "receiver-credential", contract: contract, calls: &calls, receiver: receiver}
+	return outboundSetup{engine: engine, store: store, profile: profile, token: "receiver-credential", contract: contract, calls: &calls, reject: &reject, receiver: receiver}
 }

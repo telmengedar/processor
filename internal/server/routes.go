@@ -40,6 +40,8 @@ func NewHandlerWithRuns(ctx context.Context, turn *loop.Turn, runs *workflow.Run
 	mux.HandleFunc("GET /task-runs/{taskId}", handleTaskState(operator, controller))
 	mux.HandleFunc("POST /task-runs/{taskId}/input", handleTaskInput(operator, controller))
 	mux.HandleFunc("DELETE /task-runs/{taskId}", handleTaskCancel(operator, controller))
+	mux.HandleFunc("GET /task-runs/{taskId}/approval", handleTaskApproval(operator, controller))
+	mux.HandleFunc("POST /task-runs/{taskId}/approval", handleTaskDecision(operator, controller))
 	mux.HandleFunc("POST /task-feedback", handleTaskFeedback(operator))
 	return mux
 }

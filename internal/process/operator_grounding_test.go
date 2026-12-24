@@ -62,7 +62,7 @@ func groundingFixture(t *testing.T, override func(completion.Request) (completio
 			p.Generator = pin
 		}
 	}
-	result, err := NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", "")
+	result, err := NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", OutboundCredentials{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +392,7 @@ func TestGroundingActivationRejectsIncompatibleRoles(t *testing.T) {
 		p := o.Profile
 		p.LocalManifest.SHA256 = Hash(raw)
 		p.SourceRelease.SHA256 = p.LocalManifest.SHA256
-		if _, err := NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", ""); err == nil {
+		if _, err := NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", OutboundCredentials{}); err == nil {
 			t.Fatal("unknown activation admitted", replacement)
 		}
 	}
@@ -450,7 +450,7 @@ func TestGroundingActualReleaseExampleAndRenderedContext(t *testing.T) {
 		}
 	}
 	p.SourceRelease = ArtifactOrigin{Authority: "divoid-shared-online", ID: 39356, SHA256: Hash(string(manifest))}
-	o, err = NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", "")
+	o, err = NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", OutboundCredentials{})
 	if err != nil {
 		t.Fatal(err)
 	}

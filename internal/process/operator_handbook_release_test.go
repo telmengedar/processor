@@ -51,7 +51,7 @@ func installHandbook(t *testing.T, o *Operator, store *operatorFixtureStore, dir
 	if err := decode(handbookFile(t, handbookTools), &p.Catalogue); err != nil {
 		t.Fatal(err)
 	}
-	next, err := NewOperator(ctx, o.Engine, store, p, "fixture-credential", "")
+	next, err := NewOperator(ctx, o.Engine, store, p, "fixture-credential", OutboundCredentials{})
 	if err != nil {
 		t.Fatal(err)
 	}
