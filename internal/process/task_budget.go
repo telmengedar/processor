@@ -25,6 +25,7 @@ type taskScope struct {
 	grounding      *groundExecution
 	caller         *callerTask
 	controlError   *Error
+	outbound       *OutboundState
 	repair         map[string]any
 	request        TaskRequest
 	childArguments map[string]any

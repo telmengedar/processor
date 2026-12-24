@@ -265,6 +265,14 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 	if !generator {
 		s.ran = childExecution{cap: cap, generated: published, tools: codeTools(response.Trace)}
 	}
+	if child.scope.outbound != nil {
+		s.current, s.generated = cap, published
+		s.outbound, s.controlError = child.scope.outbound, child.scope.controlError
+		if s.outbound.State == outboundTestPassed {
+			s.attempt = taskFailure{}
+		}
+		return nil, s.controlError
+	}
 	if !generator && o.grounded && s.grounding != nil && s.grounding.err != nil {
 		s.attempt.Step = s.grounding.step
 		s.controlError = s.grounding.err
@@ -398,6 +406,9 @@ func codeIdentity(hash string) string { return "python:" + hash }
 
 func effectsForTools(tools []string) []string {
 	effects := []string{"inbound"}
+	if slices.Contains(tools, "outbound_record") {
+		effects = []string{"outbound"}
+	}
 	for _, tool := range tools {
 		if tool == "read_node" || tool == "recall_bounded" {
 			return append(effects, "scoped_memory_read")

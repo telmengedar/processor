@@ -275,6 +275,23 @@
       ]
     },
     {
+      "description": "Send one record to the administrator-pinned receiver.",
+      "effectful": true,
+      "forbidden": [
+        "memory",
+        "graphWrite",
+        "graphRead",
+        "code"
+      ],
+      "name": "outbound_record",
+      "needsCaller": true,
+      "operatorOnly": true,
+      "required": [],
+      "versions": [
+        2
+      ]
+    },
+    {
       "description": "Discover reusable processes inside the operator scope.",
       "effectful": false,
       "forbidden": [

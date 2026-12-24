@@ -116,6 +116,18 @@ func (s Schema) check() error {
 	return nil
 }
 
+func (s Schema) closed() bool {
+	if s.AdditionalProperties {
+		return false
+	}
+	for _, property := range s.Properties {
+		if !property.closed() {
+			return false
+		}
+	}
+	return s.Items == nil || s.Items.closed()
+}
+
 func (s Schema) validate(v any) error {
 	if s.Type == "object" {
 		m, ok := v.(map[string]any)

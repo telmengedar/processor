@@ -107,6 +107,9 @@ func (c *TaskController) Start(ctx context.Context, request TaskRequest) (TaskEv
 			result.Outcome = "failed"
 			result.Error = failure(code, "caller task stopped")
 			result.Feedback = ""
+			if result.Outbound != nil {
+				result.Explanation = ""
+			}
 		}
 		task.event = TaskEvent{TaskResponse: result, TaskID: task.id}
 		task.done = true
@@ -191,6 +194,13 @@ func (c *TaskController) Cancel(id string) (TaskEvent, error) {
 		t.publishLocked()
 	}
 	return t.snapshotLocked(), nil
+}
+
+func (t *callerTask) reportOutbound(state *OutboundState) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.event.Outbound = state
+	t.publishLocked()
 }
 
 func (t *callerTask) publishLocked() { close(t.changed); t.changed = make(chan struct{}) }

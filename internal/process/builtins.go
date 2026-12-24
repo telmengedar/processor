@@ -31,6 +31,7 @@ func BuiltinTools() []BuiltinTool {
 		{Name: "graphApply", Description: "Apply a scoped deterministic graph plan with confirmed readback.", Versions: []int{2}, Effectful: true, Required: []string{"graphWrite"}},
 		{Name: "memorize", Description: "Write a memory node under the authored root and anchor.", Versions: []int{2}, Effectful: true},
 		{Name: "ask", Description: "Ask the authenticated caller to clarify a task.", Versions: []int{2}, NeedsCaller: true, Schema: &ask},
+		{Name: "outbound_record", Description: "Send one record to the administrator-pinned receiver.", Versions: []int{2}, OperatorOnly: true, NeedsCaller: true, Effectful: true},
 		{Name: "find_process", Description: "Discover reusable processes inside the operator scope.", Versions: []int{2}, OperatorOnly: true},
 		{Name: "publish_process", Description: "Publish a proposed process inside the operator scope.", Versions: []int{2}, OperatorOnly: true},
 		{Name: "call_process", Description: "Run a pinned process inside the operator scope.", Versions: []int{2}, OperatorOnly: true},

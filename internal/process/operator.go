@@ -9,6 +9,7 @@ import (
 	"github.com/telmengedar/processor/internal/completion"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -23,7 +24,7 @@ func (m taskModel) Complete(ctx context.Context, r completion.Request) (completi
 	return m.Model.Complete(ctx, r)
 }
 
-func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profile OperatorProfile, token string) (*Operator, error) {
+func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profile OperatorProfile, token, outboundToken string) (*Operator, error) {
 	if engine == nil || engine.Model == nil || store == nil || token == "" || strings.TrimSpace(token) != token || profile.Realm != store.OperatorRealm() || profile.PrincipalID <= 0 || profile.DefinitionRoot <= 0 || profile.RegistryRoot <= 0 || profile.ControlRoot <= 0 || profile.DocumentationRoot <= 0 || profile.Operator.ID <= 0 || profile.Generator.ID <= 0 || len(profile.Operator.SHA256) != 64 || len(profile.Generator.SHA256) != 64 || completion.ModelID(profile.Model).Validate() != nil || profile.Thinking.IsZero() || profile.Thinking.Validate() != nil {
 		return nil, failure("invalid_operator_config", "operator profile is incomplete or in another realm")
 	}
@@ -85,10 +86,25 @@ func NewOperator(ctx context.Context, engine *Engine, store OperatorStore, profi
 		}
 	}
 
+	outboundTools := 0
 	for _, tool := range profile.Catalogue {
-		if tool.Version != 2 || tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "read_node" && tool.Builtin != "recall_bounded" && tool.Builtin != "execute_selected_tool" && !(o.CallerEnabled() && tool.Builtin == "ask") || tool.Schema.check() != nil {
-			return nil, failure("invalid_operator_config", "invalid inbound tool catalogue")
+		outbound := o.CallerEnabled() && tool.Builtin == "outbound_record" && tool.Schema.Type == "object" && tool.Schema.closed()
+		if tool.Version != 2 || tool.Memory != nil || tool.Builtin != "select" && tool.Builtin != "read_node" && tool.Builtin != "recall_bounded" && tool.Builtin != "execute_selected_tool" && !(o.CallerEnabled() && tool.Builtin == "ask") && !outbound || tool.Schema.check() != nil {
+			return nil, failure("invalid_operator_config", "invalid tool catalogue")
 		}
+		if outbound {
+			outboundTools++
+		}
+	}
+	configured := profile.Outbound != nil
+	if outboundTools > 1 || (outboundTools == 1) != configured || (outboundToken != "") != configured {
+		return nil, failure("invalid_operator_config", "outbound section, credential and catalogue tool must be configured together, once")
+	}
+	if configured {
+		if !profile.Outbound.Test.admissible() || strings.TrimSpace(outboundToken) != outboundToken || strings.ContainsFunc(outboundToken, unicode.IsControl) || outboundToken == token {
+			return nil, failure("invalid_operator_config", "outbound test target or credential is not admitted")
+		}
+		o.sender = newOutboundSender(profile.Outbound.Test.URL, outboundToken)
 	}
 	if _, err = o.materials(ctx); err != nil {
 		return nil, err
@@ -171,6 +187,13 @@ func (o *Operator) run(ctx context.Context, request TaskRequest, caller *callerT
 			}
 		}
 	}
+	if scope.outbound != nil {
+		result.Outbound = scope.outbound
+		result.Outcome, result.Answer, result.Error = "failed", "", scope.controlError
+		if scope.outbound.State == outboundTestPassed {
+			result.Outcome, result.Explanation, result.Error = "needs_authority", withheldExplanations["needs_authority"], nil
+		}
+	}
 	if scope.current.Process.ID > 0 {
 		result.Process = &scope.current.Process
 		result.Generated = scope.generated
@@ -181,7 +204,7 @@ func (o *Operator) run(ctx context.Context, request TaskRequest, caller *callerT
 		}
 	}
 	stopped := scope.stopCause(ctx)
-	if response.Status != "completed" || stopped != nil {
+	if stopped != nil || response.Status != "completed" && result.Outcome != "needs_authority" {
 		scope.failControl(ctx, response)
 	}
 	if caller != nil && stopped != nil {
@@ -197,7 +220,7 @@ func (o *Operator) run(ctx context.Context, request TaskRequest, caller *callerT
 	if caller != nil {
 		logicalID = caller.id
 	}
-	receipt := taskReceipt{Grounding: scope.groundingRecord(), Repair: result.Repair, RunID: logicalID, Principal: o.Profile.PrincipalID, DescriptorID: scope.ran.cap.DescriptorID, DescriptorHash: scope.ran.cap.DescriptorHash, Generated: scope.ran.generated, Outcome: result.Outcome, RequestHash: Hash(string(raw)), AnswerHash: Hash(result.Answer), Usage: result.Usage, ElapsedMS: result.ElapsedMS, Failures: scope.failures, CodeTools: scope.ran.tools}
+	receipt := taskReceipt{Grounding: scope.groundingRecord(), Repair: result.Repair, RunID: logicalID, Principal: o.Profile.PrincipalID, DescriptorID: scope.ran.cap.DescriptorID, DescriptorHash: scope.ran.cap.DescriptorHash, Generated: scope.ran.generated, Outcome: result.Outcome, RequestHash: Hash(string(raw)), AnswerHash: Hash(result.Answer), Usage: result.Usage, ElapsedMS: result.ElapsedMS, Failures: scope.failures, CodeTools: scope.ran.tools, Outbound: result.Outbound}
 	if scope.ran.cap.Process.ID > 0 {
 		receipt.Process = &scope.ran.cap.Process
 	}
@@ -216,6 +239,9 @@ func (o *Operator) run(ctx context.Context, request TaskRequest, caller *callerT
 			}
 		}
 		result.Outcome = "failed"
+		if result.Outbound != nil {
+			result.Explanation = ""
+		}
 		if result.Error == nil {
 			result.Error = asError(writeErr, "registry_unavailable")
 		}
