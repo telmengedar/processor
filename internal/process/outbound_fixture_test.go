@@ -114,6 +114,14 @@ func outboundLeafFor(tool Tool, input map[string]any, sends int) Blueprint {
 	return b
 }
 
+func outboundLosingValue() Blueprint {
+	b := outboundLeaf(1)
+	finish := b.Nodes[len(b.Nodes)-1].Body.(Step)
+	finish.Output = map[string]any{"answer": carried("receipt")}
+	b.Nodes[len(b.Nodes)-1].Body = finish
+	return b
+}
+
 const (
 	goesOn   = "goes on"
 	answers  = "answers"

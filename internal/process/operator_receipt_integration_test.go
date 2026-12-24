@@ -132,11 +132,10 @@ func TestReceiptKeepsChildFailureReason(t *testing.T) {
 		step      string
 		processed bool
 	}{
-		{"missing binding", generating(exporting("nothing")), "execution", "invalid_binding", "binding path missing from result: nothing", "summarize", true},
 		{"binding through a non-object", generating(exporting("reply.nothing")), "execution", "invalid_binding", "binding is not an object from result: reply.nothing", "summarize", true},
-		{"missing transport", generating(readingFrom(carried("carried.value"))), "execution", "invalid_binding", "binding path missing from transport: carried.value", "summarize", true},
+		{"missing transport", generating(readingFrom(carried("carried.value"))), "publication", "invalid_proposal", "a step reads a transport path that a step leading to it does not export (the entry step starts with none): carried.value", "summarize", false},
 		{"missing argument", generating(readingFrom(argument("parameters.document.title"))), "execution", "invalid_binding", "binding path missing from argument: parameters.document.title", "summarize", true},
-		{"long path", generating(exporting(strings.Repeat("a", 2000))), "execution", "invalid_binding", "binding path missing from result: " + strings.Repeat("a", 478), "summarize", true},
+		{"long path", generating(exporting("reply." + strings.Repeat("a", 2000))), "execution", "invalid_binding", "binding is not an object from result: reply." + strings.Repeat("a", 468), "summarize", true},
 		{"missing template value", generating(prompting("Summarize {{context.input.nothing}}")), "execution", "invalid_template", "binding path missing from template data: input.nothing", "summarize", true},
 		{"tool error", generating(registeredToolBlueprint("sorter", raisingTool())), "execution", "invalid_binding", "binding path missing from result: value", "sort", true},
 		{"invalid output", generating(exporting("")), "execution", "invalid_output", "output does not satisfy process declaration", "finish", true},
@@ -835,7 +834,7 @@ func TestReceiptKeepsTheFailureThatEndedTheControl(t *testing.T) {
 	})
 	t.Run("unconfirmed withdrawal of a failed child", func(t *testing.T) {
 		t.Parallel()
-		o, base, _ := operatorFixture(t, generating(exporting("nothing")))
+		o, base, _ := operatorFixture(t, generating(exporting("reply.nothing")))
 		o.Store = unconfirmedWithdrawalStore{base}
 		result, receipt, _ := runReceipt(t, o, base)
 		if result.Error == nil || result.Error.Code != "registry_unavailable" {
@@ -847,7 +846,7 @@ func TestReceiptKeepsTheFailureThatEndedTheControl(t *testing.T) {
 	})
 	t.Run("stop while a failed child is withdrawn", func(t *testing.T) {
 		t.Parallel()
-		o, base, _ := callerFixture(t, generating(clarified(exporting("nothing"))))
+		o, base, _ := callerFixture(t, generating(clarified(exporting("reply.nothing"))))
 		c := NewTaskController(context.Background(), o)
 		stopped := make(chan string, 1)
 		o.Store = cancellingWithdrawalStore{base, func() {
@@ -918,7 +917,7 @@ func (s unrecordedRejectionStore) CreateTaskNode(ctx context.Context, kind, name
 
 func TestReceiptKeepsOneEntryWhenWithdrawalFails(t *testing.T) {
 	t.Parallel()
-	o, base, _ := operatorFixture(t, generating(exporting("nothing")))
+	o, base, _ := operatorFixture(t, generating(exporting("reply.nothing")))
 	o.Store = unrecordedRejectionStore{base}
 	_, receipt, _ := runReceipt(t, o, base)
 	executions := []taskFailure{}
@@ -927,7 +926,7 @@ func TestReceiptKeepsOneEntryWhenWithdrawalFails(t *testing.T) {
 			executions = append(executions, failed)
 		}
 	}
-	if len(executions) != 1 || executions[0].Message != "binding path missing from result: nothing" || executions[0].Step != "summarize" {
+	if len(executions) != 1 || executions[0].Message != "binding is not an object from result: reply.nothing" || executions[0].Step != "summarize" {
 		t.Fatalf("failures=%+v", receipt.Failures)
 	}
 }
