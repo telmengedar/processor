@@ -165,7 +165,7 @@ func (o *Operator) run(ctx context.Context, request TaskRequest, caller *callerT
 		}
 		if result.Outcome != "answered" {
 			result.Answer = ""
-			result.Explanation = "The answer could not be verified for this request."
+			result.Explanation = ""
 			if result.Error != nil {
 				result.Error = failure(result.Error.Code, "Answer verification did not complete.")
 			}

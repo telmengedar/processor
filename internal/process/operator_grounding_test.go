@@ -179,7 +179,7 @@ func TestGroundingFinalNegativePersistsWithoutDraftLeak(t *testing.T) {
 			negatives++
 		}
 	}
-	if result.Outcome != "failed" || result.Answer != "" || strings.Contains(result.Explanation, "4826") || leaves != 2 || negatives != 2 || result.Usage.Executions != 2 {
+	if result.Outcome != "failed" || result.Answer != "" || result.Explanation != "The task failed, so there is no confirmed result." || leaves != 2 || negatives != 2 || result.Usage.Executions != 2 {
 		t.Fatal("final rejection leaked or was not sticky", result, leaves, negatives)
 	}
 }
