@@ -191,21 +191,22 @@ func releaseHandbook(t *testing.T, store *operatorFixtureStore, profile *Operato
 }
 
 type outboundSetup struct {
-	engine    *Engine
-	store     *operatorFixtureStore
-	profile   OperatorProfile
-	token     string
-	contract  int
-	calls     *int
-	reject    *bool
-	receiver  *testReceiver
-	real      *testReceiver
-	realToken string
-	approver  string
+	engine      *Engine
+	store       *operatorFixtureStore
+	profile     OperatorProfile
+	token       string
+	contract    int
+	calls       *int
+	reject      *bool
+	receiver    *testReceiver
+	real        *testReceiver
+	realToken   string
+	approver    string
+	bridgeToken string
 }
 
 func (s outboundSetup) boot() (*Operator, error) {
-	operator, err := NewOperator(context.Background(), s.engine, s.store, s.profile, "fixture-credential", OutboundCredentials{Test: s.token, Real: s.realToken, Approver: s.approver})
+	operator, err := NewOperator(context.Background(), s.engine, s.store, s.profile, "fixture-credential", OutboundCredentials{Test: s.token, Real: s.realToken, Approver: s.approver, Teams: s.bridgeToken})
 	if err == nil {
 		s.receiver.trustedBy(operator.sender)
 		if s.real != nil {

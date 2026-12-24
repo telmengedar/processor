@@ -27,5 +27,6 @@ func LoadOutboundCredentials() process.OutboundCredentials {
 	test, _ := lookupEnv("PROCESSOR_OUTBOUND_TEST_TOKEN")
 	live, _ := lookupEnv("PROCESSOR_OUTBOUND_REAL_TOKEN")
 	approver, _ := lookupEnv("PROCESSOR_OUTBOUND_APPROVER_TOKEN")
-	return process.OutboundCredentials{Test: test, Real: live, Approver: approver}
+	teams, _ := lookupEnv("PROCESSOR_OUTBOUND_TEAMS_TOKEN")
+	return process.OutboundCredentials{Test: test, Real: live, Approver: approver, Teams: teams}
 }

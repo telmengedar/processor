@@ -3,7 +3,6 @@ package process
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"log/slog"
 	"net"
@@ -36,8 +35,9 @@ const (
 
 // OutboundProfile is the administrator-pinned outbound section of an operator profile.
 type OutboundProfile struct {
-	Test OutboundTarget      `json:"test"`
-	Real *OutboundRealTarget `json:"real,omitempty"`
+	Test  OutboundTarget      `json:"test"`
+	Real  *OutboundRealTarget `json:"real,omitempty"`
+	Teams *OutboundTeams      `json:"teams,omitempty"`
 }
 
 // OutboundTarget is the pinned test receiver and the administrator's statement of how it is isolated.
@@ -57,6 +57,7 @@ type OutboundCredentials struct {
 	Test     string
 	Real     string
 	Approver string
+	Teams    string
 }
 
 // OutboundState is the native record of a task's outbound attempt, never written by a model.
@@ -72,6 +73,10 @@ type OutboundState struct {
 }
 
 func admissibleTarget(address, label string) bool {
+	return admissibleAddress(address) && strings.TrimSpace(label) != "" && len(label) <= outboundLabelBound
+}
+
+func admissibleAddress(address string) bool {
 	target, err := url.Parse(address)
 	if err != nil || target.Scheme != "https" || target.Hostname() == "" || strings.ContainsFunc(target.Hostname(), func(r rune) bool { return r > unicode.MaxASCII }) || target.User != nil || strings.ContainsAny(address, "?#") {
 		return false
@@ -81,7 +86,7 @@ func admissibleTarget(address, label string) bool {
 			return false
 		}
 	}
-	return strings.TrimSpace(label) != "" && len(label) <= outboundLabelBound
+	return true
 }
 
 func canonicalAddress(address string) string {
@@ -118,7 +123,7 @@ func (e *Engine) outboundRecord(ctx context.Context, args map[string]any) any {
 	if err != nil || len(record) > outboundRecordBound {
 		return map[string]any{"ok": false, "error": failure("tool_input", "outbound record exceeds 4096 bytes")}
 	}
-	effect := rand.Text()
+	effect := newUUID()
 	s.outbound = &OutboundState{State: outboundTestFailed, RecordHash: Hash(string(record))}
 	stop := e.attemptOutbound(ctx, effect, record)
 	s.controlError = stop
@@ -159,11 +164,14 @@ func (e *Engine) attemptOutbound(ctx context.Context, effect string, record []by
 	identity := Identity{ID: s.snapshot.ID, Name: s.snapshot.Name, Hash: s.snapshot.Hash}
 	test := OutboundTestReceipt{OperationKey: testKey, RecordHash: state.RecordHash, ReceiptID: receipt, Status: outboundAckStatus, CompletedAt: time.Now()}
 	request := ApprovalRequest{ApprovalID: newUUID(), EffectID: effect, Process: identity, ProfileHash: hashJSON(o.Profile), Record: record, RecordHash: state.RecordHash, Test: ApprovalTest{OutboundTarget: o.Profile.Outbound.Test, Receipt: test}, Real: *target}
-	verdict, decidedAt, stopped := e.caller.awaitApproval(ctx, request, state, *s.budget, s.generated)
+	verdict, evidence, stopped := e.caller.awaitApproval(ctx, o.channel, request, state, *s.budget, s.generated)
 	switch {
 	case stopped != nil:
 		state.State = outboundTestPassed
 		return stopped
+	case verdict == "" && (state.ExpiresAt == nil || time.Now().Before(*state.ExpiresAt)):
+		state.State = outboundTestPassed
+		return failure("needs_authority", "the approver was unavailable")
 	case verdict == "":
 		state.State = outboundExpired
 		return failure("needs_authority", "no approval arrived in time")
@@ -172,7 +180,7 @@ func (e *Engine) attemptOutbound(ctx context.Context, effect string, record []by
 		return failure("needs_authority", "the approver denied the record")
 	}
 	realKey := "real-" + effect
-	noteID, err := o.openNote(ctx, name, outboundNote{EffectID: effect, OperationKey: realKey, Record: record, RecordHash: state.RecordHash, Target: *target, Process: identity, Test: test, ApprovalID: request.ApprovalID, DecidedAt: decidedAt})
+	noteID, err := o.openNote(ctx, name, outboundNote{EffectID: effect, OperationKey: realKey, Record: record, RecordHash: state.RecordHash, Target: *target, Process: identity, Test: test, ApprovalID: request.ApprovalID, DecidedAt: time.Now(), Evidence: evidence})
 	state.NoteID, state.OperationKey = noteID, realKey
 	if err == nil {
 		err = s.stopCause(ctx)

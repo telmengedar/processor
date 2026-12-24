@@ -60,7 +60,6 @@ type callerTask struct {
 	approval       *ApprovalRequest
 	decided        chan struct{}
 	verdict        string
-	decidedAt      time.Time
 }
 
 func NewTaskController(ctx context.Context, o *Operator) *TaskController {
