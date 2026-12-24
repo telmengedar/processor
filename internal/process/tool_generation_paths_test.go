@@ -110,7 +110,7 @@ func TestEveryGapPathKeepsMissingCapabilityWithToolGenerator(t *testing.T) {
 	}
 	published := child(clarified(generatedFixtureBlueprint()), map[string]string{})
 	needingUnit := child(clarified(generatedFixtureBlueprint()), map[string]string{"parameters.unit": "unit"})
-	failingChild := child(clarified(exporting("absent")), map[string]string{})
+	failingChild := child(clarified(exporting("reply.absent")), map[string]string{})
 	dispatching := child(selecting(12), map[string]string{})
 	refused := child(clarified(generatedFixtureBlueprint()), map[string]string{})
 	refused.TaskClass = ""

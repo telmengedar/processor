@@ -223,8 +223,16 @@ func (o *Operator) admit(ctx context.Context, b Blueprint) (Blueprint, []string,
 		b.Nodes = append(b.Nodes, DraftNode{Symbol: symbol, Type: toolCodeType, Name: registered[i].Tool.Name, Body: registered[i].source})
 	}
 	staged := &draftGraph{nodes: map[int64]loop.Anchor{}}
-	if _, err = Import(ctx, staged, b); err != nil {
+	publication, err := Import(ctx, staged, b)
+	if err != nil {
 		return b, nil, err
+	}
+	snapshot, err := Load(ctx, staged, Request{ProcessID: publication.ProcessID})
+	if err != nil {
+		return b, nil, err
+	}
+	if err = checkWiring(snapshot); err != nil {
+		return b, nil, symbolic(err, publication.Members)
 	}
 	slices.Sort(tools)
 	return b, tools, nil

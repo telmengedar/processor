@@ -8,19 +8,24 @@ import (
 	"github.com/telmengedar/processor/internal/completion"
 )
 
+func promptKeys(step Step) map[string]bool {
+	keys := map[string]bool{}
+	for _, text := range []string{step.Prompt, step.userPrompt} {
+		paths, _ := templatePaths(text)
+		for _, path := range paths {
+			keys[strings.Split(path, ".")[0]] = true
+		}
+	}
+	return keys
+}
+
 func v2Messages(step Step, input any, args map[string]any, s *Snapshot, r *transportRuntime) ([]completion.Message, []Admission, []int64, error) {
 	data := map[string]any{"input": input}
 	admissions := make([]Admission, len(step.Context))
 	values := make([]any, len(step.Context))
 	required := make([]bool, len(step.Context))
 	caps := make([]*capability, len(step.Context))
-	needed := map[string]bool{}
-	for _, text := range []string{step.Prompt, step.userPrompt} {
-		paths, _ := templatePaths(text)
-		for _, path := range paths {
-			needed[strings.Split(path, ".")[0]] = true
-		}
-	}
+	needed := promptKeys(step)
 	var round []completion.Message
 	for i, item := range step.Context {
 		var err error

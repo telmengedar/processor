@@ -118,8 +118,11 @@ func TestSecondDraftReceivesFailureReason(t *testing.T) {
 		{"draft whose refused symbol names two steps", proposing(sharingASymbol()), "publication", "invalid_proposal", "generated model override forbidden", "", ""},
 		{"draft with an invalid step key", proposing(summarizing(func(step map[string]any) { step["key"] = "secret key" })), "publication", "invalid_definition", "invalid step", "", ""},
 		{"draft with an invalid parameter key", invalidParameter, "publication", "invalid_proposal", "a key in the proposal's `parameters` list is not a valid path", "", ""},
-		{"failed first run", proposing(exporting("nothing")), "execution", "invalid_binding", "binding path missing from result: nothing", "summarize", ""},
+		{"failed first run", proposing(exporting("reply.nothing")), "execution", "invalid_binding", "binding is not an object from result: reply.nothing", "summarize", ""},
 		{"blank answer", proposing(answering("  ")), "execution", "invalid_output", "workflow answer is blank", "finish", ""},
+		{"draft reading a value its leading step does not export", proposing(lostValue()), "publication", "invalid_proposal", unexportedRead + "answer", "finish", ""},
+		{"draft marking a plain value as a tool result", proposing(plainToolResult()), "publication", "invalid_proposal", notARound, "answer", ""},
+		{"draft exporting an unknown judgement field", proposing(unknownField()), "publication", "invalid_proposal", noSuchField + "text", "summarize", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -152,12 +155,12 @@ func TestSecondDraftReceivesFailureReason(t *testing.T) {
 	t.Run("failed first run in ungrounded mode", func(t *testing.T) {
 		t.Parallel()
 		received := []map[string]any{}
-		first, second := proposing(exporting("nothing")), proposing(generatedFixtureBlueprint())
+		first, second := proposing(exporting("reply.nothing")), proposing(generatedFixtureBlueprint())
 		delete(first.Blueprint.Inputs, "clarifications")
 		delete(second.Blueprint.Inputs, "clarifications")
 		o, store, _ := operatorFixture(t, drafting(t, &received, first, second))
 		result, _, _ := runReceipt(t, o, store)
-		want := map[string]any{"stage": "execution", "code": "invalid_binding", "message": "binding path missing from result: nothing", "step": "summarize"}
+		want := map[string]any{"stage": "execution", "code": "invalid_binding", "message": "binding is not an object from result: reply.nothing", "step": "summarize"}
 		if result.Outcome != "answered" || len(received) != 2 || !reflect.DeepEqual(received[1], want) {
 			t.Fatalf("result=%+v received=%v", result, received)
 		}
@@ -206,7 +209,7 @@ func TestFailedFirstRunWithdrawsNewProcess(t *testing.T) {
 		silent   bool
 		code     string
 	}{
-		{"missing binding", exporting("nothing"), nil, false, "invalid_binding"},
+		{"binding through a non-object", exporting("reply.nothing"), nil, false, "invalid_binding"},
 		{"model without an answer", generatedFixtureBlueprint(), nil, true, "no_answer"},
 		{"own visit bound", codingBlueprint(looping), []string{looping}, false, "visit_limit"},
 	} {
@@ -438,7 +441,7 @@ func TestFailedWithdrawalEndsTask(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			received := []map[string]any{}
-			o, store, _ := groundingFixture(t, drafting(t, &received, proposing(exporting("nothing")), proposing(generatedFixtureBlueprint())))
+			o, store, _ := groundingFixture(t, drafting(t, &received, proposing(exporting("reply.nothing")), proposing(generatedFixtureBlueprint())))
 			o.Store = test.wrap(store)
 			event := groundedTask(t, o)
 			receipt, _ := storedReceiptOf(t, store, event.RunID)
@@ -634,7 +637,7 @@ func TestUngroundedFailedRunStillWithdraws(t *testing.T) {
 func TestUngroundedUnrecordedRejectionDoesNotEndTask(t *testing.T) {
 	t.Parallel()
 	received := []map[string]any{}
-	first, second := proposing(exporting("nothing")), proposing(generatedFixtureBlueprint())
+	first, second := proposing(exporting("reply.nothing")), proposing(generatedFixtureBlueprint())
 	delete(first.Blueprint.Inputs, "clarifications")
 	delete(second.Blueprint.Inputs, "clarifications")
 	o, store, _ := operatorFixture(t, drafting(t, &received, first, second))

@@ -515,6 +515,13 @@ func selectedValue(call *selectedCall) map[string]any {
 	return map[string]any{"kind": "tool", "toolId": call.ToolID, "args": call.Arguments}
 }
 
+func judgementFields(step Step) []string {
+	if len(step.Tools) == 0 {
+		return []string{"kind", "reply"}
+	}
+	return []string{"kind", "reply", "toolId", "args", "capability"}
+}
+
 func decision(s *Snapshot, step Step, id int64, result completion.Result) (any, *selectedCall, error) {
 	if step.MaxOutputTokens != nil && result.FinishReason == "length" {
 		return nil, nil, failure("output_limit", fmt.Sprintf("model call was cut off at the output limit of %d tokens (reasoning %d bytes)", *step.MaxOutputTokens, len(result.Reasoning)))
