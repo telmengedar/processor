@@ -22,12 +22,16 @@ type outboundSender struct {
 }
 
 func newOutboundSender(url, token string) *outboundSender {
+	return &outboundSender{url: url, token: token, client: newOutboundClient()}
+}
+
+func newOutboundClient() *http.Client {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
-	return &outboundSender{url: url, token: token, client: &http.Client{
+	return &http.Client{
 		Transport:     &http.Transport{DisableKeepAlives: true, Protocols: protocols},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	}
 }
 
 func (s *outboundSender) send(ctx context.Context, operationKey string, record []byte) (string, bool) {

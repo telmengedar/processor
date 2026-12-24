@@ -146,6 +146,7 @@ type Operator struct {
 	sender              *outboundSender
 	realSender          *outboundSender
 	approverDigest      [32]byte
+	channel             approver
 }
 
 func DecodeOperatorJSON(body []byte, value any) error { return decode(string(body), value) }

@@ -28,6 +28,17 @@ func TestOperatorConfigIsOptionalAndRejectsPartialOrAmbiguousBindings(t *testing
 	}
 }
 
+func TestLoadOutboundCredentials_BridgeVariableSet_ReadsTheTeamsCredential(t *testing.T) {
+	t.Setenv("PROCESSOR_OUTBOUND_TEAMS_TOKEN", "fixture-bridge")
+	if got := LoadOutboundCredentials().Teams; got != "fixture-bridge" {
+		t.Fatal("credential not read", got)
+	}
+	os.Unsetenv("PROCESSOR_OUTBOUND_TEAMS_TOKEN")
+	if got := LoadOutboundCredentials().Teams; got != "" {
+		t.Fatal("absent credential invented", got)
+	}
+}
+
 func TestLoadOutboundCredentials_EachVariable_ReadsItsOwnCredential(t *testing.T) {
 	t.Setenv("PROCESSOR_OUTBOUND_TEST_TOKEN", "fixture-test")
 	t.Setenv("PROCESSOR_OUTBOUND_REAL_TOKEN", "fixture-real")

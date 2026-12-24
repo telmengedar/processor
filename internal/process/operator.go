@@ -109,14 +109,16 @@ func (o *Operator) admitOutbound(tools int, token string, credentials OutboundCr
 	section := o.Profile.Outbound
 	configured := section != nil
 	live := configured && section.Real != nil
-	if tools > 1 || (tools == 1) != configured || (credentials.Test != "") != configured || (credentials.Real != "") != live || (credentials.Approver != "") != live {
+	teams := configured && section.Teams != nil
+	ownCredential := live && !teams
+	if tools > 1 || (tools == 1) != configured || (credentials.Test != "") != configured || (credentials.Real != "") != live || (credentials.Teams != "") != teams || (credentials.Approver != "") != ownCredential || teams && !live {
 		return failure("invalid_operator_config", "outbound section, credentials and catalogue tool must be configured together, once")
 	}
 	if !configured {
 		return nil
 	}
 	seen := map[string]bool{token: true}
-	for _, secret := range []string{credentials.Test, credentials.Real, credentials.Approver} {
+	for _, secret := range []string{credentials.Test, credentials.Real, credentials.Approver, credentials.Teams} {
 		if secret == "" {
 			continue
 		}
@@ -128,10 +130,18 @@ func (o *Operator) admitOutbound(tools int, token string, credentials OutboundCr
 	if !admissibleTarget(section.Test.URL, section.Test.Isolation) || live && (!admissibleTarget(section.Real.URL, section.Real.Purpose) || canonicalAddress(section.Real.URL) == canonicalAddress(section.Test.URL)) {
 		return failure("invalid_operator_config", "outbound target is not admitted")
 	}
+	if teams && !admissibleBridge(*section.Teams, o.Profile.Realm) {
+		return failure("invalid_operator_config", "approval bridge is not admitted")
+	}
 	o.sender = newOutboundSender(section.Test.URL, credentials.Test)
 	if live {
 		o.realSender = newOutboundSender(section.Real.URL, credentials.Real)
+	}
+	if ownCredential {
 		o.approverDigest = sha256.Sum256([]byte(credentials.Approver))
+	}
+	if teams {
+		o.channel = newTeamsApprover(*section.Teams, o.Profile.Realm, credentials.Teams)
 	}
 	return nil
 }

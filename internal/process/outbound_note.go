@@ -22,6 +22,7 @@ type outboundNote struct {
 	Test         OutboundTestReceipt `json:"testReceipt"`
 	ApprovalID   string              `json:"approvalId"`
 	DecidedAt    time.Time           `json:"decidedAt"`
+	Evidence     json.RawMessage     `json:"channelEvidence,omitempty"`
 }
 
 func outboundNoteName(address string, record []byte) string {
