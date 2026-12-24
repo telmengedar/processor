@@ -75,6 +75,9 @@ func operatorBlueprint(thinking completion.Thinking, caller bool, grounding ...b
 		if grounded && (key == "query" || key == "assess") {
 			step.NoAnswerRetry = &RetryPolicy{Attempts: 1, Temperature: new(0.2)}
 		}
+		if grounded && key == "assess" {
+			step.FrequencyPenalty = new(0.3)
+		}
 		node(key, "process-step", step)
 		node(key+"_prompt", "process-prompt-template", "Placeholder instruction for "+key+"_prompt.")
 		ref(key+"_prompt", key, "prompt")

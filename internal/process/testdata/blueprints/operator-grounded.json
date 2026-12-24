@@ -992,6 +992,7 @@
         },
         "version": 2,
         "thinking": "medium",
+        "frequencyPenalty": 0.3,
         "key": "assess",
         "kind": "judgement",
         "input": {
