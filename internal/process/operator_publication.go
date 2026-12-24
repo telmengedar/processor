@@ -75,6 +75,18 @@ func schemaNarrows(candidate, allowed Schema) bool {
 	return true
 }
 
+func acceptsSelection(dispatcher Schema) bool {
+	selection, declared := dispatcher.Properties["selection"]
+	if !declared {
+		return dispatcher.AdditionalProperties
+	}
+	if args, ok := selection.Properties["args"]; ok {
+		selection.Properties = maps.Clone(selection.Properties)
+		selection.Properties["args"] = Schema{Type: args.Type, AdditionalProperties: true}
+	}
+	return selection.validate(selectedValue(&selectedCall{Arguments: map[string]any{}})) == nil
+}
+
 func (o *Operator) admit(ctx context.Context, b Blueprint) (Blueprint, []string, error) {
 	body, err := json.Marshal(b)
 	if err != nil || len(body) > 16<<10 || b.Version != 2 || len(b.Nodes) > 16 || len(b.Edges) > 32 {
@@ -160,6 +172,9 @@ func (o *Operator) admit(ctx context.Context, b Blueprint) (Blueprint, []string,
 				}
 				if !allowed {
 					return b, nil, failure("missing_capability", "tool is not in the inbound catalogue")
+				}
+				if tool.Builtin == "execute_selected_tool" && !acceptsSelection(tool.Schema) {
+					return b, nil, failure("invalid_proposal", "dispatcher selection schema must accept kind, toolId and args")
 				}
 			}
 			if !slices.Contains(tools, identity) {

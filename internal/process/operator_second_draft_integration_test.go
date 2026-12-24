@@ -104,6 +104,7 @@ func TestSecondDraftReceivesFailureReason(t *testing.T) {
 	}{
 		{"draft with an unreachable step", proposing(enteringAtReturn()), "publication", "invalid_definition", "unreachable member step: the entry step does not lead to it: done", "summarize", ""},
 		{"draft refused at a step by admission", proposing(summarizing(func(step map[string]any) { step["model"] = "other" })), "publication", "invalid_proposal", "generated model override forbidden", "summarize", ""},
+		{"draft with a dispatcher that accepts no selection", proposing(dispatchingBlueprint(dispatcherSchema(Schema{Type: "object"}))), "publication", "invalid_proposal", "dispatcher selection schema must accept kind, toolId and args", "", ""},
 		{"draft with a thinking override", proposing(summarizing(func(step map[string]any) { step["thinking"] = "high" })), "publication", "invalid_proposal", "generated thinking override forbidden", "summarize", ""},
 		{"draft with an unknown step field", proposing(summarizing(func(step map[string]any) { step["unknown"] = 1 })), "publication", "invalid_proposal", "invalid generated step", "summarize", ""},
 		{"draft with an invalid input binding", proposing(binding("input")), "publication", "invalid_proposal", "", "summarize", ""},
