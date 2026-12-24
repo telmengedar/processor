@@ -114,6 +114,17 @@ func (s *operatorFixtureStore) TaskRecords(_ context.Context, kind string, root,
 	return rows, nil
 }
 
+func (s *operatorFixtureStore) NamedRecords(_ context.Context, kind, name string, root int64, status string) ([]RegistryNode, error) {
+	rows := []RegistryNode{}
+	for id, n := range s.owners {
+		if n.Type == kind && n.Name == name && n.RootNodeID == root && n.Status == status && len(rows) < 2 {
+			n.Anchor = s.nodes[id]
+			rows = append(rows, n)
+		}
+	}
+	return rows, nil
+}
+
 func (s *operatorFixtureStore) ToolRegistrations(_ context.Context, root int64) ([]RegistryNode, error) {
 	if s.fail == "registrations" {
 		return nil, fmt.Errorf("fixture registry failure")

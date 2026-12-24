@@ -40,6 +40,8 @@ type taskContinuations interface {
 	Get(string) (process.TaskEvent, error)
 	Input(context.Context, string, process.CallerAnswer) (process.TaskEvent, error)
 	Cancel(string) (process.TaskEvent, error)
+	Approval(string) (process.ApprovalRequest, error)
+	Decide(string, process.ApprovalDecision) error
 }
 
 func handleTaskRunsWithController(operator *process.Operator, controller taskContinuations) http.HandlerFunc {
@@ -76,33 +78,35 @@ func handleTaskRunsWithController(operator *process.Operator, controller taskCon
 	}
 }
 
+func writeContinuationError(w http.ResponseWriter, err error) {
+	code := "process_cancelled"
+	if typed, ok := err.(*process.Error); ok {
+		code = typed.Code
+	}
+	status := 422
+	switch code {
+	case "invalid_request":
+		status = 400
+	case "task_busy", "input_consumed", "approval_unavailable":
+		status = 409
+	case "continuation_unavailable":
+		status = 404
+	case "task_expired", "approval_expired":
+		status = 410
+	}
+	writeTaskError(w, status, code, "task operation could not complete")
+}
+
 func writeTaskEvent(w http.ResponseWriter, r *http.Request, event process.TaskEvent, err error) {
 	if r.Context().Err() != nil {
 		return
 	}
 	if err != nil {
-		var code string
-		if typed, ok := err.(*process.Error); ok {
-			code = typed.Code
-		} else {
-			code = "process_cancelled"
-		}
-		status := 422
-		switch code {
-		case "invalid_request":
-			status = 400
-		case "task_busy", "input_consumed":
-			status = 409
-		case "continuation_unavailable":
-			status = 404
-		case "task_expired":
-			status = 410
-		}
-		writeTaskError(w, status, code, "task operation could not complete")
+		writeContinuationError(w, err)
 		return
 	}
 	status := 200
-	if event.Outcome == "running" || event.Outcome == "awaiting_input" {
+	if event.Outcome == "running" || event.Outcome == "awaiting_input" || event.Outcome == "awaiting_approval" {
 		status = 202
 	} else if event.Error != nil {
 		status = 422
@@ -156,6 +160,52 @@ func handleTaskCancel(o *process.Operator, c taskContinuations) http.HandlerFunc
 		}
 		event, err := c.Cancel(r.PathValue("taskId"))
 		writeTaskEvent(w, r, event, err)
+	}
+}
+func approvalController(w http.ResponseWriter, r *http.Request, o *process.Operator, c taskContinuations) bool {
+	if o == nil {
+		writeTaskError(w, http.StatusServiceUnavailable, "operator_unavailable", "task operator is not configured")
+		return false
+	}
+	if !o.ApproverAuthorized(r.Header.Get("Authorization")) {
+		writeTaskError(w, http.StatusUnauthorized, "unauthorized", "approver credential required")
+		return false
+	}
+	if c == nil {
+		writeTaskError(w, 404, "continuation_unavailable", "logical task unavailable")
+		return false
+	}
+	return true
+}
+func handleTaskApproval(o *process.Operator, c taskContinuations) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !approvalController(w, r, o, c) {
+			return
+		}
+		request, err := c.Approval(r.PathValue("taskId"))
+		if err != nil {
+			writeContinuationError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", jsonContentType)
+		_ = json.NewEncoder(w).Encode(request)
+	}
+}
+func handleTaskDecision(o *process.Operator, c taskContinuations) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !approvalController(w, r, o, c) {
+			return
+		}
+		var decision process.ApprovalDecision
+		if !taskDecode(w, r, &decision, 2048) {
+			return
+		}
+		if err := c.Decide(r.PathValue("taskId"), decision); err != nil {
+			writeContinuationError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", jsonContentType)
+		_ = json.NewEncoder(w).Encode(decision)
 	}
 }
 func handleTaskFeedback(operator *process.Operator) http.HandlerFunc {

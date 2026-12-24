@@ -22,8 +22,10 @@ func LoadOperator() (process.OperatorProfile, string, bool, error) {
 	return profile, token, true, nil
 }
 
-// LoadOutboundToken reads the outbound test receiver's credential; empty when none is set.
-func LoadOutboundToken() string {
-	token, _ := lookupEnv("PROCESSOR_OUTBOUND_TEST_TOKEN")
-	return token
+// LoadOutboundCredentials reads the outbound credentials; each is empty when none is set.
+func LoadOutboundCredentials() process.OutboundCredentials {
+	test, _ := lookupEnv("PROCESSOR_OUTBOUND_TEST_TOKEN")
+	live, _ := lookupEnv("PROCESSOR_OUTBOUND_REAL_TOKEN")
+	approver, _ := lookupEnv("PROCESSOR_OUTBOUND_APPROVER_TOKEN")
+	return process.OutboundCredentials{Test: test, Real: live, Approver: approver}
 }

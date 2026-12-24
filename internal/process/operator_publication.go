@@ -335,6 +335,9 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 	if len(args) != 2 || args["action"] != "publish" {
 		return nil, failure("tool_input", "invalid publication envelope")
 	}
+	if err := s.refuseAfterOutbound(); err != nil {
+		return nil, err
+	}
 	s.attempt = taskFailure{Stage: "publication"}
 	raw, err := json.Marshal(args["proposal"])
 	if err != nil || len(raw) > 18<<10 {

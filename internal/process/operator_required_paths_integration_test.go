@@ -182,7 +182,7 @@ func TestR2PinnedReleaseAndOrdinaryProcessCompatibility(t *testing.T) {
 		}
 	}
 	profile.SourceRelease = ArtifactOrigin{Authority: "divoid-shared-online", ID: 39135, SHA256: Hash(string(manifest))}
-	o, err = NewOperator(context.Background(), o.Engine, store, profile, "fixture-credential", "")
+	o, err = NewOperator(context.Background(), o.Engine, store, profile, "fixture-credential", OutboundCredentials{})
 	if err != nil {
 		t.Fatal("exact R2 profile failed", err)
 	}
@@ -244,7 +244,7 @@ func TestRequiredPathContractVersionAndNamespace(t *testing.T) {
 	store.nodes[manifest.ID] = manifest
 	o.Profile.LocalManifest.SHA256 = Hash(manifest.Content)
 	o.Profile.SourceRelease.SHA256 = Hash(manifest.Content)
-	if _, err := NewOperator(context.Background(), o.Engine, store, o.Profile, "fixture-credential", ""); err == nil {
+	if _, err := NewOperator(context.Background(), o.Engine, store, o.Profile, "fixture-credential", OutboundCredentials{}); err == nil {
 		t.Fatal("contract1 profile was silently reinterpreted")
 	}
 }

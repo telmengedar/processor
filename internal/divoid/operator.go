@@ -110,6 +110,16 @@ func (c *Client) TaskRecords(ctx context.Context, kind string, root, target int6
 	if len(names) == 1 {
 		q.Set("name", names[0])
 	}
+	return c.controlRows(ctx, q, count)
+}
+
+// NamedRecords returns at most two records of exactly this type, name, root and status.
+func (c *Client) NamedRecords(ctx context.Context, kind, name string, root int64, status string) ([]process.RegistryNode, error) {
+	q := url.Values{"type": {kind}, "name": {name}, "rootNodeId": {strconv.FormatInt(root, 10)}, "status": {status}, "count": {"2"}, "fields": {operatorFields}}
+	return c.controlRows(ctx, q, 2)
+}
+
+func (c *Client) controlRows(ctx context.Context, q url.Values, count int) ([]process.RegistryNode, error) {
 	var page struct {
 		Result   json.RawMessage `json:"result"`
 		Continue *int            `json:"continue"`

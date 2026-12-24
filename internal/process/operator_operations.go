@@ -155,7 +155,18 @@ func (o *Operator) capability(n RegistryNode) (Capability, error) {
 	return cap, nil
 }
 
+func (s *taskScope) refuseAfterOutbound() error {
+	if s.outbound == nil {
+		return nil
+	}
+	s.controlError = failure("outbound_used", "this task already used its one outbound attempt")
+	return s.controlError
+}
+
 func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) {
+	if err := s.refuseAfterOutbound(); err != nil {
+		return nil, err
+	}
 	if s.depth != 0 {
 		return nil, failure("task_budget", "child depth exceeded")
 	}
@@ -267,11 +278,14 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 	}
 	if child.scope.outbound != nil {
 		s.current, s.generated = cap, published
-		s.outbound, s.controlError = child.scope.outbound, child.scope.controlError
-		if s.outbound.State == outboundTestPassed {
-			s.attempt = taskFailure{}
+		s.outbound, s.repair = child.scope.outbound, child.scope.repair
+		if s.outbound.State != outboundSent {
+			s.controlError = child.scope.controlError
+			if s.controlError.Code == "needs_authority" {
+				s.attempt = taskFailure{}
+			}
+			return nil, s.controlError
 		}
-		return nil, s.controlError
 	}
 	if !generator && o.grounded && s.grounding != nil && s.grounding.err != nil {
 		s.attempt.Step = s.grounding.step

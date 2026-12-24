@@ -89,7 +89,7 @@ func operatorFixture(t *testing.T, override func(completion.Request) (completion
 		return completion.Result{}, fmt.Errorf("unexpected tool %s", r.Tools[0].Name)
 	})
 	engine := &Engine{Graph: store, Model: model, Python: sandboxPython(t)}
-	operator, err := NewOperator(context.Background(), engine, store, profile, "fixture-credential", "")
+	operator, err := NewOperator(context.Background(), engine, store, profile, "fixture-credential", OutboundCredentials{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -41,7 +41,7 @@ func TestOutboundRecordStopsTheAuthoredOperator(t *testing.T) {
 				profile.Catalogue = []Tool{outboundTestTool()}
 				profile.Outbound = &OutboundProfile{Test: OutboundTarget{URL: receiver.URL, Isolation: "throwaway fixture sink"}}
 				releaseHandbook(t, store, &profile, 3, mode.assessment)
-				operator, err := NewOperator(context.Background(), base.Engine, store, profile, "fixture-credential", "receiver-credential")
+				operator, err := NewOperator(context.Background(), base.Engine, store, profile, "fixture-credential", OutboundCredentials{Test: "receiver-credential"})
 				if err != nil {
 					t.Fatal(err)
 				}

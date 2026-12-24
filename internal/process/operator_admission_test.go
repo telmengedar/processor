@@ -79,7 +79,7 @@ func groundedAdmission(t *testing.T, operator, generator Blueprint, change func(
 	if change != nil {
 		change(&p, store)
 	}
-	_, err := NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", "")
+	_, err := NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", OutboundCredentials{})
 	return err
 }
 
