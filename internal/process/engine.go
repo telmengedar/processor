@@ -41,7 +41,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 		e.scope.snapshot = s
 	}
 	for _, tool := range s.Tools {
-		if tool.Builtin == "ask" && e.caller == nil {
+		if (tool.Builtin == "ask" || tool.Builtin == "outbound_record") && e.caller == nil {
 			response.Error = failure("caller_unavailable", "this invocation has no caller port")
 			return response
 		}

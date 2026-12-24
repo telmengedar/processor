@@ -105,7 +105,7 @@ func pinToolGenerator(t *testing.T, o *Operator, store *operatorFixtureStore, b 
 	}
 	profile := o.Profile
 	profile.ToolGenerator = Member{ID: publication.ProcessID, SHA256: Hash(store.nodes[publication.ProcessID].Content)}
-	return NewOperator(context.Background(), o.Engine, o.Store, profile, "fixture-credential")
+	return NewOperator(context.Background(), o.Engine, o.Store, profile, "fixture-credential", "")
 }
 
 func toolFixture(t *testing.T, override func(completion.Request) (completion.Result, bool)) (*Operator, *operatorFixtureStore) {

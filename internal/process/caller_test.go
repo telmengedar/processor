@@ -88,34 +88,11 @@ func callerFixture(t *testing.T, override func(completion.Request) (completion.R
 			p.Generator = pin
 		}
 	}
-	o, err := NewOperator(context.Background(), o.Engine, store, p, "fixture-credential")
+	o, err := NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return o, store, calls
-}
-
-func finishCallerTask(t *testing.T, c *TaskController, id string) {
-	t.Helper()
-	deadline := time.After(2 * time.Second)
-	for {
-		task, err := c.lookup(id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		task.mu.Lock()
-		done := task.done
-		changed := task.changed
-		task.mu.Unlock()
-		if done {
-			return
-		}
-		select {
-		case <-changed:
-		case <-deadline:
-			t.Fatal("worker did not terminate")
-		}
-	}
 }
 
 func TestAskResumesSameNativeDispatch(t *testing.T) {
@@ -470,7 +447,7 @@ func TestAskActualR3ReleaseExampleAndRenderedContext(t *testing.T) {
 		}
 	}
 	p.SourceRelease = ArtifactOrigin{Authority: "divoid-shared-online", ID: 39289, SHA256: Hash(string(manifest))}
-	o, err = NewOperator(context.Background(), o.Engine, store, p, "fixture-credential")
+	o, err = NewOperator(context.Background(), o.Engine, store, p, "fixture-credential", "")
 	if err != nil {
 		t.Fatal(err)
 	}

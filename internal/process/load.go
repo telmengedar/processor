@@ -234,6 +234,10 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 				if d.Version != 2 || hashJSON(tool.Schema) != hashJSON(AskTool().Schema) {
 					return nil, refuse("ask requires the v2 closed question schema", "")
 				}
+			case "outbound_record":
+				if d.Version != 2 {
+					return nil, refuse("outbound record requires v2", "")
+				}
 			case "recall_bounded":
 				if d.Version != 2 {
 					return nil, refuse("bounded recall requires v2", "")

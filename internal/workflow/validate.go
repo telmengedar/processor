@@ -223,7 +223,11 @@ func warnings(b process.Blueprint, catalogue Catalogue) []Finding {
 				found = append(found, Finding{Symbol: node.Symbol, Code: "operator_only", Message: builtin.Name + " grants nothing outside the operator scope"})
 			}
 			if builtin.Effectful {
-				found = append(found, Finding{Symbol: node.Symbol, Code: "effectful", Message: builtin.Name + " writes to the graph when the process runs" + memoryTarget(tool, moved, b.Nodes)})
+				effect := " writes to the graph when the process runs" + memoryTarget(tool, moved, b.Nodes)
+				if builtin.Name == "outbound_record" {
+					effect = " sends a record to an outside receiver when the process runs"
+				}
+				found = append(found, Finding{Symbol: node.Symbol, Code: "effectful", Message: builtin.Name + effect})
 			}
 		case "process-step":
 			if step, ok := process.DraftStep(node.Body); ok {

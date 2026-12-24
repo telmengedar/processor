@@ -1000,7 +1000,9 @@ test("no closed select shows a cut sentence: the kind, the builtin and the way a
   assert.deepEqual(findAll(byId(env.view, "row-0-mode"), (n) => n.tag === "option").map(text), ["Default", "Condition"]);
   assert.match(text(env.view), /Taken when the step's output matches the condition\./);
   const tool = await open({}, "read");
-  assert.ok(findAll(byId(tool.view, "nf-builtin"), (n) => n.tag === "option").every((n) => text(n).length < 40), "no builtin option carries its sentence");
+  const options = findAll(byId(tool.view, "nf-builtin"), (n) => n.tag === "option").map(text);
+  assert.ok(options.length > 1);
+  assert.ok(options.every((option) => catalogue.builtinTools.every((builtin) => !option.includes(builtin.description))), "no builtin option carries its sentence");
 });
 
 test("a context item's restore refuses a key another item took, keeps one item per key and leaves focus on the item that holds the key", async () => {

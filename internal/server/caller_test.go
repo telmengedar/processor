@@ -120,7 +120,7 @@ func callerHTTPFixture(t *testing.T) *process.Operator {
 	_ = s.SetProcessContent(context.Background(), id, string(body))
 	p.LocalManifest = process.Member{ID: id, SHA256: process.Hash(string(body))}
 	p.SourceRelease = process.ArtifactOrigin{Authority: "fixture", ID: 1, SHA256: p.LocalManifest.SHA256}
-	o, err := process.NewOperator(context.Background(), &process.Engine{Graph: s, Model: callerHTTPModel{}}, s, p, "fixture-caller")
+	o, err := process.NewOperator(context.Background(), &process.Engine{Graph: s, Model: callerHTTPModel{}}, s, p, "fixture-caller", "")
 	if err != nil {
 		t.Fatal(err)
 	}

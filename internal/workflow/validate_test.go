@@ -232,7 +232,10 @@ func TestWarningsFollowTheCatalogueFlagsAndNeverBlock(t *testing.T) {
 			if tool.Name == "graphApply" {
 				expected = "under root with declared node types"
 			}
-			if !strings.Contains(effectful.Message, expected) {
+			if tool.Name == "outbound_record" {
+				expected = "sends a record to an outside receiver"
+			}
+			if !strings.Contains(effectful.Message, expected) || tool.Name == "outbound_record" && strings.Contains(effectful.Message, "graph") {
 				t.Errorf("%s: the effectful warning does not name the memory target: %q", tool.Name, effectful.Message)
 			}
 		}

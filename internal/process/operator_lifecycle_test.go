@@ -125,7 +125,7 @@ func publishLifecycle(t *testing.T, o *Operator) (Capability, map[string]any, er
 }
 func restartOperator(t *testing.T, o *Operator) *Operator {
 	t.Helper()
-	fresh, err := NewOperator(context.Background(), o.Engine, o.Store, o.Profile, "fixture-credential")
+	fresh, err := NewOperator(context.Background(), o.Engine, o.Store, o.Profile, "fixture-credential", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -43,6 +43,7 @@ type OperatorProfile struct {
 	Generator         Member              `json:"generator"`
 	ToolGenerator     Member              `json:"toolGenerator,omitzero"`
 	Catalogue         []Tool              `json:"catalogue"`
+	Outbound          *OutboundProfile    `json:"outbound,omitempty"`
 	Snippets          []Member            `json:"snippets"`
 	Documentation     []HandbookBinding   `json:"documentation"`
 	Model             string              `json:"model"`
@@ -102,6 +103,7 @@ type TaskResponse struct {
 	ElapsedMS   int64               `json:"elapsedMs"`
 	Feedback    string              `json:"feedback,omitempty"`
 	Error       *Error              `json:"error,omitempty"`
+	Outbound    *OutboundState      `json:"outbound,omitempty"`
 	Model       string              `json:"model"`
 	Thinking    completion.Thinking `json:"thinking"`
 }
@@ -128,6 +130,7 @@ type taskReceipt struct {
 	ElapsedMS      int64            `json:"elapsedMs"`
 	Failures       []taskFailure    `json:"failures,omitempty"`
 	CodeTools      []taskCodeTool   `json:"codeTools,omitempty"`
+	Outbound       *OutboundState   `json:"outbound,omitempty"`
 }
 
 type Operator struct {
@@ -139,6 +142,7 @@ type Operator struct {
 	Profile             OperatorProfile
 	gate                chan struct{}
 	tokenDigest         [32]byte
+	sender              *outboundSender
 }
 
 func DecodeOperatorJSON(body []byte, value any) error { return decode(string(body), value) }

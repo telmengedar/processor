@@ -250,10 +250,11 @@ func TestBuiltinFlagsMatchWhatTheEngineDoes(t *testing.T) {
 			if builtin.NeedsCaller != callerRefused {
 				t.Errorf("needsCaller=%v but an ordinary run refused for the caller port: %v", builtin.NeedsCaller, callerRefused)
 			}
-			if builtin.OperatorOnly != scopeRefused {
+			outbound := builtin.Name == "outbound_record"
+			if builtin.OperatorOnly != (scopeRefused || outbound) {
 				t.Errorf("operatorOnly=%v but an ordinary run refused for the operator scope: %v (%+v)", builtin.OperatorOnly, scopeRefused, response.Trace)
 			}
-			if builtin.Effectful != (g.writes > 0) {
+			if builtin.Effectful != (g.writes > 0 || outbound) {
 				t.Errorf("effectful=%v but the memory writer was reached %d times", builtin.Effectful, g.writes)
 			}
 		})

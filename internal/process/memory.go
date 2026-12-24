@@ -90,6 +90,9 @@ func (e *Engine) toolV2(ctx context.Context, tool Tool, args map[string]any, r *
 		}
 		return map[string]any{"ok": true, "value": map[string]any{"answer": answer}}
 	}
+	if tool.Builtin == "outbound_record" {
+		return e.outboundRecord(ctx, args)
+	}
 	if tool.Builtin == "find_process" || tool.Builtin == "publish_process" || tool.Builtin == "call_process" {
 		return e.operatorTool(ctx, tool, args, r.step)
 	}

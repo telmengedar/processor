@@ -25,3 +25,14 @@ func TestOperatorConfigIsOptionalAndRejectsPartialOrAmbiguousBindings(t *testing
 		}
 	}
 }
+
+func TestLoadOutboundTokenReadsOnlyTheConfiguredCredential(t *testing.T) {
+	t.Setenv("PROCESSOR_OUTBOUND_TEST_TOKEN", "fixture-receiver")
+	if got := LoadOutboundToken(); got != "fixture-receiver" {
+		t.Fatal("credential not read", got)
+	}
+	os.Unsetenv("PROCESSOR_OUTBOUND_TEST_TOKEN")
+	if got := LoadOutboundToken(); got != "" {
+		t.Fatal("absent credential invented", got)
+	}
+}

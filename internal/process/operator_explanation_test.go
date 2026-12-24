@@ -90,7 +90,7 @@ func TestGroundingExplanationNamesNeededInputWithoutTheModelQuestion(t *testing.
 	}
 	profile := o.Profile
 	profile.Operator = Member{ID: publication.ProcessID, SHA256: Hash(store.nodes[publication.ProcessID].Content)}
-	finishing, err := NewOperator(context.Background(), o.Engine, store, profile, "fixture-credential")
+	finishing, err := NewOperator(context.Background(), o.Engine, store, profile, "fixture-credential", "")
 	if err != nil {
 		t.Fatal(err)
 	}
