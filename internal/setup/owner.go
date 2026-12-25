@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const divoidHost = "Backend.Host.dll"
+
 func newDiVoidKey() string {
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 	b := make([]byte, 37)
@@ -48,7 +50,7 @@ func (w *receiptOutput) Write(p []byte) (int, error) {
 func ensureOwnerPrincipal(ctx context.Context, input BootstrapInput) (BootstrapReceipt, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "dotnet", "Backend.dll", "ensure-key", "--name", "processor-"+input.Instance, "--permissions", "read,write", "--key-file", filepath.Join(input.Directory, "divoid-key"))
+	cmd := exec.CommandContext(ctx, "dotnet", divoidHost, "ensure-key", "--name", "processor-"+input.Instance, "--permissions", "read,write", "--key-file", filepath.Join(input.Directory, "divoid-key"))
 	cmd.Env = input.Environment
 	var output receiptOutput
 	cmd.Stdout = &output
