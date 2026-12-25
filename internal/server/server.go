@@ -42,7 +42,7 @@ func ServeExposed(ctx context.Context, ln net.Listener, handler http.Handler, lo
 }
 
 func listenAndDrain(ctx context.Context, ln net.Listener, handler http.Handler, logger *slog.Logger, grace time.Duration, handleOptions bool) error {
-	grace = graceOrDefault(grace)
+	grace = GraceOrDefault(grace)
 	srv, cancelRuns := newServer(handler)
 	defer cancelRuns(nil)
 	srv.DisableGeneralOptionsHandler = handleOptions
@@ -52,7 +52,8 @@ func listenAndDrain(ctx context.Context, ln net.Listener, handler http.Handler, 
 	return serve(ctx, ln, srv, logger, grace, cancelRuns)
 }
 
-func graceOrDefault(grace time.Duration) time.Duration {
+// GraceOrDefault is the drain grace in force for a configured one, where zero means the default.
+func GraceOrDefault(grace time.Duration) time.Duration {
 	if grace == 0 {
 		return shutdownGrace
 	}

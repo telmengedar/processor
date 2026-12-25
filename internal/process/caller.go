@@ -126,6 +126,32 @@ func (c *TaskController) Start(ctx context.Context, request TaskRequest) (TaskEv
 	return task.wait(ctx)
 }
 
+// Wait blocks until no task is running, its receipt write included, or until ctx ends.
+func (c *TaskController) Wait(ctx context.Context) error {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	task := c.task
+	c.mu.Unlock()
+	if task == nil {
+		return nil
+	}
+	for {
+		task.mu.Lock()
+		done, changed := task.done, task.changed
+		task.mu.Unlock()
+		if done {
+			return nil
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 func (c *TaskController) lookup(id string) (*callerTask, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

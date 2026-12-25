@@ -224,7 +224,8 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 	if options != nil {
 		workflowRoutes = workflowapi.WithTrustedAuth(workflowRoutes, setup.Accepted)
 	}
-	main, lan := wireEndpoints(ln, lanAddr, lanEnabled, workflowRoutes, server.NewHandlerWithRuns(ctx, turn, runs, engine), logger)
+	legacy := server.NewHandlerWithRuns(ctx, turn, runs, engine)
+	main, lan := wireEndpoints(ln, lanAddr, lanEnabled, workflowRoutes, legacy, logger)
 	if options != nil {
 		main.handler = options.Auth.Wrap(main.handler)
 		if lan != nil {
@@ -235,7 +236,11 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 	if runsListener != nil {
 		runEntry = &endpoint{runsListener, workflowapi.NewRunEntry(workflowToken, runs, engine)}
 	}
-	if serveErr := serveAndDrain(ctx, main, lan, runs, logger, limits.ShutdownGrace, runEntry); serveErr != nil {
+	taskDrained := drainTask(ctx, legacy.AwaitTask, logger, limits.ShutdownGrace)
+	serveErr := serveAndDrain(ctx, main, lan, runs, logger, limits.ShutdownGrace, runEntry)
+	stop()
+	<-taskDrained
+	if serveErr != nil {
 		logger.Error("serve", "error", serveErr)
 		return 1
 	}
@@ -326,6 +331,20 @@ func serveAndDrain(ctx context.Context, main endpoint, lan *endpoint, runs *work
 		cancel()
 	}
 	return err
+}
+
+func drainTask(ctx context.Context, awaitTask func(context.Context) error, logger *slog.Logger, grace time.Duration) <-chan struct{} {
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		<-ctx.Done()
+		bounded, cancel := context.WithTimeout(context.Background(), server.GraceOrDefault(grace))
+		defer cancel()
+		if err := awaitTask(bounded); err != nil {
+			logger.Warn("shutdown grace expired before the running task stored its receipt", "error", err)
+		}
+	}()
+	return drained
 }
 
 func buildLabel() string {
