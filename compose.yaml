@@ -69,7 +69,7 @@ services:
 
   divoid:
     build:
-      context: ${PROCESSOR_DIVOID_SOURCE-https://github.com/telmengedar/DiVoid.git#465c9d4d8cc85351f965f300060ea42b3b7f4699}
+      context: ${PROCESSOR_DIVOID_SOURCE-https://github.com/telmengedar/DiVoid.git#4a18b65b96f834a1031d2ae875493bd8b589c1a9}
     user: "0:0"
     entrypoint: [/processor-runtime/processor]
     command: [setup, divoid]

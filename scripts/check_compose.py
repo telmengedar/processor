@@ -69,7 +69,7 @@ def minimum_grace():
 def main():
     services = config()
     app = services["processor"]
-    owner_source = "https://github.com/telmengedar/DiVoid.git#465c9d4d8cc85351f965f300060ea42b3b7f4699"
+    owner_source = "https://github.com/telmengedar/DiVoid.git#4a18b65b96f834a1031d2ae875493bd8b589c1a9"
     assert services["divoid"]["build"]["context"] == owner_source, "Unqualified default DiVoid source"
     assert services["divoid"]["entrypoint"] == ["/processor-runtime/processor"]
     assert services["divoid"]["command"] == ["setup", "divoid"]

@@ -12,5 +12,5 @@ func execDiVoid(environment []string) error {
 	if e != nil {
 		return ErrState
 	}
-	return syscall.Exec(path, []string{"dotnet", "Backend.dll"}, environment)
+	return syscall.Exec(path, []string{"dotnet", divoidHost}, environment)
 }
