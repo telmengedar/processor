@@ -19,6 +19,8 @@ func TestConfigurationErrorsFailBeforeTheServiceTakesItsPort(t *testing.T) {
 		{"non-positive model timeout", map[string]string{"PROCESSOR_MODEL_TIMEOUT": "0s"}, "PROCESSOR_MODEL_TIMEOUT"},
 		{"shutdown grace below the legacy floor", map[string]string{"PROCESSOR_SHUTDOWN_GRACE": "10m"}, "PROCESSOR_SHUTDOWN_GRACE"},
 		{"empty context bytes", map[string]string{"PROCESSOR_CONTEXT_BYTES": ""}, "PROCESSOR_CONTEXT_BYTES"},
+		{"run entry without a workflow token", map[string]string{"PROCESSOR_RUNS_ADDR": "127.0.0.1:0", "PROCESSOR_WORKFLOW_ROOT": "7"}, "PROCESSOR_RUNS_ADDR"},
+		{"run entry on the LAN address", map[string]string{"PROCESSOR_LAN_ADDR": "192.0.2.1:8081", "PROCESSOR_RUNS_ADDR": "192.0.2.1:8081", "PROCESSOR_WORKFLOW_TOKEN": "secret", "PROCESSOR_WORKFLOW_ROOT": "7"}, "PROCESSOR_RUNS_ADDR"},
 		{"operator profile without credential", map[string]string{"PROCESSOR_OPERATOR_PROFILE": "{}"}, "operator configuration unavailable"},
 	}
 	for _, tc := range cases {

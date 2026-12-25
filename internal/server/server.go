@@ -33,9 +33,19 @@ type httpServer interface {
 
 // Serve runs handler on the already-bound listener ln until ctx is cancelled, then drains for grace (zero means the default of 11 min 15 s), cancels the runs still in flight and closes ln before returning.
 func Serve(ctx context.Context, ln net.Listener, handler http.Handler, logger *slog.Logger, grace time.Duration) error {
+	return listenAndDrain(ctx, ln, handler, logger, grace, false)
+}
+
+// ServeExposed is Serve for a listener other hosts reach: "OPTIONS *" goes to handler too, not to net/http, which waits for its body.
+func ServeExposed(ctx context.Context, ln net.Listener, handler http.Handler, logger *slog.Logger, grace time.Duration) error {
+	return listenAndDrain(ctx, ln, handler, logger, grace, true)
+}
+
+func listenAndDrain(ctx context.Context, ln net.Listener, handler http.Handler, logger *slog.Logger, grace time.Duration, handleOptions bool) error {
 	grace = GraceOrDefault(grace)
 	srv, cancelRuns := newServer(handler)
 	defer cancelRuns(nil)
+	srv.DisableGeneralOptionsHandler = handleOptions
 
 	logger.Info("listening", "addr", ln.Addr().String())
 

@@ -1,4 +1,4 @@
-// Package runhttp holds what the process-run route and the workflow run route share.
+// Package runhttp holds the HTTP handling of runs: what the run routes share and the gate of the run entry.
 package runhttp
 
 import (
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/telmengedar/processor/internal/process"
 )
@@ -51,6 +52,19 @@ func answerShutdown(parent context.Context, response process.Response) process.R
 		response.Error = &process.Error{Code: "shutdown", Message: "the service shut down before the run finished"}
 	}
 	return response
+}
+
+// Gate serves next for a request admitted allows, and answers any other as a request for "/" on a connection that closes without waiting for its body.
+func Gate(admitted func(*http.Request) bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !admitted(r) {
+			w.Header().Set("Connection", "close")
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+			r = r.Clone(r.Context())
+			r.RequestURI, r.URL.Path, r.URL.RawPath = "/", "/", ""
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Status is the HTTP status that answers response.

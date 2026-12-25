@@ -96,7 +96,7 @@ func TestRunDrainsTheSameRunStoreBothRunRoutesRecordInto(t *testing.T) {
 	api := argumentNames(t, run, "workflowapi", "New")
 	legacy := argumentNames(t, run, "server", "NewHandlerWithRuns")
 	drain := argumentNames(t, run, "", "serveAndDrain")
-	if len(api) != 5 || len(legacy) < 3 || len(drain) != 6 {
+	if len(api) != 5 || len(legacy) < 3 || len(drain) != 7 {
 		t.Fatalf("scenario broken: workflowapi.New takes %v, NewHandlerWithRuns takes %v and serveAndDrain takes %v", api, legacy, drain)
 	}
 	if api[2] == "" || drain[3] != api[2] || legacy[2] != api[2] {
@@ -192,7 +192,7 @@ func TestRunTellsTheAffordabilityReportWhetherTheJudgementModelIsProfiled(t *tes
 
 func TestRunDrainsAtShutdownWithTheConfiguredGrace(t *testing.T) {
 	drain := argumentNames(t, runFunc(t), "", "serveAndDrain")
-	if len(drain) != 6 || drain[5] != "limits.ShutdownGrace" {
+	if len(drain) != 7 || drain[5] != "limits.ShutdownGrace" {
 		t.Fatalf("serveAndDrain takes %v: a configured shutdown grace would never reach the servers", drain)
 	}
 	task := argumentNames(t, runFunc(t), "", "drainTask")
