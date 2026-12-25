@@ -4,6 +4,7 @@ package process
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -161,6 +162,86 @@ func TestReceiptKeepsChildFailureReason(t *testing.T) {
 			}
 			if test.processed != (first.Process != nil && first.Process.ID > 0 && len(first.Process.Hash) == 64) {
 				t.Fatalf("wrong process: %+v", first.Process)
+			}
+		})
+	}
+}
+
+func TestUnreadableDraftIsNeverPublishedOrRun(t *testing.T) {
+	t.Parallel()
+	summarizing := generatedFixtureBlueprint()
+	summarizing.Inputs["clarifications"] = Declaration{Type: "object"}
+	for _, test := range []struct {
+		name  string
+		draft Blueprint
+	}{{"draft with a model step", summarizing}, {"draft that sends a record", outboundLeaf(1)}} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			raw, err := json.Marshal(test.draft)
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := strings.Index(string(raw), "}},{")
+			if at < 0 {
+				t.Fatalf("no nested object to leave open: %s", raw)
+			}
+			unreadable := string(raw[:at]) + string(raw[at+1:])
+			if json.Valid([]byte(unreadable)) {
+				t.Fatalf("still readable: %s", unreadable)
+			}
+			receiver := newTestReceiver(t, nil)
+			generations, leafCalls := 0, 0
+			base, store, _ := groundingFixture(t, func(r completion.Request) (completion.Result, bool) {
+				if len(r.Tools) == 0 {
+					leafCalls++
+					return completion.Result{}, false
+				}
+				if r.Tools[0].Name != "workflow_submission" {
+					return completion.Result{}, false
+				}
+				generations++
+				return taskSubmission("workflow_submission", map[string]any{"outcome": "propose", "explanation": "", "taskClass": "Handle a supplied note", "applicability": "", "exclusions": "", "examples": []string{}, "parameters": map[string]string{}, "blueprint": unreadable}), true
+			})
+			profile := base.Profile
+			profile.Catalogue = []Tool{outboundTestTool()}
+			profile.Outbound = &OutboundProfile{Test: OutboundTarget{URL: receiver.URL, Isolation: "throwaway fixture sink"}}
+			releaseHandbook(t, store, &profile, 3, "grounding-v1")
+			operator, err := NewOperator(context.Background(), base.Engine, store, profile, "fixture-credential", OutboundCredentials{Test: "receiver-credential"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			receiver.trustedBy(operator.sender)
+			definitions := func() (processes, steps int) {
+				for _, node := range store.nodes {
+					switch node.Type {
+					case "process":
+						processes++
+					case "process-step":
+						steps++
+					}
+				}
+				return processes, steps
+			}
+			processes, steps := definitions()
+			event, err := NewTaskController(context.Background(), operator).Start(context.Background(), TaskRequest{Task: "Handle my note", Parameters: map[string]any{"name": "Ada"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt, _ := storedReceiptOf(t, store, event.RunID)
+			if generations != 2 || event.Outcome != "failed" {
+				t.Errorf("generations=%d event=%+v error=%v", generations, event.TaskResponse, event.Error)
+			}
+			if got := entries(receipt.Failures); got != "generation tool_input propose, generation tool_input propose" {
+				t.Errorf("failures=%s", got)
+			}
+			if after, afterSteps := definitions(); after != processes || afterSteps != steps || len(descriptorStatuses(store)) != 0 {
+				t.Errorf("processes=%d->%d steps=%d->%d descriptors=%v", processes, after, steps, afterSteps, descriptorStatuses(store))
+			}
+			if event.Usage.Executions != 0 || leafCalls != 0 {
+				t.Errorf("executions=%d leaf calls=%d", event.Usage.Executions, leafCalls)
+			}
+			if sent := receiver.requests(); len(sent) != 0 {
+				t.Errorf("the test target received %d requests", len(sent))
 			}
 		})
 	}
