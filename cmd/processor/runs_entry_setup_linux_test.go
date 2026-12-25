@@ -136,8 +136,11 @@ func TestARunStartedOnTheRunEntryRunsOnTheServiceEngineAndIsRecordedBeforeTheSer
 	if !slices.Contains(asked, "424242") {
 		t.Errorf("the engine never asked the graph for the process: %v", asked)
 	}
-	if len(records) != 1 || !strings.Contains(records[0], started.RunID) {
-		t.Errorf("the run %s was not recorded by the time the service returned: %v", started.RunID, records)
+	ended := slices.ContainsFunc(records, func(body string) bool {
+		return strings.Contains(body, started.RunID) && strings.Contains(body, `"status":"failed"`)
+	})
+	if !ended || records[len(records)-1] != `[{"op":"replace","path":"/status","value":"failed"}]` {
+		t.Errorf("the end of run %s was not recorded by the time the service returned: %v", started.RunID, records)
 	}
 }
 
