@@ -94,12 +94,24 @@ func callerHTTPFixture(t *testing.T) *process.Operator {
 
 func callerHTTPFixtureWith(t *testing.T, change func(*process.OperatorProfile), credentials process.OutboundCredentials) *process.Operator {
 	t.Helper()
+	o, _ := callerHTTPOperator(t, 3, callerHTTPModel{}, change, credentials)
+	return o
+}
+
+func callerHTTPOperator(t *testing.T, contract int, model completion.Model, change func(*process.OperatorProfile), credentials process.OutboundCredentials) (*process.Operator, *callerHTTPStore) {
+	t.Helper()
 	s := &callerHTTPStore{nodes: map[int64]process.RegistryNode{}}
 	for i := 0; i < 5; i++ {
 		_, _ = s.CreateTaskNode(context.Background(), "project", "root", 0, 0)
 	}
 	p := process.OperatorProfile{Realm: "fixture", PrincipalID: 7, DefinitionRoot: 1, RegistryRoot: 2, ControlRoot: 3, DocumentationRoot: 4, DataRoots: []int64{5}, Model: "fixture", Thinking: completion.NamedThinking("medium"), Catalogue: []process.Tool{process.AskTool()}}
-	for i, b := range []process.Blueprint{blueprintFixture(t, "operator-ask"), blueprintFixture(t, "generator-ask")} {
+	blueprints := []string{"operator-ask", "generator-ask"}
+	if contract == 2 {
+		p.Catalogue = []process.Tool{{Version: 2, Name: "select", Description: "Submit typed data", Builtin: "select", Schema: process.Schema{Type: "object"}}}
+		blueprints = []string{"operator", "generator"}
+	}
+	for i, name := range blueprints {
+		b := blueprintFixture(t, name)
 		pub, err := process.Import(context.Background(), s, b)
 		if err != nil {
 			t.Fatal(err)
@@ -113,7 +125,7 @@ func callerHTTPFixtureWith(t *testing.T, change func(*process.OperatorProfile), 
 	}
 	change(&p)
 	tools, _ := json.Marshal(p.Catalogue)
-	manifest := process.HandbookManifest{ContractVersion: 3, Implementation: "fixture", Sources: []process.ArtifactOrigin{{Authority: "fixture", ID: 1, SHA256: process.Hash("fixture")}}}
+	manifest := process.HandbookManifest{ContractVersion: contract, Implementation: "fixture", Sources: []process.ArtifactOrigin{{Authority: "fixture", ID: 1, SHA256: process.Hash("fixture")}}}
 	for role, body := range map[string]string{"authoring": "Explicit contract3 fixture", "tools": string(tools)} {
 		id, _ := s.CreateTaskNode(context.Background(), "documentation", role, 4, 0)
 		_ = s.SetProcessContent(context.Background(), id, body)
@@ -129,11 +141,11 @@ func callerHTTPFixtureWith(t *testing.T, change func(*process.OperatorProfile), 
 	_ = s.SetProcessContent(context.Background(), id, string(body))
 	p.LocalManifest = process.Member{ID: id, SHA256: process.Hash(string(body))}
 	p.SourceRelease = process.ArtifactOrigin{Authority: "fixture", ID: 1, SHA256: p.LocalManifest.SHA256}
-	o, err := process.NewOperator(context.Background(), &process.Engine{Graph: s, Model: callerHTTPModel{}}, s, p, "fixture-caller", credentials)
+	o, err := process.NewOperator(context.Background(), &process.Engine{Graph: s, Model: model}, s, p, "fixture-caller", credentials)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return o
+	return o, s
 }
 
 type callerHTTPController struct {
@@ -149,6 +161,9 @@ func (c *callerHTTPController) event() (process.TaskEvent, error) {
 	return process.TaskEvent{TaskResponse: process.TaskResponse{Outcome: "awaiting_input", Model: "fixture", Thinking: completion.NamedThinking("medium")}, TaskID: "logical", Input: &process.CallerInput{InputID: "challenge", Question: "Which unit?", ExpiresAt: time.Now().Add(time.Minute)}}, nil
 }
 func (c *callerHTTPController) Start(context.Context, process.TaskRequest) (process.TaskEvent, error) {
+	return c.event()
+}
+func (c *callerHTTPController) StartDetached(process.TaskRequest) (process.TaskEvent, error) {
 	return c.event()
 }
 func (c *callerHTTPController) Get(string) (process.TaskEvent, error) { return c.event() }
