@@ -33,7 +33,7 @@ type httpServer interface {
 
 // Serve runs handler on the already-bound listener ln until ctx is cancelled, then drains for grace (zero means the default of 11 min 15 s), cancels the runs still in flight and closes ln before returning.
 func Serve(ctx context.Context, ln net.Listener, handler http.Handler, logger *slog.Logger, grace time.Duration) error {
-	grace = graceOrDefault(grace)
+	grace = GraceOrDefault(grace)
 	srv, cancelRuns := newServer(handler)
 	defer cancelRuns(nil)
 
@@ -42,7 +42,8 @@ func Serve(ctx context.Context, ln net.Listener, handler http.Handler, logger *s
 	return serve(ctx, ln, srv, logger, grace, cancelRuns)
 }
 
-func graceOrDefault(grace time.Duration) time.Duration {
+// GraceOrDefault is the drain grace in force for a configured one, where zero means the default.
+func GraceOrDefault(grace time.Duration) time.Duration {
 	if grace == 0 {
 		return shutdownGrace
 	}

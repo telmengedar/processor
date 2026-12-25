@@ -18,8 +18,17 @@ import (
 	"github.com/telmengedar/processor/internal/workflow"
 )
 
+// Handler serves the Processor routes and holds the task running behind them.
+type Handler struct {
+	*http.ServeMux
+	tasks *process.TaskController
+}
+
+// AwaitTask blocks until no task is running, its receipt write included, or until ctx ends.
+func (h *Handler) AwaitTask(ctx context.Context) error { return h.tasks.Wait(ctx) }
+
 // NewHandlerWithRuns builds the routes recording /process-runs into runs; nil records nothing.
-func NewHandlerWithRuns(ctx context.Context, turn *loop.Turn, runs *workflow.Runs, engines ...*process.Engine) http.Handler {
+func NewHandlerWithRuns(ctx context.Context, turn *loop.Turn, runs *workflow.Runs, engines ...*process.Engine) *Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", handleHealth(turn.Build))
 	mux.HandleFunc("POST /runs", handleRuns(turn))
@@ -32,9 +41,11 @@ func NewHandlerWithRuns(ctx context.Context, turn *loop.Turn, runs *workflow.Run
 	if engine != nil {
 		operator = engine.Operator
 	}
+	var tasks *process.TaskController
 	var controller taskContinuations
 	if operator != nil && operator.CallerEnabled() {
-		controller = process.NewTaskController(ctx, operator)
+		tasks = process.NewTaskController(ctx, operator)
+		controller = tasks
 	}
 	mux.HandleFunc("POST /task-runs", handleTaskRunsWithController(operator, controller))
 	mux.HandleFunc("GET /task-runs/{taskId}", handleTaskState(operator, controller))
@@ -43,7 +54,7 @@ func NewHandlerWithRuns(ctx context.Context, turn *loop.Turn, runs *workflow.Run
 	mux.HandleFunc("GET /task-runs/{taskId}/approval", handleTaskApproval(operator, controller))
 	mux.HandleFunc("POST /task-runs/{taskId}/approval", handleTaskDecision(operator, controller))
 	mux.HandleFunc("POST /task-feedback", handleTaskFeedback(operator))
-	return mux
+	return &Handler{ServeMux: mux, tasks: tasks}
 }
 
 type healthResponse struct {

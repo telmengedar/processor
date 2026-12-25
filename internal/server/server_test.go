@@ -273,10 +273,10 @@ func TestTheMinimumGraceCoversALegacyRunItsMeasuredWriteBackAndAMarginAndIsTheDe
 func TestAnUnsetGraceMeansTheDefaultAndAConfiguredGraceIsKept(t *testing.T) {
 	t.Parallel()
 
-	if got := graceOrDefault(0); got != 11*time.Minute+15*time.Second {
+	if got := GraceOrDefault(0); got != 11*time.Minute+15*time.Second {
 		t.Fatalf("an unset grace = %v, want 11m15s", got)
 	}
-	if got := graceOrDefault(30 * time.Minute); got != 30*time.Minute {
+	if got := GraceOrDefault(30 * time.Minute); got != 30*time.Minute {
 		t.Fatalf("a configured grace of 30m = %v", got)
 	}
 }

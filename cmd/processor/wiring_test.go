@@ -195,6 +195,10 @@ func TestRunDrainsAtShutdownWithTheConfiguredGrace(t *testing.T) {
 	if len(drain) != 6 || drain[5] != "limits.ShutdownGrace" {
 		t.Fatalf("serveAndDrain takes %v: a configured shutdown grace would never reach the servers", drain)
 	}
+	task := argumentNames(t, runFunc(t), "", "drainTask")
+	if len(task) != 4 || task[3] != "limits.ShutdownGrace" {
+		t.Fatalf("drainTask takes %v: a configured shutdown grace would never bound the wait for a task's receipt", task)
+	}
 }
 
 func TestRunKeepsEveryPinnedSystemProcessOutOfTheOrdinaryList(t *testing.T) {
