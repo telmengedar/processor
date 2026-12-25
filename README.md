@@ -32,6 +32,12 @@ Required configuration, read from the environment at startup:
 
 `PROCESSOR_MODEL_PROTOCOL` is `openai-compat` (the default) or `ollama`. The full table is in DiVoid.
 
+`PROCESSOR_RUNS_ADDR` (optional, `host:port`, wildcard allowed) opens a further listener for callers on
+other hosts. It serves only `POST /workflow/runs`, `GET /workflow/runs` and `GET /workflow/runs/{runId}`,
+each only with `Authorization: Bearer <workflow token>`; host name, origin and cookies are not looked at.
+It needs `PROCESSOR_WORKFLOW_TOKEN` and `PROCESSOR_WORKFLOW_ROOT`, and the service does not start when the
+address cannot be bound. It speaks plain HTTP, so limit who can connect to it.
+
 ```sh
 go run ./cmd/processor
 ```

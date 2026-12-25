@@ -40,11 +40,24 @@ func New(token string, reader *workflow.Reader, runs *workflow.Runs, loops *work
 	mux.HandleFunc("PATCH /workflow/loops/{id}", a.serve(a.patchLoop))
 	mux.HandleFunc("POST /workflow/loops/{id}/revisions", a.serve(a.publishRevision))
 	mux.HandleFunc("PUT /workflow/loops/{id}/current", a.serve(a.setCurrent))
+	a.handleRuns(mux)
+	mux.HandleFunc("/workflow/", a.serve(unknownRoute))
+	return &routes{Handler: mux, owner: a}
+}
+
+// NewRunEntry serves the run routes alone, on an instance of its own that only the token opens.
+func NewRunEntry(token string, runs *workflow.Runs, engine *process.Engine) http.Handler {
+	a := &api{configured: token != "", digest: sha256.Sum256([]byte(token)), runs: runs, engine: engine}
+	mux := http.NewServeMux()
+	a.handleRuns(mux)
+	mux.HandleFunc("/", a.serve(unknownRoute))
+	return runhttp.Gate(a.authorised, mux)
+}
+
+func (a *api) handleRuns(mux *http.ServeMux) {
 	mux.HandleFunc("POST /workflow/runs", a.serve(a.startRun))
 	mux.HandleFunc("GET /workflow/runs", a.serve(a.listRuns))
 	mux.HandleFunc("GET /workflow/runs/{runId}", a.serve(a.run))
-	mux.HandleFunc("/workflow/", a.serve(unknownRoute))
-	return &routes{Handler: mux, owner: a}
 }
 
 func (a *api) serve(next action) http.HandlerFunc {

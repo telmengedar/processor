@@ -142,7 +142,7 @@ func TestALANBindFailureIsLoggedAndLoopbackKeepsServing(t *testing.T) {
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serveAndDrain(ctx, endpoint{main, mux}, nil, nil, logger, 0) }()
+	go func() { done <- serveAndDrain(ctx, endpoint{main, mux}, nil, nil, logger, 0, nil) }()
 	response, err := bounded.Get("http://" + main.Addr().String() + "/health")
 	if err != nil || response.StatusCode != http.StatusOK {
 		t.Fatalf("loopback /health: %v %v", response, err)
@@ -162,7 +162,7 @@ func TestBothListenersServeAndOneSignalStopsBoth(t *testing.T) {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(text)) })
 	}
 	go func() {
-		done <- serveAndDrain(ctx, endpoint{main, answer("main")}, &endpoint{lan, answer("lan")}, nil, quietLogger(), 0)
+		done <- serveAndDrain(ctx, endpoint{main, answer("main")}, &endpoint{lan, answer("lan")}, nil, quietLogger(), 0, nil)
 	}()
 	for listener, want := range map[net.Listener]string{main: "main", lan: "lan"} {
 		response, err := bounded.Get("http://" + listener.Addr().String() + "/")
@@ -202,7 +202,7 @@ func TestARunInFlightOnTheLANListenerIsDrainedAndRecordedAtShutdown(t *testing.T
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serveAndDrain(ctx, endpoint{main, http.NewServeMux()}, &endpoint{lan, lanHandler}, runs, quietLogger(), 0)
+		done <- serveAndDrain(ctx, endpoint{main, http.NewServeMux()}, &endpoint{lan, lanHandler}, runs, quietLogger(), 0, nil)
 	}()
 
 	answered := make(chan int, 1)
@@ -304,7 +304,7 @@ func TestTheConfiguredGraceReachesTheDrainOfEachListener(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- serveAndDrain(ctx, endpoint{main, holding("main")}, &endpoint{lan, holding("lan")}, nil, quietLogger(), 50*time.Millisecond)
+		done <- serveAndDrain(ctx, endpoint{main, holding("main")}, &endpoint{lan, holding("lan")}, nil, quietLogger(), 50*time.Millisecond, nil)
 	}()
 	for _, listener := range []net.Listener{main, lan} {
 		go func() {

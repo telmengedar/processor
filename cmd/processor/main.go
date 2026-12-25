@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -145,6 +146,12 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 		return 1
 	}
 
+	runsAddr, runsEnabled, err := boot.LoadRunsAddr(addr, lanAddr, workflowToken, workflowRoot)
+	if err != nil {
+		logger.Error("boot configuration", "error", err)
+		return 1
+	}
+
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		logger.Error("listen", "addr", addr, "error", err)
@@ -152,6 +159,15 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 	}
 
 	defer ln.Close()
+	var runsListener net.Listener
+	if runsEnabled {
+		runsListener, err = net.Listen("tcp", runsAddr)
+		if err != nil {
+			logger.Error("run entry listen", "addr", runsAddr, "error", err)
+			return 1
+		}
+		defer runsListener.Close()
+	}
 	sampling := loop.Sampling{Temperature: modelCfg.Temperature, TopP: modelCfg.TopP}
 
 	model, err := ports.Model(modelCfg, sampling, limits.ModelTimeout)
@@ -215,7 +231,11 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 			lan.handler = options.Auth.Wrap(lan.handler)
 		}
 	}
-	if serveErr := serveAndDrain(ctx, main, lan, runs, logger, limits.ShutdownGrace); serveErr != nil {
+	var runEntry *endpoint
+	if runsListener != nil {
+		runEntry = &endpoint{runsListener, workflowapi.NewRunEntry(workflowToken, runs, engine)}
+	}
+	if serveErr := serveAndDrain(ctx, main, lan, runs, logger, limits.ShutdownGrace, runEntry); serveErr != nil {
 		logger.Error("serve", "error", serveErr)
 		return 1
 	}
@@ -268,7 +288,7 @@ func listenLAN(addr string, handler http.Handler, logger *slog.Logger) *endpoint
 	return &endpoint{ln, handler}
 }
 
-func serveAndDrain(ctx context.Context, main endpoint, lan *endpoint, runs *workflow.Runs, logger *slog.Logger, grace time.Duration) error {
+func serveAndDrain(ctx context.Context, main endpoint, lan *endpoint, runs *workflow.Runs, logger *slog.Logger, grace time.Duration, runEntry *endpoint) error {
 	serveCtx, stopServing := context.WithCancel(ctx)
 	defer stopServing()
 
@@ -283,10 +303,22 @@ func serveAndDrain(ctx context.Context, main endpoint, lan *endpoint, runs *work
 		}()
 	}
 
+	var entryDone chan error
+	if runEntry != nil {
+		entryDone = make(chan error, 1)
+		go func() {
+			defer stopServing()
+			entryDone <- server.ServeExposed(serveCtx, runEntry.ln, runEntry.handler, logger.With("listener", "runs"), grace)
+		}()
+	}
+
 	err := server.Serve(serveCtx, main.ln, main.handler, logger, grace)
 	stopServing()
 	if lanDone != nil {
 		<-lanDone
+	}
+	if runEntry != nil {
+		err = errors.Join(err, <-entryDone)
 	}
 	if runs != nil {
 		drain, cancel := context.WithTimeout(context.Background(), runDrainBound)
