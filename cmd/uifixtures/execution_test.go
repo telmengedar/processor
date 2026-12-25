@@ -62,13 +62,13 @@ func recordedSynthetic(t *testing.T, server *httptest.Server, started wire.RunSt
 	for {
 		var record workflow.RunRecord
 		status := call(t, server, "fixture", "/workflow/runs/"+started.RunID, &record)
-		if status == http.StatusOK {
+		if status == http.StatusOK && record.Status != workflow.StatusRunning {
 			if record.RunID != started.RunID || !reflect.DeepEqual(record.Process, started.Response.Process) || record.Status != started.Response.Status || !reflect.DeepEqual(record.Trace, started.Response.Trace) {
 				t.Fatalf("record differs from execution: %+v vs %+v", record, started)
 			}
 			return record
 		}
-		if status != http.StatusNotFound || time.Now().After(deadline) {
+		if status != http.StatusOK || time.Now().After(deadline) {
 			t.Fatalf("record unavailable: %d", status)
 		}
 		time.Sleep(time.Millisecond)

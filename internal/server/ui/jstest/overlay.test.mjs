@@ -266,6 +266,15 @@ function runsOf(revision, ids) {
   return ids.map((runId, i) => ({ runId, process: { id: revision.process.id, name: "x", hash: i === 2 ? "sha256:other" : revision.process.hash }, startedAt: `2026-12-02T09:0${i}:00Z`, elapsedMs: 500, status: i === 1 ? "failed" : "completed" }));
 }
 
+test("an interrupted run without a hash is offered as interrupted, not as another revision", async () => {
+  const { revision } = modelOf();
+  const lost = { runId: "r0", process: { id: revision.process.id, name: "", hash: "" }, startedAt: "2026-12-02T09:00:00Z", elapsedMs: 0, status: "interrupted" };
+  const client = clientFor(revision, null, { runs: async () => ({ runs: [lost] }) });
+  const view = await processView({ client }, { id: "7", select: "", run: "" });
+  const options = findAll(pickerOf(view), (n) => n.tag === "option").map(text);
+  assert.equal(options[1], "2026-12-02 09:00 UTC · interrupted");
+});
+
 function pickerOf(view) {
   return findAll(view, (n) => n.tag === "select")[0];
 }

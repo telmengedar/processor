@@ -1,3 +1,5 @@
+import { formatElapsed } from "./format.js";
+
 /**
  * Totals what the recorder lost since it started: failed writes and drops.
  * @param recording The recording counters of a run list, or undefined.
@@ -37,6 +39,14 @@ export function statusTone(status) {
   if (status === "completed") return "ok";
   if (status === "failed") return "bad";
   return "warn";
+}
+
+/**
+ * Words how long a run took; empty for a run that has no end record.
+ * @param run A run summary or record.
+ */
+export function elapsedText(run) {
+  return run.status === "running" || run.status === "interrupted" ? "" : formatElapsed(run.elapsedMs);
 }
 
 /**

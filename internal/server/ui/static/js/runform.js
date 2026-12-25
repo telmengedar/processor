@@ -67,8 +67,13 @@ export function runForm({ client, revision, fail, alive = () => true }) {
       const recorded = h("p");
       const check = h("button", { type: "button", onclick: async () => {
         check.disabled = true;
-        try { await client.run(answer.runId); recorded.textContent = "Run record is available. "; recorded.append(h("a", { href: runHash(answer.runId) }, "View trace")); }
-        catch (error) { if (error instanceof ApiError && error.kind === "unauthorized") fail(error); else recorded.textContent = "Run record not available yet. The execution result above is retained."; }
+        const waiting = "Run record not available yet. The execution result above is retained.";
+        try {
+          const complete = (await client.run(answer.runId)).status !== "running";
+          recorded.textContent = complete ? "Run record is available. " : waiting;
+          if (complete) recorded.append(h("a", { href: runHash(answer.runId) }, "View trace"));
+        }
+        catch (error) { if (error instanceof ApiError && error.kind === "unauthorized") fail(error); else recorded.textContent = waiting; }
         finally { check.disabled = false; }
       } }, "Check run record");
       mount(output, h("h3", {}, response.status === "completed" ? "Completed" : "Failed"), h("pre", {}, JSON.stringify(response.output ?? {}, null, 2)), response.error ? h("p", { class: "error" }, `${response.error.code}: ${response.error.message}`) : null, h("p", {}, `Revision ${id} · run ${answer.runId}`), h("a", { href: runHash(answer.runId) }, "View trace"), trace, recorded, check);

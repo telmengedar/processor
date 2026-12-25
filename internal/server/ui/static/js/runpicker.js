@@ -1,16 +1,16 @@
 import { ApiError, describe } from "./api.js";
 import { h } from "./dom.js";
-import { formatElapsed, formatTime, shortHash } from "./format.js";
+import { formatTime, shortHash } from "./format.js";
 import { buildOverlay, overlayVerdict } from "./overlay.js";
 import { overlayInfo, overlayNotice, takenDetails } from "./overlaypane.js";
 import { runHash, runsHash } from "./router.js";
-import { normaliseRun } from "./runmodel.js";
+import { elapsedText, normaliseRun } from "./runmodel.js";
 
 const LISTED = 20;
 
 function optionText(run, revisionHash) {
-  const changed = run.process.hash !== revisionHash ? " · revision changed" : "";
-  return `${formatTime(run.startedAt)} · ${run.status || "unknown"} · ${formatElapsed(run.elapsedMs)}${changed}`;
+  const changed = run.process.hash && run.process.hash !== revisionHash ? "revision changed" : "";
+  return [formatTime(run.startedAt), run.status || "unknown", elapsedText(run), changed].filter(Boolean).join(" · ");
 }
 
 function failureText(error) {
@@ -66,7 +66,7 @@ export async function runPicker({ client, revision, model, placed, alive, initia
       return;
     }
     if (!alive() || mine !== ticket) return;
-    if (!known.has(runId)) addOption(runId, `${formatTime(record.startedAt)} · ${record.status || "unknown"} · ${formatElapsed(record.elapsedMs)}${record.process.hash !== revision.process.hash ? " · revision changed" : ""}`);
+    if (!known.has(runId)) addOption(runId, optionText(record, revision.process.hash));
     select.value = runId;
     const verdict = overlayVerdict({ revision, failure: null, record });
     const overlay = verdict.ok ? buildOverlay(model, record) : verdict;

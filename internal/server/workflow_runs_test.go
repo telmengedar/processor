@@ -19,18 +19,25 @@ import (
 	"github.com/telmengedar/processor/internal/workflow"
 )
 
-type runStore struct {
-	mu      sync.Mutex
-	writes  []workflow.RunWrite
-	queries []workflow.RunQuery
-	fail    error
-	gate    chan struct{}
-	started chan struct{}
-	page    workflow.RunPage
-	listErr error
+type completedRun struct {
+	id  int64
+	run workflow.RunWrite
 }
 
-func (s *runStore) WriteProcessRun(ctx context.Context, run workflow.RunWrite) error {
+type runStore struct {
+	mu        sync.Mutex
+	writes    []workflow.RunWrite
+	completed []completedRun
+	queries   []workflow.RunQuery
+	fail      error
+	linkFail  error
+	gate      chan struct{}
+	started   chan struct{}
+	page      workflow.RunPage
+	listErr   error
+}
+
+func (s *runStore) WriteProcessRun(ctx context.Context, run workflow.RunWrite) (int64, error) {
 	if s.started != nil {
 		select {
 		case s.started <- struct{}{}:
@@ -41,16 +48,33 @@ func (s *runStore) WriteProcessRun(ctx context.Context, run workflow.RunWrite) e
 		select {
 		case <-s.gate:
 		case <-ctx.Done():
-			return ctx.Err()
+			return 0, ctx.Err()
 		}
 	}
 	if s.fail != nil {
-		return s.fail
+		return 0, s.fail
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.writes = append(s.writes, run)
+	id := int64(len(s.writes))
+	if run.Process > 0 {
+		return id, s.linkFail
+	}
+	return id, nil
+}
+
+func (s *runStore) CompleteProcessRun(_ context.Context, id int64, run workflow.RunWrite) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.completed = append(s.completed, completedRun{id, run})
 	return nil
+}
+
+func (s *runStore) completions() []completedRun {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.completed)
 }
 
 func (s *runStore) ListProcessRuns(_ context.Context, query workflow.RunQuery) (workflow.RunPage, error) {
@@ -81,6 +105,26 @@ func waitWritten(t *testing.T, s *runStore, n int) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+}
+
+func waitCompleted(t *testing.T, s *runStore, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(s.completions()) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("recorder completed %d records, want %d", len(s.completions()), n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+type namedGraph struct {
+	*workflowGraph
+	found int64
+}
+
+func (g namedGraph) FindNodes(context.Context, string, string) ([]loop.Anchor, error) {
+	return []loop.Anchor{g.nodes[g.found]}, nil
 }
 
 func selectTool() process.DraftNode {
@@ -395,6 +439,171 @@ func TestWorkflowRunStartReturnsTheProcessRunsResponseAndARunIDThatResolves(t *t
 	}
 }
 
+func TestAWorkflowRunReadsNothingOfItsProcessUntilItsStartIsWritten(t *testing.T) {
+	t.Parallel()
+	g := newWorkflowGraph()
+	id := echoProcess(t, g)
+	store := &runStore{gate: make(chan struct{}), started: make(chan struct{}, 1)}
+	runs := workflow.NewRuns(store, 77, nil)
+	t.Cleanup(func() { runs.Close(context.Background()) })
+	h := runsHandler(g, runs)
+	calls := g.calls
+	answered := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		answered <- post(h, "/workflow/runs", "Bearer "+workflowToken, `{"processId":`+strconv.FormatInt(id, 10)+`,"arguments":{"text":"hello"}}`)
+	}()
+	select {
+	case <-store.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the start was never written")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if g.calls != calls || len(answered) != 0 {
+		t.Fatalf("the run went ahead of its start record: %d graph reads", g.calls-calls)
+	}
+	close(store.gate)
+	if got := <-answered; got.Code != http.StatusOK || g.calls == calls {
+		t.Fatalf("%d %s", got.Code, got.Body.String())
+	}
+}
+
+func TestAWorkflowRunIsRefusedAndNeverRunsWhenItsStartCannotBeWritten(t *testing.T) {
+	t.Parallel()
+	g := newWorkflowGraph()
+	id := echoProcess(t, g)
+	store := &runStore{fail: errors.New("graph down")}
+	runs := workflow.NewRuns(store, 77, nil)
+	h := runsHandler(g, runs)
+	calls := g.calls
+	got := post(h, "/workflow/runs", "Bearer "+workflowToken, `{"processId":`+strconv.FormatInt(id, 10)+`,"arguments":{"text":"hello"}}`)
+	if got.Code != http.StatusBadGateway || errorCode(t, got) != codeGraphUnavailable || !strings.Contains(got.Body.String(), "not started") {
+		t.Fatalf("%d %s", got.Code, got.Body.String())
+	}
+	runs.Close(context.Background())
+	if g.calls != calls || runs.Stats() != (workflow.RunStats{}) {
+		t.Fatalf("a refused run left %d graph reads and %+v", g.calls-calls, runs.Stats())
+	}
+}
+
+func TestAWorkflowRunCompletesTheRecordItStartedWithAndLinksItOnlyOnce(t *testing.T) {
+	t.Parallel()
+	g := newWorkflowGraph()
+	id := echoProcess(t, g)
+	store := &runStore{}
+	runs := workflow.NewRuns(store, 77, nil)
+	h := runsHandler(g, runs)
+	got := post(h, "/workflow/runs", "Bearer "+workflowToken, `{"processId":`+strconv.FormatInt(id, 10)+`,"arguments":{"text":"hello"}}`)
+	runs.Close(context.Background())
+	writes, completions := store.written(), store.completions()
+	if got.Code != http.StatusOK || len(writes) != 1 || len(completions) != 1 {
+		t.Fatalf("%d, %d records and %d completions", got.Code, len(writes), len(completions))
+	}
+	start, end := recordOf(t, writes[0]), completions[0]
+	if writes[0].Status != workflow.StatusRunning || writes[0].Process != id || !writes[0].LinkRequired || writes[0].Root != 77 || start.Status != workflow.StatusRunning || start.Output != nil || len(start.Trace) != 0 {
+		t.Fatalf("start %+v %+v", writes[0], start)
+	}
+	record := recordOf(t, end.run)
+	if end.id != 1 || end.run.Status != "completed" || end.run.Process != 0 || end.run.Name != writes[0].Name {
+		t.Fatalf("completion %+v", end)
+	}
+	if out, _ := record.Output.(map[string]any); record.RunID != start.RunID || record.StartedAt != start.StartedAt || record.Process.ID != id || record.Process.Hash == "" || out["reply"] != "hello" || len(record.Trace) == 0 {
+		t.Fatalf("record %+v", record)
+	}
+}
+
+func TestAWorkflowRunOfAMissingProcessIsAnsweredByTheEngineAndItsRecordIsCompleted(t *testing.T) {
+	t.Parallel()
+	store := &runStore{linkFail: errors.New("no such node")}
+	runs := workflow.NewRuns(store, 77, nil)
+	h := runsHandler(newWorkflowGraph(), runs)
+	got := post(h, "/workflow/runs", "Bearer "+workflowToken, `{"processId":424242,"arguments":{}}`)
+	runs.Close(context.Background())
+	completions := store.completions()
+	if got.Code != http.StatusBadRequest || len(store.written()) != 1 || len(completions) != 1 {
+		t.Fatalf("%d %s with %d completions", got.Code, got.Body.String(), len(completions))
+	}
+	if end := completions[0].run; end.Status != "failed" || end.Process != 0 {
+		t.Fatalf("completion %+v", end)
+	}
+}
+
+type pacedGraph struct {
+	*workflowGraph
+	beforeRead func()
+}
+
+func (g pacedGraph) Node(ctx context.Context, id int64, filter loop.Filter) (loop.Anchor, bool, error) {
+	g.beforeRead()
+	return g.workflowGraph.Node(ctx, id, filter)
+}
+
+func TestAWorkflowRunRecordsTheTimeItRanAndNotTheTimeItsStartTookToWrite(t *testing.T) {
+	t.Parallel()
+	g := newWorkflowGraph()
+	id := echoProcess(t, g)
+	store := &runStore{gate: make(chan struct{}), started: make(chan struct{}, 1)}
+	runs := workflow.NewRuns(store, 77, nil)
+	slow := pacedGraph{g, func() { time.Sleep(10 * time.Millisecond) }}
+	h := composed(g, workflowToken, runs, &loop.Turn{}, &process.Engine{Graph: slow})
+	go func() {
+		<-store.started
+		time.Sleep(500 * time.Millisecond)
+		close(store.gate)
+	}()
+	got := post(h, "/workflow/runs", "Bearer "+workflowToken, `{"processId":`+strconv.FormatInt(id, 10)+`,"arguments":{"text":"hello"}}`)
+	runs.Close(context.Background())
+	completions := store.completions()
+	if got.Code != http.StatusOK || len(completions) != 1 {
+		t.Fatalf("%d %s with %d completions", got.Code, got.Body.String(), len(completions))
+	}
+	if elapsed := recordOf(t, completions[0].run).ElapsedMS; elapsed < 10 || elapsed >= 500 {
+		t.Fatalf("elapsed %d ms", elapsed)
+	}
+}
+
+func TestAWorkflowRunThatPanicsStopsReadingAsRunning(t *testing.T) {
+	t.Parallel()
+	g := newWorkflowGraph()
+	id := echoProcess(t, g)
+	store := &runStore{}
+	runs := workflow.NewRuns(store, 77, nil)
+	t.Cleanup(func() { runs.Close(context.Background()) })
+	broken := pacedGraph{g, func() { panic("boom") }}
+	h := composed(g, workflowToken, runs, &loop.Turn{}, &process.Engine{Graph: broken})
+	panicked := func() (value any) {
+		defer func() { value = recover() }()
+		post(h, "/workflow/runs", "Bearer "+workflowToken, `{"processId":`+strconv.FormatInt(id, 10)+`,"arguments":{"text":"hello"}}`)
+		return nil
+	}()
+	writes := store.written()
+	if panicked == nil || len(writes) != 1 {
+		t.Fatalf("scenario broken: panic %v with %d records", panicked, len(writes))
+	}
+	store.page = workflow.RunPage{Rows: []workflow.RunRow{{Name: writes[0].Name, Content: string(writes[0].Content), Status: writes[0].Status}}}
+	record, err := runs.Get(context.Background(), strings.TrimPrefix(writes[0].Name, "run-"))
+	if err != nil || record.Status != workflow.StatusInterrupted {
+		t.Fatalf("%+v %v", record, err)
+	}
+}
+
+func TestAWorkflowRunSelectedByNameIsLinkedWhenItsRevisionIsKnown(t *testing.T) {
+	t.Parallel()
+	g := newWorkflowGraph()
+	id := echoProcess(t, g)
+	store := &runStore{}
+	runs := workflow.NewRuns(store, 77, nil)
+	h := composed(g, workflowToken, runs, &loop.Turn{}, &process.Engine{Graph: namedGraph{g, id}})
+	got := post(h, "/workflow/runs", "Bearer "+workflowToken, `{"process":"Echo","arguments":{"text":"hello"}}`)
+	runs.Close(context.Background())
+	writes, completions := store.written(), store.completions()
+	if got.Code != http.StatusOK || len(writes) != 1 || len(completions) != 1 {
+		t.Fatalf("%d %s with %d completions", got.Code, got.Body.String(), len(completions))
+	}
+	if start := recordOf(t, writes[0]); writes[0].Process != 0 || start.Process.Name != "Echo" || completions[0].run.Process != id {
+		t.Fatalf("start %+v completion %+v", writes[0], completions[0].run)
+	}
+}
+
 func TestWorkflowRunRoutesRefuseWithoutTheCredentialAndNeverReachTheStore(t *testing.T) {
 	t.Parallel()
 	g := newWorkflowGraph()
@@ -543,6 +752,23 @@ func TestARunNodeWithoutAStatusReadsAsUnknownNeverAsTheBodyClaims(t *testing.T) 
 	var record workflow.RunRecord
 	if got := workflowGet(h, "GET", "/workflow/runs/"+id, bearer, ""); got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &record) != nil || record.Status != workflow.StatusUnknown {
 		t.Fatalf("read: %d %s", got.Code, got.Body.String())
+	}
+}
+
+func TestWorkflowRunListAcceptsTheRunningAndInterruptedFiltersAndAsksTheStoreForRunningRecords(t *testing.T) {
+	t.Parallel()
+	store := &runStore{}
+	runs := workflow.NewRuns(store, 77, nil)
+	t.Cleanup(func() { runs.Close(context.Background()) })
+	h := runsHandler(newWorkflowGraph(), runs)
+	for _, status := range []string{"running", "interrupted"} {
+		got := workflowGet(h, "GET", "/workflow/runs?status="+status, "Bearer "+workflowToken, "")
+		if got.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", status, got.Code, got.Body.String())
+		}
+		if q := store.lastQuery(); q.Status != "running" {
+			t.Fatalf("%s: query %+v", status, q)
+		}
 	}
 }
 

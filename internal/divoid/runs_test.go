@@ -45,9 +45,9 @@ func TestWriteProcessRunCreatesTheNodeUnderTheRootFillsItAndLinksItToTheRevision
 		}
 		return http.StatusOK, ``
 	})
-	err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "run-x", Status: "completed", Content: []byte(`{"runId":"x"}`), Process: 5})
+	id, err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "run-x", Status: "completed", Content: []byte(`{"runId":"x"}`), Process: 5})
 	got := seen()
-	if err != nil || len(got) != 3 {
+	if err != nil || id != 55 || len(got) != 3 {
 		t.Fatalf("%v %+v", err, got)
 	}
 	if got[0].method != "POST" || got[0].path != "/api/nodes" || got[0].body != `{"type":"process-run","name":"run-x","rootNodeId":77,"skipEmbedding":true,"status":"completed"}` {
@@ -70,7 +70,7 @@ func TestWriteProcessRunCreatesTheNodeUnderTheRootFillsItAndLinksItToTheRevision
 func TestWriteProcessRunLinksNothingForARunThatNeverLoaded(t *testing.T) {
 	t.Parallel()
 	client, seen := recordingServer(t, func(e exchange) (int, string) { return http.StatusOK, `{"id":55}` })
-	if err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "n", Status: "failed", Content: []byte(`{}`)}); err != nil {
+	if _, err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "n", Status: "failed", Content: []byte(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range seen() {
@@ -94,8 +94,8 @@ func TestWriteProcessRunRemovesTheShellWhenItsContentCannotBeSet(t *testing.T) {
 		}
 		return http.StatusOK, ``
 	})
-	if err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "n", Content: []byte(`{}`), Process: 5}); err == nil {
-		t.Fatal("a failed content write reported success")
+	if id, err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "n", Content: []byte(`{}`), Process: 5}); err == nil || id != 0 {
+		t.Fatalf("a failed content write reported id %d, error %v", id, err)
 	}
 	got := seen()
 	if last := got[len(got)-1]; last.method != "DELETE" || last.path != "/api/nodes/55" {
@@ -114,16 +114,111 @@ func TestWriteProcessRunReportsAFailedLink(t *testing.T) {
 		}
 		return http.StatusOK, ``
 	})
-	if err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "n", Status: "failed", Content: []byte(`{}`), Process: 5}); err == nil {
-		t.Fatal("a failed link reported success")
+	if id, err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "n", Status: "failed", Content: []byte(`{}`), Process: 5}); err == nil || id != 55 {
+		t.Fatalf("a failed link reported id %d, error %v", id, err)
+	}
+}
+
+func TestWriteProcessRunThatRequiresItsLinkRemovesTheRecordOfAnExistingProcessItCannotLink(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		status  int
+		listing string
+		kept    int64
+	}{
+		{"the process exists", http.StatusOK, `{"result":[{"id":5}]}`, 0},
+		{"the process cannot be read", http.StatusInternalServerError, `down`, 0},
+		{"there is no such process", http.StatusOK, `{"result":[]}`, 55},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			client, seen := recordingServer(t, func(e exchange) (int, string) {
+				switch {
+				case e.path == "/api/nodes" && e.method == http.MethodGet:
+					return c.status, c.listing
+				case e.path == "/api/nodes":
+					return http.StatusOK, `{"id":55}`
+				case strings.HasSuffix(e.path, "/links"):
+					return http.StatusNotFound, `refused`
+				}
+				return http.StatusOK, ``
+			})
+			id, err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "n", Status: "running", Content: []byte(`{}`), Process: 5, LinkRequired: true})
+			var removed, asked bool
+			for _, e := range seen() {
+				removed = removed || e.method == http.MethodDelete && e.path == "/api/nodes/55"
+				asked = asked || e.method == http.MethodGet && strings.Contains(e.query, "id=5")
+			}
+			if err == nil || id != c.kept || !asked || removed != (c.kept == 0) {
+				t.Fatalf("id %d, error %v, asked %v, removed %v", id, err, asked, removed)
+			}
+		})
+	}
+}
+
+func TestCompleteProcessRunReplacesTheContentThenTheStatusThenLinksTheRevision(t *testing.T) {
+	t.Parallel()
+	client, seen := recordingServer(t, func(exchange) (int, string) { return http.StatusOK, `` })
+	err := client.CompleteProcessRun(context.Background(), 55, workflow.RunWrite{Status: "failed", Content: []byte(`{"runId":"x"}`), Process: 5})
+	got := seen()
+	if err != nil || len(got) != 3 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if got[0].method != "POST" || got[0].path != "/api/nodes/55/content" || got[0].body != `{"runId":"x"}` {
+		t.Fatalf("content %+v", got[0])
+	}
+	if got[1].method != "PATCH" || got[1].path != "/api/nodes/55" || got[1].body != `[{"op":"replace","path":"/status","value":"failed"}]` {
+		t.Fatalf("status %+v", got[1])
+	}
+	if got[2].path != "/api/nodes/55/links" || got[2].body != "5" {
+		t.Fatalf("link %+v", got[2])
+	}
+}
+
+func TestCompleteProcessRunAddsNoLinkWhenNoProcessIsNamed(t *testing.T) {
+	t.Parallel()
+	client, seen := recordingServer(t, func(exchange) (int, string) { return http.StatusOK, `` })
+	if err := client.CompleteProcessRun(context.Background(), 55, workflow.RunWrite{Status: "completed", Content: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := seen(); len(got) != 2 || got[1].method != "PATCH" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestCompleteProcessRunLeavesTheStatusAndTheNodeWhenTheContentIsRefused(t *testing.T) {
+	t.Parallel()
+	client, seen := recordingServer(t, func(exchange) (int, string) { return http.StatusInternalServerError, `down` })
+	if err := client.CompleteProcessRun(context.Background(), 55, workflow.RunWrite{Status: "completed", Content: []byte(`{}`), Process: 5}); err == nil {
+		t.Fatal("a failed content write reported success")
+	}
+	if got := seen(); len(got) != 1 || got[0].path != "/api/nodes/55/content" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestCompleteProcessRunReportsARefusedStatusAndAddsNoLink(t *testing.T) {
+	t.Parallel()
+	client, seen := recordingServer(t, func(e exchange) (int, string) {
+		if e.method == "PATCH" {
+			return http.StatusInternalServerError, `down`
+		}
+		return http.StatusOK, ``
+	})
+	if err := client.CompleteProcessRun(context.Background(), 55, workflow.RunWrite{Status: "completed", Content: []byte(`{}`), Process: 5}); err == nil {
+		t.Fatal("a failed status write reported success")
+	}
+	if got := seen(); len(got) != 2 {
+		t.Fatalf("%+v", got)
 	}
 }
 
 func TestWriteProcessRunWritesNothingMoreWhenTheGraphRefusesTheCreate(t *testing.T) {
 	t.Parallel()
 	client, seen := recordingServer(t, func(e exchange) (int, string) { return http.StatusBadRequest, `refused` })
-	if err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "n", Status: "failed", Content: []byte(`{}`), Process: 5}); err == nil {
-		t.Fatal("a refused create reported success")
+	if id, err := client.WriteProcessRun(context.Background(), workflow.RunWrite{Root: 77, Name: "n", Status: "failed", Content: []byte(`{}`), Process: 5}); err == nil || id != 0 {
+		t.Fatalf("a refused create reported id %d, error %v", id, err)
 	}
 	if got := seen(); len(got) != 1 {
 		t.Fatalf("a run without a node was followed by more requests: %+v", got)

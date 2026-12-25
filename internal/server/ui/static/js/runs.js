@@ -1,6 +1,6 @@
 import { ApiError } from "./api.js";
 import { h } from "./dom.js";
-import { bodyText, formatElapsed, formatTime, shortHash } from "./format.js";
+import { bodyText, formatTime, shortHash } from "./format.js";
 import { renderGraph } from "./graph.js";
 import { layout } from "./layout.js";
 import { buildModel } from "./model.js";
@@ -9,7 +9,7 @@ import { overlayInfo, overlayNotice, takenDetails } from "./overlaypane.js";
 import { createRunPager } from "./pager.js";
 import { badge } from "./parts.js";
 import { runHash, runsHash } from "./router.js";
-import { incompleteNotice, mayBeIncomplete, memberNames, normaliseRun, rangeError, runQuery, statusTone, traceStory } from "./runmodel.js";
+import { elapsedText, incompleteNotice, mayBeIncomplete, memberNames, normaliseRun, rangeError, runQuery, statusTone, traceStory } from "./runmodel.js";
 import { stepPanel, traceRow } from "./trace.js";
 
 const PAGE = 20;
@@ -24,7 +24,7 @@ function unavailableNotice() {
 
 function filterForm(route) {
   const problem = h("p", { class: "field-error", id: "range-error", role: "alert", hidden: !rangeError(route.from, route.to) }, rangeError(route.from, route.to));
-  const status = h("select", { id: "run-status", "aria-label": "Filter by status" }, ...[["", "Any status"], ["completed", "Completed"], ["failed", "Failed"], ["unknown", "Unknown"]].map(([value, text]) => h("option", { value, selected: value === route.status }, text)));
+  const status = h("select", { id: "run-status", "aria-label": "Filter by status" }, ...[["", "Any status"], ["completed", "Completed"], ["failed", "Failed"], ["running", "Running"], ["interrupted", "Interrupted"], ["unknown", "Unknown"]].map(([value, text]) => h("option", { value, selected: value === route.status }, text)));
   const from = h("input", { type: "date", id: "run-from", value: route.from, "aria-label": "Recorded on or after (UTC)", "aria-describedby": "range-error" });
   const to = h("input", { type: "date", id: "run-to", value: route.to, "aria-label": "Recorded on or before (UTC)", "aria-describedby": "range-error" });
   return h(
@@ -59,7 +59,7 @@ function runRow(run, scoped) {
     {},
     h("td", {}, h("a", { href: runHash(run.runId), title: run.runId }, formatTime(run.startedAt))),
     h("td", {}, statusBadge(run.status)),
-    h("td", { class: "num" }, formatElapsed(run.elapsedMs)),
+    h("td", { class: "num" }, elapsedText(run)),
     h("td", {}, run.errorCode ? h("code", {}, run.errorCode) : null),
     h("td", {}, run.via),
     scoped ? null : h("td", {}, h("a", { href: `#/processes/${run.process.id}` }, run.process.name || `process ${run.process.id}`)),
@@ -145,9 +145,9 @@ function runHead(record) {
       "div",
       { class: "meta" },
       h("span", {}, "process ", h("a", { href: `#/processes/${identity.id}` }, identity.name || `process ${identity.id}`)),
-      h("span", {}, "hash ", h("code", { title: identity.hash }, shortHash(identity.hash))),
+      identity.hash ? h("span", {}, "hash ", h("code", { title: identity.hash }, shortHash(identity.hash))) : null,
       h("span", {}, "started ", h("b", { title: record.startedAt }, formatTime(record.startedAt))),
-      h("span", {}, "elapsed ", h("b", {}, formatElapsed(record.elapsedMs))),
+      elapsedText(record) ? h("span", {}, "elapsed ", h("b", {}, elapsedText(record))) : null,
       h("span", {}, "via ", h("b", {}, record.via)),
       h("a", { href: runsHash(identity.id) }, "Runs of this process"),
     ),

@@ -21,13 +21,15 @@ type slowStore struct {
 	written int
 }
 
-func (s *slowStore) WriteProcessRun(context.Context, workflow.RunWrite) error {
+func (s *slowStore) WriteProcessRun(context.Context, workflow.RunWrite) (int64, error) {
 	time.Sleep(200 * time.Millisecond)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.written++
-	return nil
+	return int64(s.written), nil
 }
+
+func (s *slowStore) CompleteProcessRun(context.Context, int64, workflow.RunWrite) error { return nil }
 
 func (s *slowStore) ListProcessRuns(context.Context, workflow.RunQuery) (workflow.RunPage, error) {
 	return workflow.RunPage{}, nil
