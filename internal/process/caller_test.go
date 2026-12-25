@@ -5,6 +5,7 @@ package process
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -500,5 +501,42 @@ func TestAskAssessmentUsesAcceptedClarifications(t *testing.T) {
 	}
 	if assessment["task"] != "Draft for the audience I select" || assessment["parameters"].(map[string]any)["notes"] != "Public workshop; staff briefing" {
 		t.Fatal("assessment rewrote original request", assessment)
+	}
+}
+
+func TestWaitReturnsAtOnceWhenNoTaskWasEverStarted(t *testing.T) {
+	o, _, _ := callerFixture(t, nil)
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := NewTaskController(context.Background(), o).Wait(ended); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWaitHoldsAPausedTaskUntilTheStoppedServiceHasStoredItsReceipt(t *testing.T) {
+	o, store, _ := callerFixture(t, nil)
+	service, stop := context.WithCancel(context.Background())
+	defer stop()
+	c := NewTaskController(service, o)
+	event, err := c.Start(context.Background(), TaskRequest{Task: "Convert ten degrees Celsius"})
+	if err != nil || event.Outcome != "awaiting_input" {
+		t.Fatal("the task did not pause", err, event.Outcome)
+	}
+	short, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := c.Wait(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("a running task was not waited for", err)
+	}
+	stop()
+	if err := c.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	finished, err := c.Get(event.TaskID)
+	if err != nil || finished.RunID <= 0 {
+		t.Fatal("no receipt when the wait ended", err, finished.RunID)
+	}
+	var receipt taskReceipt
+	if decode(store.nodes[finished.RunID].Content, &receipt) != nil || receipt.RunID != event.TaskID {
+		t.Fatal("the stored receipt is not the stopped task's")
 	}
 }
