@@ -37,6 +37,7 @@ func taskDecode(w http.ResponseWriter, r *http.Request, target any, max int64) b
 
 type taskContinuations interface {
 	Start(context.Context, process.TaskRequest) (process.TaskEvent, error)
+	StartDetached(process.TaskRequest) (process.TaskEvent, error)
 	Get(string) (process.TaskEvent, error)
 	Input(context.Context, string, process.CallerAnswer) (process.TaskEvent, error)
 	Cancel(string) (process.TaskEvent, error)
@@ -49,6 +50,11 @@ func handleTaskRunsWithController(operator *process.Operator, controller taskCon
 		if !taskAuth(w, r, operator) {
 			return
 		}
+		wait, err := queryFlag(r, "wait", true)
+		if err != nil {
+			writeTaskError(w, http.StatusBadRequest, "invalid_request", "wait must be a boolean")
+			return
+		}
 		var request process.TaskRequest
 		if !taskDecode(w, r, &request, 8192) {
 			return
@@ -58,8 +64,17 @@ func handleTaskRunsWithController(operator *process.Operator, controller taskCon
 				writeTaskError(w, 503, "caller_unavailable", "task continuation unavailable")
 				return
 			}
-			event, err := controller.Start(r.Context(), request)
+			var event process.TaskEvent
+			if wait {
+				event, err = controller.Start(r.Context(), request)
+			} else {
+				event, err = controller.StartDetached(request)
+			}
 			writeTaskEvent(w, r, event, err)
+			return
+		}
+		if !wait {
+			writeTaskError(w, http.StatusServiceUnavailable, "caller_unavailable", "task continuation unavailable")
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), RunBound)

@@ -67,19 +67,36 @@ func NewTaskController(ctx context.Context, o *Operator) *TaskController {
 }
 
 func (c *TaskController) Start(ctx context.Context, request TaskRequest) (TaskEvent, error) {
+	task, err := c.admit(request)
+	if err != nil {
+		return TaskEvent{}, err
+	}
+	return task.wait(ctx)
+}
+
+// StartDetached admits a task like Start and returns its state without waiting for it.
+func (c *TaskController) StartDetached(request TaskRequest) (TaskEvent, error) {
+	task, err := c.admit(request)
+	if err != nil {
+		return TaskEvent{}, err
+	}
+	return task.current(), nil
+}
+
+func (c *TaskController) admit(request TaskRequest) (*callerTask, error) {
 	if c == nil || c.operator == nil || !c.operator.CallerEnabled() {
-		return TaskEvent{}, failure("caller_unavailable", "caller continuation is not configured")
+		return nil, failure("caller_unavailable", "caller continuation is not configured")
 	}
 	if request.Parameters == nil {
 		request.Parameters = map[string]any{}
 	}
 	raw, err := json.Marshal(request)
 	if err != nil || len(raw) > 8192 || len(request.Task) > 4096 || !utf8.ValidString(request.Task) || strings.TrimSpace(request.Task) == "" {
-		return TaskEvent{}, failure("invalid_request", "invalid task contract")
+		return nil, failure("invalid_request", "invalid task contract")
 	}
 	var owned TaskRequest
 	if decode(string(raw), &owned) != nil {
-		return TaskEvent{}, failure("invalid_request", "invalid task contract")
+		return nil, failure("invalid_request", "invalid task contract")
 	}
 	c.mu.Lock()
 	if c.task != nil {
@@ -88,12 +105,12 @@ func (c *TaskController) Start(ctx context.Context, request TaskRequest) (TaskEv
 		c.task.mu.Unlock()
 		if active {
 			c.mu.Unlock()
-			return TaskEvent{}, failure("task_busy", "another logical task is active")
+			return nil, failure("task_busy", "another logical task is active")
 		}
 	}
 	if c.service.Err() != nil {
 		c.mu.Unlock()
-		return TaskEvent{}, failure("continuation_unavailable", "service is stopping")
+		return nil, failure("continuation_unavailable", "service is stopping")
 	}
 	deadline := time.Now().Add(c.duration)
 	worker, cancel := context.WithDeadline(c.service, deadline)
@@ -123,7 +140,7 @@ func (c *TaskController) Start(ctx context.Context, request TaskRequest) (TaskEv
 		task.mu.Unlock()
 		cancel()
 	}()
-	return task.wait(ctx)
+	return task, nil
 }
 
 // Wait blocks until no task is running, its receipt write included, or until ctx ends.
@@ -166,10 +183,7 @@ func (c *TaskController) Get(id string) (TaskEvent, error) {
 	if err != nil {
 		return TaskEvent{}, err
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.expireLocked()
-	return t.snapshotLocked(), nil
+	return t.current(), nil
 }
 
 func (c *TaskController) Input(ctx context.Context, id string, input CallerAnswer) (TaskEvent, error) {
@@ -271,6 +285,12 @@ func (t *callerTask) expireLocked() {
 	t.event.Outcome = "failed"
 	t.event.Error = failure(t.stopCode, "logical task stopped")
 	t.publishLocked()
+}
+func (t *callerTask) current() TaskEvent {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.expireLocked()
+	return t.snapshotLocked()
 }
 func (t *callerTask) snapshotLocked() TaskEvent {
 	raw, _ := json.Marshal(t.event)

@@ -120,10 +120,13 @@ func replyFor(record loop.Record) string {
 	return fallbackReply
 }
 
-func verboseRequested(r *http.Request) (bool, error) {
-	values, present := r.URL.Query()["verbose"]
-	if !present || values[0] == "" {
-		return present, nil
+func queryFlag(r *http.Request, name string, absent bool) (bool, error) {
+	values, present := r.URL.Query()[name]
+	if !present {
+		return absent, nil
+	}
+	if values[0] == "" {
+		return true, nil
 	}
 	return strconv.ParseBool(values[0])
 }
@@ -132,7 +135,7 @@ const maxRequestBodyBytes = runhttp.MaxBodyBytes
 
 func handleRuns(turn *loop.Turn) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		verbose, err := verboseRequested(r)
+		verbose, err := queryFlag(r, "verbose", false)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, codeInvalidRequest, "verbose must be a boolean")
 			return
