@@ -458,7 +458,12 @@ func TestARunCutByShutdownIsRecordedWithTheShutdownError(t *testing.T) {
 			t.Fatalf("%s answered %d %s, want 503 with the shutdown error", route.path, reply.Code, reply.Body.String())
 		}
 		waitWritten(t, store, 1)
-		record := recordOf(t, store.written()[0])
+		filed := store.written()[0]
+		if route.via == workflow.ViaWorkflow {
+			waitCompleted(t, store, 1)
+			filed = store.completions()[0].run
+		}
+		record := recordOf(t, filed)
 		if record.Via != route.via || record.Error == nil || record.Error.Code != "shutdown" {
 			t.Fatalf("%s recorded %+v, want a record of %s carrying the shutdown error", route.path, record, route.via)
 		}

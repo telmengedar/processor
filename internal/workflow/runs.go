@@ -26,12 +26,19 @@ const (
 	ViaWorkflow    = "workflow"
 )
 
+// StatusRunning is the status a run is filed with when it starts.
+const StatusRunning = "running"
+
+// StatusInterrupted reads a run still filed as running that this service is no longer executing.
+const StatusInterrupted = "interrupted"
+
 // StatusUnknown is the status of a run node that carries none.
 const StatusUnknown = "unknown"
 
 const (
 	runQueueSize  = 64
 	runWriteBound = 30 * time.Second
+	runEndBound   = time.Minute
 	runNamePrefix = "run-"
 )
 
@@ -40,13 +47,14 @@ var runIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // ErrRunNotFound reports that no run record carries the requested id.
 var ErrRunNotFound = errors.New("run not found")
 
-// RunWrite is one run record handed to the graph, with the root it is filed under, the status it carries and the process root it links to (zero for none).
+// RunWrite is one run record handed to the graph, with the root it is filed under, the status it carries and the process root it links to (zero for none); LinkRequired leaves no record behind when an existing process cannot be linked.
 type RunWrite struct {
-	Root    int64
-	Name    string
-	Status  string
-	Content []byte
-	Process int64
+	Root         int64
+	Name         string
+	Status       string
+	Content      []byte
+	Process      int64
+	LinkRequired bool
 }
 
 // RunQuery selects one page of run nodes by exact name, status, linked process and creation window; an empty field leaves its dimension open.
@@ -74,9 +82,10 @@ type RunPage struct {
 	Continue *int
 }
 
-// RunStore files and lists run records in the graph.
+// RunStore files, completes and lists run records in the graph; WriteProcessRun returns a zero id when it leaves no record to complete.
 type RunStore interface {
-	WriteProcessRun(context.Context, RunWrite) error
+	WriteProcessRun(context.Context, RunWrite) (int64, error)
+	CompleteProcessRun(context.Context, int64, RunWrite) error
 	ListProcessRuns(context.Context, RunQuery) (RunPage, error)
 }
 
@@ -133,7 +142,7 @@ type RunFilter struct {
 	Continue int
 }
 
-// Finished is a run that has ended, as the handler that ran it hands it over.
+// Finished is a run as its handler hands it over: to Record once ended, and before that to Start.
 type Finished struct {
 	RunID    string
 	Via      string
@@ -141,13 +150,17 @@ type Finished struct {
 	Elapsed  time.Duration
 	Request  process.Request
 	Response process.Response
+
+	node int64
 }
 
-// Runs records finished runs through one bounded background writer and reads them back.
+// Runs files run records, finished ones through one bounded background writer, and reads them back.
 type Runs struct {
 	store  RunStore
 	root   int64
 	logger *slog.Logger
+
+	running sync.Map
 
 	mu     sync.RWMutex
 	closed bool
@@ -186,14 +199,44 @@ func NewRunID() string {
 // ValidRunID reports whether id has the shape of a minted run id.
 func ValidRunID(id string) bool { return runIDPattern.MatchString(id) }
 
+// Start files run as running, linked to the process it selects by id, for Record to complete; on ErrGraphUnavailable the run must not execute.
+func (r *Runs) Start(ctx context.Context, run Finished) (Finished, error) {
+	ctx, cancel := context.WithTimeout(ctx, runWriteBound)
+	defer cancel()
+	run.Response = process.Response{Process: process.Identity{ID: run.Request.ProcessID, Name: run.Request.Process}, Status: StatusRunning, Trace: []process.Trace{}}
+	r.running.Store(run.RunID, time.Time{})
+	write, err := r.encode(run)
+	if err == nil {
+		write.LinkRequired = true
+		run.node, err = r.store.WriteProcessRun(ctx, write)
+	}
+	if run.node == 0 {
+		r.running.Delete(run.RunID)
+		r.logger.Warn("run refused, its start was not written", "run", run.RunID, "error", err)
+		return run, ErrGraphUnavailable
+	}
+	if err != nil {
+		r.logger.Warn("run record not linked", "run", run.RunID, "error", err)
+	}
+	return run, nil
+}
+
+// Release ends the execution of a started run that was never handed to Record.
+func (r *Runs) Release(run Finished) {
+	r.running.CompareAndSwap(run.RunID, time.Time{}, time.Now())
+}
+
 // Record queues a finished run without ever blocking; a full or closed queue drops it.
 func (r *Runs) Record(run Finished) {
 	if r == nil {
 		return
 	}
+	r.forgetEnded()
+	r.endsBy(run, time.Now().Add(runEndBound))
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.closed {
+		r.endsBy(run, time.Now())
 		r.droppedShutdown.Add(1)
 		return
 	}
@@ -201,9 +244,30 @@ func (r *Runs) Record(run Finished) {
 	case r.queue <- run:
 		r.enqueued.Add(1)
 	default:
+		r.endsBy(run, time.Now())
 		r.droppedQueue.Add(1)
 		r.logger.Warn("run record dropped", "reason", "queue_full", "dropped", r.droppedQueue.Load())
 	}
+}
+
+func (r *Runs) endsBy(run Finished, until time.Time) {
+	if run.node != 0 {
+		r.running.Store(run.RunID, until)
+	}
+}
+
+func (r *Runs) forgetEnded() {
+	r.running.Range(func(id, until any) bool {
+		if ended := until.(time.Time); !ended.IsZero() && time.Since(ended) > runEndBound {
+			r.running.Delete(id)
+		}
+		return true
+	})
+}
+
+func (r *Runs) readsAsRunning(id string, asked time.Time) bool {
+	until, ok := r.running.Load(id)
+	return ok && (until.(time.Time).IsZero() || until.(time.Time).After(asked))
 }
 
 // Stats reports the recorder's counters.
@@ -232,6 +296,7 @@ func (r *Runs) write() {
 	defer close(r.done)
 	for run := range r.queue {
 		if r.stop.Load() {
+			r.endsBy(run, time.Now())
 			r.droppedShutdown.Add(1)
 			continue
 		}
@@ -239,6 +304,7 @@ func (r *Runs) write() {
 		err := r.file(ctx, run)
 		cancel()
 		if err != nil {
+			r.endsBy(run, time.Now())
 			r.failed.Add(1)
 			r.logger.Warn("run record not written", "run", run.RunID, "error", err)
 			continue
@@ -248,12 +314,24 @@ func (r *Runs) write() {
 }
 
 func (r *Runs) file(ctx context.Context, run Finished) error {
-	record := buildRecord(run)
-	content, err := json.Marshal(record)
+	write, err := r.encode(run)
 	if err != nil {
 		return err
 	}
-	return r.store.WriteProcessRun(ctx, RunWrite{Root: r.root, Name: runName(record.RunID), Status: record.Status, Content: content, Process: record.Process.ID})
+	if run.node == 0 {
+		_, err = r.store.WriteProcessRun(ctx, write)
+		return err
+	}
+	if run.Request.ProcessID > 0 {
+		write.Process = 0
+	}
+	return r.store.CompleteProcessRun(ctx, run.node, write)
+}
+
+func (r *Runs) encode(run Finished) (RunWrite, error) {
+	record := buildRecord(run)
+	content, err := json.Marshal(record)
+	return RunWrite{Root: r.root, Name: runName(record.RunID), Status: record.Status, Content: content, Process: record.Process.ID}, err
 }
 
 func buildRecord(run Finished) RunRecord {
@@ -281,14 +359,19 @@ func runName(id string) string { return runNamePrefix + id }
 
 // List returns one page of run summaries, newest first.
 func (r *Runs) List(ctx context.Context, filter RunFilter) (RunList, error) {
-	page, err := r.store.ListProcessRuns(ctx, RunQuery{Root: r.root, Status: filter.Status, Process: filter.Process, From: filter.From, To: filter.To, Count: filter.Count, Continue: filter.Continue})
+	stored := filter.Status
+	if stored == StatusInterrupted {
+		stored = StatusRunning
+	}
+	asked := time.Now()
+	page, err := r.store.ListProcessRuns(ctx, RunQuery{Root: r.root, Status: stored, Process: filter.Process, From: filter.From, To: filter.To, Count: filter.Count, Continue: filter.Continue})
 	if err != nil {
 		return RunList{}, ErrGraphUnavailable
 	}
 	list := RunList{Runs: make([]RunSummary, 0, len(page.Rows)), Continue: page.Continue, Recording: r.Stats()}
 	for _, row := range page.Rows {
-		record, ok := decodeRecord(row)
-		if !ok {
+		record, ok := r.decode(row, asked)
+		if !ok || filter.Status != "" && record.Status != filter.Status {
 			continue
 		}
 		summary := RunSummary{RunID: record.RunID, Process: record.Process, Via: record.Via, StartedAt: record.StartedAt, ElapsedMS: record.ElapsedMS, Status: record.Status}
@@ -305,6 +388,7 @@ func (r *Runs) Get(ctx context.Context, id string) (RunRecord, error) {
 	if !ValidRunID(id) {
 		return RunRecord{}, ErrRunNotFound
 	}
+	asked := time.Now()
 	page, err := r.store.ListProcessRuns(ctx, RunQuery{Root: r.root, Name: runName(id), Count: 2})
 	if err != nil {
 		return RunRecord{}, ErrGraphUnavailable
@@ -313,14 +397,14 @@ func (r *Runs) Get(ctx context.Context, id string) (RunRecord, error) {
 		if row.Name != runName(id) {
 			continue
 		}
-		if record, ok := decodeRecord(row); ok {
+		if record, ok := r.decode(row, asked); ok {
 			return record, nil
 		}
 	}
 	return RunRecord{}, ErrRunNotFound
 }
 
-func decodeRecord(row RunRow) (RunRecord, bool) {
+func (r *Runs) decode(row RunRow, asked time.Time) (RunRecord, bool) {
 	d := json.NewDecoder(strings.NewReader(row.Content))
 	d.UseNumber()
 	var record RunRecord
@@ -328,8 +412,13 @@ func decodeRecord(row RunRow) (RunRecord, bool) {
 		return RunRecord{}, false
 	}
 	record.Status = row.Status
-	if record.Status == "" {
+	switch record.Status {
+	case "":
 		record.Status = StatusUnknown
+	case StatusRunning:
+		if !r.readsAsRunning(record.RunID, asked) {
+			record.Status = StatusInterrupted
+		}
 	}
 	return record, true
 }

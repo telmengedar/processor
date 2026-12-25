@@ -206,18 +206,29 @@ func (g *memGraph) ListProcesses(_ context.Context, q workflow.ProcessQuery) (wo
 	return page, nil
 }
 
-func (g *memGraph) WriteProcessRun(_ context.Context, run workflow.RunWrite) error {
+func (g *memGraph) WriteProcessRun(_ context.Context, run workflow.RunWrite) (int64, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.lossy && len(g.runs) == 0 {
 		g.lossy = false
-		return errOutage
+		return 0, errOutage
 	}
 	id := g.allocate("process-run", run.Name)
 	g.created[id] = epoch.Add(time.Duration(len(g.runs)+1) * runSpacing)
 	g.runs = append(g.runs, workflow.RunRow{Name: run.Name, Content: string(run.Content), Status: run.Status})
 	g.runIDs = append(g.runIDs, id)
 	g.edges = append(g.edges, process.Edge{Source: id, Target: run.Process, LinkType: "Unidirectional"})
+	return id, nil
+}
+
+func (g *memGraph) CompleteProcessRun(_ context.Context, id int64, run workflow.RunWrite) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	i := slices.Index(g.runIDs, id)
+	g.runs[i].Content, g.runs[i].Status = string(run.Content), run.Status
+	if run.Process > 0 {
+		g.edges = append(g.edges, process.Edge{Source: id, Target: run.Process, LinkType: "Unidirectional"})
+	}
 	return nil
 }
 

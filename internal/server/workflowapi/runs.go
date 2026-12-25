@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/telmengedar/processor/internal/process"
@@ -28,12 +29,16 @@ func (a *api) startRun(r *http.Request) wire.Reply {
 	if !ok {
 		return wire.Fail(http.StatusBadRequest, wire.InvalidRequest, runhttp.RequestMessage)
 	}
-	id := workflow.NewRunID()
-	started := time.Now()
-	response := runhttp.Run(r.Context(), a.engine, request)
-	elapsed := time.Since(started)
-	a.runs.Record(workflow.Finished{RunID: id, Via: workflow.ViaWorkflow, Started: started, Elapsed: elapsed, Request: request, Response: response})
-	return wire.OK(runhttp.Status(response), wire.RunStarted{RunID: id, Response: response})
+	run, err := a.runs.Start(r.Context(), workflow.Finished{RunID: workflow.NewRunID(), Via: workflow.ViaWorkflow, Started: time.Now(), Request: request})
+	if err != nil {
+		return wire.Fail(http.StatusBadGateway, wire.GraphUnavailable, "the run was not started because its record could not be written")
+	}
+	defer a.runs.Release(run)
+	begun := time.Now()
+	run.Response = runhttp.Run(r.Context(), a.engine, request)
+	run.Elapsed = time.Since(begun)
+	a.runs.Record(run)
+	return wire.OK(runhttp.Status(run.Response), wire.RunStarted{RunID: run.RunID, Response: run.Response})
 }
 
 func runsUnavailable() wire.Reply {
@@ -53,7 +58,7 @@ func (a *api) listRuns(r *http.Request) wire.Reply {
 	}
 	filter, ok := runFilter(r.URL.Query())
 	if !ok {
-		return wire.Fail(http.StatusBadRequest, wire.InvalidRequest, "count must be 1 to 100, continue a non-negative cursor, process a positive id, status completed, failed or unknown, and from and to RFC 3339 times")
+		return wire.Fail(http.StatusBadRequest, wire.InvalidRequest, "count must be 1 to 100, continue a non-negative cursor, process a positive id, status completed, failed, running, interrupted or unknown, and from and to RFC 3339 times")
 	}
 	list, err := a.runs.List(r.Context(), filter)
 	if err != nil {
@@ -72,7 +77,7 @@ func runFilter(values url.Values) (workflow.RunFilter, bool) {
 	filter.Process = int64(processID)
 	ok := countOK && cursorOK && processOK && filter.Count >= 1 && filter.Count <= maxRunPage && filter.Continue >= 0 && filter.Process >= 0
 	ok = ok && (!values.Has("process") || filter.Process > 0)
-	ok = ok && (filter.Status == "" || filter.Status == "completed" || filter.Status == "failed" || filter.Status == workflow.StatusUnknown)
+	ok = ok && slices.Contains([]string{"", "completed", "failed", workflow.StatusRunning, workflow.StatusInterrupted, workflow.StatusUnknown}, filter.Status)
 	return filter, ok && validTime(filter.From) && validTime(filter.To)
 }
 

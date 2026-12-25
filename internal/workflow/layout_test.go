@@ -433,10 +433,12 @@ func TestAdoptingARevisionWhoseRootCarriesALayoutNodeIsNotRefusedAsOwned(t *test
 
 type linkedRuns struct{ rows []workflow.RunRow }
 
-func (s *linkedRuns) WriteProcessRun(_ context.Context, run workflow.RunWrite) error {
+func (s *linkedRuns) WriteProcessRun(_ context.Context, run workflow.RunWrite) (int64, error) {
 	s.rows = append(s.rows, workflow.RunRow{Name: run.Name, Content: string(run.Content), Status: run.Status})
-	return nil
+	return int64(len(s.rows)), nil
 }
+
+func (s *linkedRuns) CompleteProcessRun(context.Context, int64, workflow.RunWrite) error { return nil }
 
 func (s *linkedRuns) ListProcessRuns(context.Context, workflow.RunQuery) (workflow.RunPage, error) {
 	return workflow.RunPage{Rows: s.rows}, nil

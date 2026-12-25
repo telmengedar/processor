@@ -1,4 +1,4 @@
-const STATUSES = ["completed", "failed", "unknown"];
+const STATUSES = ["completed", "failed", "running", "interrupted", "unknown"];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function validDay(day) {

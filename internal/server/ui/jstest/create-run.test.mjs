@@ -118,6 +118,16 @@ test("Failed run UI retains returned trace/output when async recording is not av
   assert.match(root.textContent, /retained/);
 });
 
+test("a run record that still reads running is reported as not available yet", async () => {
+  let asked = 0;
+  const root = runForm({ client: { startRun: async () => ({ runId: "synthetic-run", response: { status: "completed", output: {}, trace: [] } }), run: async () => (asked++, { status: "running" }) }, revision: { process: { id: 71 }, blueprint: echoBlueprint() } });
+  await submit(root.querySelector("form"));
+  await button(root, "Check run record").click();
+  assert.equal(asked, 1);
+  assert.match(root.textContent, /Run record not available yet/);
+  assert.doesNotMatch(root.textContent, /Run record is available/);
+});
+
 async function newEditor(over = {}) {
   globalThis.window = { location: { hash: "#/processes/new" } };
   const store = over.store || createDraftStore(null);

@@ -57,6 +57,21 @@ test("an unknown or unrecognised status never takes the completed tone", () => {
   assert.equal(statusTone("mystery"), "warn");
 });
 
+test("a running or interrupted run is offered as a filter, warns and shows no elapsed time", async () => {
+  for (const status of ["running", "interrupted"]) {
+    assert.equal(parseRoute(`#/runs?status=${status}`).status, status);
+    const c = clientOf({ runs: () => ({ runs: [{ ...summary(1, status), elapsedMs: 0 }], recording: none }) });
+    const view = await runsView(c, { id: "", status, from: "", to: "" });
+    assert.equal(c.calls[0].status, status);
+    assert.deepEqual(badges(view), [status]);
+    assert.ok(findAll(view, (n) => n.tag === "option").some((o) => text(o).toLowerCase() === status), status);
+    assert.ok(!text(view).includes("0 ms"), status);
+    const detail = await runView(clientOf({ run: () => record({ status, elapsedMs: 0, process: { id: 7, name: "", hash: "" }, trace: [], output: undefined }) }), { runId: "abc", step: "" });
+    assert.ok(!text(detail).includes("elapsed "), status);
+    assert.ok(!text(detail).includes("hash "), status);
+  }
+});
+
 test("day filters become UTC bounds and the query keeps only what is set", () => {
   assert.equal(fromBound("2026-12-01"), "2026-12-01T00:00:00Z");
   assert.equal(toBound("2026-12-01"), "2026-12-02T00:00:00Z");

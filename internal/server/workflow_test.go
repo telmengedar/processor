@@ -404,7 +404,7 @@ func TestWorkflowErrorsCarryTheirOwnMessages(t *testing.T) {
 		{"process list outage", workflowHandler(outage, workflowToken), "GET", "/workflow/processes", bearer, "", 502, "the graph could not be read"},
 		{"run list outage", runsHandler(newWorkflowGraph(), failing), "GET", "/workflow/runs", bearer, "", 502, "the graph could not be read"},
 		{"bad run body", withRuns, "POST", "/workflow/runs", bearer, "not JSON", 400, "expected process selector and arguments object"},
-		{"bad run filter", withRuns, "GET", "/workflow/runs?count=0", bearer, "", 400, "count must be 1 to 100, continue a non-negative cursor, process a positive id, status completed, failed or unknown, and from and to RFC 3339 times"},
+		{"bad run filter", withRuns, "GET", "/workflow/runs?count=0", bearer, "", 400, "count must be 1 to 100, continue a non-negative cursor, process a positive id, status completed, failed, running, interrupted or unknown, and from and to RFC 3339 times"},
 	}
 	for _, c := range cases {
 		got := workflowGet(c.h, c.method, c.path, c.token, c.body)

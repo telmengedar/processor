@@ -26,12 +26,14 @@ type recordStore struct {
 	writes []workflow.RunWrite
 }
 
-func (s *recordStore) WriteProcessRun(_ context.Context, run workflow.RunWrite) error {
+func (s *recordStore) WriteProcessRun(_ context.Context, run workflow.RunWrite) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.writes = append(s.writes, run)
-	return nil
+	return int64(len(s.writes)), nil
 }
+
+func (s *recordStore) CompleteProcessRun(context.Context, int64, workflow.RunWrite) error { return nil }
 
 func (s *recordStore) ListProcessRuns(context.Context, workflow.RunQuery) (workflow.RunPage, error) {
 	return workflow.RunPage{}, nil
