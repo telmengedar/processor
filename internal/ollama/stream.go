@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"unicode/utf8"
 )
@@ -34,7 +33,7 @@ func decodeChat(r io.Reader, strictUTF8 bool, limit int) (chatResponse, error) {
 			return chatResponse{}, err
 		}
 		if chunk.Error != "" {
-			return chatResponse{}, fmt.Errorf("the endpoint reported: %s", chunk.Error)
+			return chatResponse{}, reportedError(chunk.Error)
 		}
 		whole.merge(chunk)
 		if limit > 0 && whole.size() > limit {

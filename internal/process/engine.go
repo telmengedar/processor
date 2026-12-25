@@ -260,7 +260,8 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					call.MaxTokens = *step.MaxOutputTokens
 				}
 				var attempts []Attempt
-				for attempt := 0; ; attempt++ {
+				retried, repeated := 0, false
+				for {
 					if ctx.Err() != nil {
 						err = failure("process_cancelled", "process deadline or cancellation reached")
 						break
@@ -290,6 +291,8 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 							code, message = "model_budget_refused", "model budget refused"
 						case errors.Is(callErr, completion.ErrModelRateLimited):
 							code, message = "model_rate_limited", "model rate limited"
+						case errors.Is(callErr, completion.ErrModelReplyUnreadable):
+							code, message = "invalid_decision", "the model server could not read the model's tool call"
 						}
 						entry.Outcome = code
 						err = failure(code, message)
@@ -323,10 +326,15 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					if len(attempts) > 1 {
 						trace.Attempts = attempts
 					}
+					if errors.Is(callErr, completion.ErrModelReplyUnreadable) && !repeated && calls < maxJudgements {
+						repeated = true
+						continue
+					}
 					retry := step.NoAnswerRetry
-					if entry.Outcome != "no_answer" && entry.Outcome != "output_limit" || retry == nil || attempt >= retry.Attempts {
+					if entry.Outcome != "no_answer" && entry.Outcome != "output_limit" || retry == nil || retried >= retry.Attempts {
 						break
 					}
+					retried++
 					if retry.Temperature != nil {
 						call.Temperature = retry.Temperature
 					}

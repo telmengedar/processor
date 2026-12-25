@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -86,10 +87,17 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusInternalServerError && unreadableReply(errorEntry(resp.Body)) {
+			return completion.Result{}, completion.ErrModelReplyUnreadable
+		}
 		return completion.Result{}, fmt.Errorf("completion status %d", resp.StatusCode)
 	}
 	wire, err := decodeChat(resp.Body, false, completionBytes)
 	if err != nil {
+		var reported reportedError
+		if errors.As(err, &reported) && unreadableReply(string(reported)) {
+			return completion.Result{}, completion.ErrModelReplyUnreadable
+		}
 		return completion.Result{}, fmt.Errorf("decode completion: %w", err)
 	}
 	result := completion.Result{Thinking: thinking, Text: wire.Message.Content, Reasoning: wire.Message.Thinking, Temperature: temperature, FrequencyPenalty: in.FrequencyPenalty, FinishReason: wire.DoneReason, Usage: translateUsage(wire.PromptEvalCount, wire.EvalCount), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatRoute)}}
