@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -25,13 +26,39 @@ type revision struct {
 	allocated []int64
 }
 
-func allocated(p process.Publication) []int64 {
+func existingMembers(b process.Blueprint, binding *MemberBinding) []process.ExistingMember {
+	if binding == nil {
+		return nil
+	}
+	existing := process.ExistingMember{Symbol: binding.Symbol, ID: binding.ID}
+	for _, node := range b.Nodes {
+		if node.Symbol != binding.Symbol {
+			continue
+		}
+		if content, declared := process.DeclaredContent(b, node); declared {
+			existing.SHA256 = process.Hash(content)
+		}
+	}
+	return []process.ExistingMember{existing}
+}
+
+func refusedBinding(err error) error {
+	var refusal *process.Error
+	if errors.As(err, &refusal) {
+		return &Rejected{Message: refusal.Message}
+	}
+	return ErrGraphUnavailable
+}
+
+func allocated(p process.Publication, binding *MemberBinding) []int64 {
 	var ids []int64
 	if p.ProcessID > 0 {
 		ids = append(ids, p.ProcessID)
 	}
-	for _, id := range p.Members {
-		ids = append(ids, id)
+	for symbol, id := range p.Members {
+		if binding == nil || symbol != binding.Symbol {
+			ids = append(ids, id)
+		}
 	}
 	slices.Sort(ids)
 	return ids
@@ -51,7 +78,7 @@ func (l *Loops) freeRevisionName(ctx context.Context, loopName string, from int)
 	return "", &PublicationFailure{NoFreeName: true}
 }
 
-func (l *Loops) publishRevision(ctx context.Context, loopName string, number int, b process.Blueprint, base int64, note string) (revision, error) {
+func (l *Loops) publishRevision(ctx context.Context, loopName string, number int, b process.Blueprint, binding *MemberBinding, base int64, note string) (revision, error) {
 	name, err := l.freeRevisionName(ctx, loopName, number)
 	if err != nil {
 		return revision{}, err
@@ -61,11 +88,14 @@ func (l *Loops) publishRevision(ctx context.Context, loopName string, number int
 	if !validation.Valid {
 		return revision{}, &Invalid{Validation: validation}
 	}
-	published, err := process.Import(ctx, rooted{l.Store, l.Root}, b)
+	published, err := process.Import(ctx, rooted{l.Store, l.Root}, b, existingMembers(b, binding)...)
 	if err != nil {
-		return revision{}, &PublicationFailure{Allocated: allocated(published)}
+		if published.Hold && published.ProcessID == 0 && !published.UncertainAllocation {
+			return revision{}, refusedBinding(err)
+		}
+		return revision{}, &PublicationFailure{Allocated: allocated(published, binding)}
 	}
-	ids := allocated(published)
+	ids := allocated(published, binding)
 	placed := map[int64]process.Position{}
 	for _, node := range b.Nodes {
 		if node.Position != nil {
@@ -132,7 +162,7 @@ func (l *Loops) Create(ctx context.Context, request NewLoop) (Published, error) 
 	if request.Adopt != nil {
 		first, err = l.adopt(ctx, *request.Adopt, request.Note)
 	} else {
-		first, err = l.publishRevision(ctx, request.Name, 1, *request.Blueprint, 0, request.Note)
+		first, err = l.publishRevision(ctx, request.Name, 1, *request.Blueprint, request.Binding, 0, request.Note)
 	}
 	if err != nil {
 		return Published{}, err
@@ -176,7 +206,7 @@ func (l *Loops) Publish(ctx context.Context, id int64, request NewRevision) (Pub
 	if request.BaseRevision != body.Current {
 		return Published{}, &RevisionConflict{Current: body.Current}
 	}
-	next, err := l.publishRevision(ctx, node.Name, len(body.History)+1, request.Blueprint, body.Current, request.Note)
+	next, err := l.publishRevision(ctx, node.Name, len(body.History)+1, request.Blueprint, request.Binding, body.Current, request.Note)
 	if err != nil {
 		return Published{}, err
 	}

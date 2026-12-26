@@ -46,25 +46,8 @@ func bindExisting(ctx context.Context, p Publisher, b Blueprint, bindings []Exis
 			return refuse()
 		}
 	}
-	var content string
-	if b.Version == 2 && member.Type != "process-step" && member.Type != "process-tool" {
-		var ok bool
-		content, ok = member.Body.(string)
-		if !ok {
-			return refuse()
-		}
-	} else {
-		body, err := resolveSymbols(jsonValue(member.Body), func(string) (int64, bool) { return 0, false })
-		if err != nil {
-			return refuse()
-		}
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return refuse()
-		}
-		content = string(raw)
-	}
-	if Hash(content) != binding.SHA256 {
+	content, declared := DeclaredContent(b, *member)
+	if !declared || Hash(content) != binding.SHA256 {
 		return refuse()
 	}
 	bound := &boundMember{binding: binding, expected: loop.Anchor{ID: binding.ID, Type: member.Type, Name: member.Name, Content: content}, reader: reader}
@@ -74,9 +57,26 @@ func bindExisting(ctx context.Context, p Publisher, b Blueprint, bindings []Exis
 	return bound, nil
 }
 
+// DeclaredContent is the content an existing node must hold to be bound as member of b, and false when the member declares none.
+func DeclaredContent(b Blueprint, member DraftNode) (string, bool) {
+	if b.Version == 2 && member.Type != "process-step" && member.Type != "process-tool" {
+		content, ok := member.Body.(string)
+		return content, ok
+	}
+	body, err := resolveSymbols(jsonValue(member.Body), func(string) (int64, bool) { return 0, false })
+	if err != nil {
+		return "", false
+	}
+	raw, err := json.Marshal(body)
+	return string(raw), err == nil
+}
+
 func (b *boundMember) verify(ctx context.Context) error {
 	n, found, err := b.reader.Node(ctx, b.binding.ID, nil)
-	if err != nil || !found || n.ID != b.expected.ID || n.Type != b.expected.Type || n.Name != b.expected.Name || n.Content != b.expected.Content || Hash(n.Content) != b.binding.SHA256 {
+	if err != nil {
+		return err
+	}
+	if !found || n.ID != b.expected.ID || n.Type != b.expected.Type || n.Name != b.expected.Name || n.Content != b.expected.Content || Hash(n.Content) != b.binding.SHA256 {
 		return failure("definition_changed", "existing member pin is unavailable or changed")
 	}
 	return nil

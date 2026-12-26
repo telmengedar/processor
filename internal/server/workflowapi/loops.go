@@ -59,6 +59,14 @@ func badBody(expected string) wire.Reply {
 	return wire.Fail(http.StatusBadRequest, wire.InvalidRequest, "expected "+expected)
 }
 
+func badBinding(binding *workflow.MemberBinding) bool {
+	return binding != nil && (binding.Symbol == "" || binding.ID <= 0)
+}
+
+func expectedBinding() wire.Reply {
+	return badBody("a binding with a symbol and a positive id, only beside a blueprint")
+}
+
 func (a *api) listLoops(r *http.Request) wire.Reply {
 	if a.loops == nil {
 		return loopsUnavailable()
@@ -83,6 +91,9 @@ func (a *api) createLoop(r *http.Request) wire.Reply {
 	var request workflow.NewLoop
 	if !decodeBody(r, &request) || strings.TrimSpace(request.Name) == "" || (request.Blueprint == nil) == (request.Adopt == nil) || request.Adopt != nil && *request.Adopt <= 0 {
 		return badBody("a name and exactly one of a blueprint or a process to adopt")
+	}
+	if badBinding(request.Binding) || request.Binding != nil && request.Adopt != nil {
+		return expectedBinding()
 	}
 	created, err := a.loops.Create(r.Context(), request)
 	if err != nil {
@@ -136,6 +147,9 @@ func (a *api) publishRevision(r *http.Request) wire.Reply {
 	var request workflow.NewRevision
 	if !decodeBody(r, &request) || request.BaseRevision <= 0 {
 		return badBody("a positive baseRevision and a blueprint")
+	}
+	if badBinding(request.Binding) {
+		return expectedBinding()
 	}
 	published, err := a.loops.Publish(r.Context(), id, request)
 	if err != nil {
