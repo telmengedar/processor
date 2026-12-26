@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,6 +55,9 @@ func TestGraphListReturnsMoreThanSix(t *testing.T) {
 					if mode == "absentContent" && id == 3 {
 						delete(row, "content")
 					}
+					maps.DeleteFunc(row, func(field string, _ any) bool {
+						return !slices.Contains(strings.Split(r.URL.Query().Get("fields"), ","), field)
+					})
 					rows = append(rows, row)
 				}
 				page := map[string]any{"result": rows, "total": 7}
