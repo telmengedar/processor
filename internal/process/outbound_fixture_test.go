@@ -2,8 +2,6 @@ package process
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -33,8 +31,23 @@ type testReceiver struct {
 
 func newTestReceiver(t *testing.T, answer func(http.ResponseWriter, *http.Request, string)) *testReceiver {
 	t.Helper()
+	receiver := recordingReceiver(answer, httptest.NewUnstartedServer)
+	receiver.StartTLS()
+	t.Cleanup(receiver.Close)
+	return receiver
+}
+
+func newMemoryReceiver(t *testing.T, address string) *testReceiver {
+	t.Helper()
+	receiver := recordingReceiver(nil, func(handler http.Handler) *httptest.Server { return httptest.NewTestServer(t, handler) })
+	receiver.Client()
+	receiver.URL = address
+	return receiver
+}
+
+func recordingReceiver(answer func(http.ResponseWriter, *http.Request, string), serve func(http.Handler) *httptest.Server) *testReceiver {
 	receiver := &testReceiver{seen: make(chan struct{}, 8)}
-	receiver.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	receiver.Server = serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		receiver.mu.Lock()
 		receiver.got = append(receiver.got, receivedRecord{header: r.Header.Clone(), body: string(body), remote: r.RemoteAddr})
@@ -53,8 +66,6 @@ func newTestReceiver(t *testing.T, answer func(http.ResponseWriter, *http.Reques
 			receiver.mu.Unlock()
 		}
 	}
-	receiver.StartTLS()
-	t.Cleanup(receiver.Close)
 	return receiver
 }
 
@@ -71,10 +82,13 @@ func (r *testReceiver) connected() int {
 }
 
 func (r *testReceiver) trustedBy(sender *outboundSender) *outboundSender {
-	pool := x509.NewCertPool()
-	pool.AddCert(r.Certificate())
-	sender.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: pool}
+	reach(sender.client, r.Server)
 	return sender
+}
+
+func reach(client *http.Client, server *httptest.Server) {
+	from, to := client.Transport.(*http.Transport), server.Client().Transport.(*http.Transport)
+	from.DialContext, from.DialTLSContext, from.TLSClientConfig = to.DialContext, to.DialTLSContext, to.TLSClientConfig
 }
 
 func acknowledgement(r *http.Request) map[string]any {

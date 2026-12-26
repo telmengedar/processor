@@ -51,12 +51,19 @@ type LoopStore interface {
 	ListLoops(context.Context, LoopQuery) (LoopPage, error)
 }
 
+// MemberBinding names an existing node to use for one declared member instead of creating one.
+type MemberBinding struct {
+	Symbol string `json:"symbol"`
+	ID     int64  `json:"id"`
+}
+
 // NewLoop is the request to create a loop from exactly one of a Blueprint or an existing revision.
 type NewLoop struct {
 	Name        string             `json:"name"`
 	Description string             `json:"description"`
 	Blueprint   *process.Blueprint `json:"blueprint,omitempty"`
 	Adopt       *int64             `json:"adopt,omitempty"`
+	Binding     *MemberBinding     `json:"binding,omitempty"`
 	Note        string             `json:"note,omitempty"`
 }
 
@@ -64,6 +71,7 @@ type NewLoop struct {
 type NewRevision struct {
 	BaseRevision int64             `json:"baseRevision"`
 	Blueprint    process.Blueprint `json:"blueprint"`
+	Binding      *MemberBinding    `json:"binding,omitempty"`
 	Note         string            `json:"note,omitempty"`
 }
 

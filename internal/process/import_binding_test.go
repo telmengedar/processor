@@ -174,3 +174,18 @@ func TestExistingMemberLostMemberAllocationRetainsPartialIDs(t *testing.T) {
 		t.Fatal("partial allocated identities lost or allocation retried", p, err)
 	}
 }
+
+func TestDeclaredContentIsWhatPublishingStoresForDataStepAndToolMembers(t *testing.T) {
+	g, b, _ := bindingFixture()
+	b.Nodes = append(b.Nodes, DraftNode{Symbol: "reader", Type: "process-tool", Name: "reader", Body: Tool{Version: 2, Name: "read_node", Description: "Read a neutral node.", Builtin: "read_node", Schema: Schema{Type: "object"}}})
+	published, err := Import(context.Background(), g, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range b.Nodes {
+		content, declared := DeclaredContent(b, member)
+		if stored := g.nodes[published.Members[member.Symbol]].Content; !declared || content != stored {
+			t.Fatalf("%s: %q declared %v, stored %q", member.Symbol, content, declared, stored)
+		}
+	}
+}
