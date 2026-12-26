@@ -67,6 +67,23 @@ func TestAConnectedRunIsSupervisedWithoutALimit(t *testing.T) {
 	})
 }
 
+func TestSupervisionThatHasEndedLeavesNoContextOpen(t *testing.T) {
+	t.Parallel()
+	runs, caller, leave := supervised(t)
+	defer runs.Close(context.Background())
+	defer leave()
+	ctx, done := Supervise(caller, runs, "a")
+	if ctx.Err() != nil {
+		t.Fatalf("scenario broken: closed before its end: %v", ctx.Err())
+	}
+
+	done()
+
+	if ctx.Err() == nil {
+		t.Fatal("the context of a finished run is still open")
+	}
+}
+
 func TestAStopInsideAStepIsNeverReportedAsAGraphOrModelFailure(t *testing.T) {
 	cases := map[string]struct {
 		full    bool

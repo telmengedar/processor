@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -231,50 +232,78 @@ func TestACallerThatLeavesWhileTheStartIsWrittenDoesNotStopTheRun(t *testing.T) 
 	}
 }
 
+const noPlaceMessage = "the caller left while 8 runs without a caller were already going on"
+
+func (r detachedRig) startThenLeaveTogether(t *testing.T, texts []string, listeners ...listener) {
+	t.Helper()
+	var leaves []context.CancelFunc
+	var answers []<-chan answer
+	for i, text := range texts {
+		ctx, leave := context.WithCancel(context.Background())
+		t.Cleanup(leave)
+		leaves = append(leaves, leave)
+		answers = append(answers, send(ctx, http.MethodPost, listeners[i%len(listeners)].url+"/workflow/runs", r.startBody(text)))
+		await(t, r.graph.reached, "the run to reach the graph")
+	}
+	for i, leave := range leaves {
+		leave()
+		await(t, answers[i], "the client to give up")
+	}
+}
+
+func (r detachedRig) holdPlaces(t *testing.T, n int) {
+	t.Helper()
+	for i := range n {
+		leave, _ := r.runs.Supervise("held"+strconv.Itoa(i), func(error) {})
+		if !leave() {
+			t.Fatalf("scenario broken: no place %d to hold", i)
+		}
+	}
+}
+
+func stoppedForNoPlace(records map[string]workflow.RunRecord, texts ...string) (stopped, completed int) {
+	for _, text := range texts {
+		record := records[text]
+		if record.Status == "completed" {
+			completed++
+		}
+		if record.Status == "failed" && record.Error != nil && record.Error.Code == "process_cancelled" && record.Error.Message == noPlaceMessage {
+			stopped++
+		}
+	}
+	return stopped, completed
+}
+
 func TestTheRunTooManyWithoutACallerIsStoppedAndTheOthersGoOn(t *testing.T) {
 	t.Parallel()
 	r := newDetachedRig(t)
 	main, entry := listen(t, r.handler(false), time.Minute), listen(t, r.handler(true), time.Minute)
 	connected := send(context.Background(), http.MethodPost, main.url+"/workflow/runs", r.startBody("connected"))
 	await(t, r.graph.reached, "the connected run")
-	for i := range 8 {
-		l := main
-		if i%2 == 0 {
-			l = entry
-		}
-		r.startAndLeave(t, l, "kept"+strconv.Itoa(i))
+	var callers []string
+	for i := range 9 {
+		callers = append(callers, "caller"+strconv.Itoa(i))
 	}
-	quiet(t, r.graph.stopped, "one of eight runs without a caller was stopped")
 
-	r.startAndLeave(t, entry, "ninth")
+	r.startThenLeaveTogether(t, callers, main, entry)
 
-	await(t, r.graph.stopped, "the ninth run to stop")
-	ninth := r.endings(t, 1)["ninth"]
-	if ninth.Status != "failed" || ninth.Error == nil || ninth.Error.Code != "process_cancelled" || ninth.Error.Message != "the caller left while 8 runs without a caller were already going on" {
-		t.Fatalf("the ninth run recorded %+v", ninth)
-	}
+	await(t, r.graph.stopped, "the run too many to stop")
 	quiet(t, r.graph.stopped, "a second run was stopped")
-
 	close(r.graph.release)
 	if got := await(t, connected, "the connected run's answer"); got.status != http.StatusOK {
 		t.Fatalf("the connected run answered %d %s", got.status, got.body)
 	}
-	records := r.endings(t, 10)
-	for i := range 8 {
-		if record := records["kept"+strconv.Itoa(i)]; record.Status != "completed" {
-			t.Errorf("run %d recorded %+v, want a completed run", i, record)
-		}
+	if stopped, completed := stoppedForNoPlace(r.endings(t, 10), callers...); stopped != 1 || completed != 8 {
+		t.Fatalf("%d stopped for want of a place and %d completed, want 1 and 8", stopped, completed)
 	}
 }
 
 func TestARunTooManyWhoseCallerLeavesDuringTheStartWriteIsStillRecorded(t *testing.T) {
 	t.Parallel()
 	r := newDetachedRig(t)
-	l := listen(t, r.handler(true), time.Minute)
-	for i := range 8 {
-		r.startAndLeave(t, l, "kept"+strconv.Itoa(i))
-	}
+	r.holdPlaces(t, 8)
 	r.store.gate, r.store.started = make(chan struct{}), make(chan struct{}, 1)
+	l := listen(t, r.handler(true), time.Minute)
 	ctx, leave := context.WithCancel(context.Background())
 	defer leave()
 	answered := send(ctx, http.MethodPost, l.url+"/workflow/runs", r.startBody("ninth"))
@@ -286,30 +315,127 @@ func TestARunTooManyWhoseCallerLeavesDuringTheStartWriteIsStillRecorded(t *testi
 
 	close(r.store.gate)
 
-	ninth := r.endings(t, 1)["ninth"]
-	if ninth.Error == nil || ninth.Error.Message != "the caller left while 8 runs without a caller were already going on" {
-		t.Fatalf("the ninth run recorded %+v", ninth)
+	if stopped, _ := stoppedForNoPlace(r.endings(t, 1), "ninth"); stopped != 1 {
+		t.Fatalf("recorded %+v", r.store.completions())
 	}
-	close(r.graph.release)
-	r.endings(t, 9)
 }
 
 func TestAPlaceForARunWithoutACallerIsFreeAgainOnceOneEnds(t *testing.T) {
 	t.Parallel()
 	r := newDetachedRig(t)
+	r.holdPlaces(t, 7)
 	l := listen(t, r.handler(true), time.Minute)
-	for i := range 8 {
-		r.startAndLeave(t, l, "kept"+strconv.Itoa(i))
+	r.startThenLeaveTogether(t, []string{"first", "second"}, l)
+	await(t, r.graph.stopped, "the run too many to stop")
+	select {
+	case r.graph.release <- struct{}{}:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no run was waiting to be released")
 	}
-	r.graph.release <- struct{}{}
-	r.endings(t, 1)
+	r.endings(t, 2)
 
-	r.startAndLeave(t, l, "next")
+	r.startThenLeaveTogether(t, []string{"third", "fourth"}, l)
 
-	quiet(t, r.graph.stopped, "the run after a freed place was stopped")
+	await(t, r.graph.stopped, "the run too many to stop")
+	quiet(t, r.graph.stopped, "both runs after a freed place were stopped")
 	close(r.graph.release)
-	if records := r.endings(t, 9); records["next"].Status != "completed" {
-		t.Fatalf("recorded %+v, want a completed run", records["next"])
+	if stopped, completed := stoppedForNoPlace(r.endings(t, 4), "third", "fourth"); stopped != 1 || completed != 1 {
+		t.Fatalf("after one ended, %d stopped and %d completed, want 1 and 1", stopped, completed)
+	}
+}
+
+type refusingStore struct {
+	runStore
+	refused chan string
+}
+
+func (s *refusingStore) WriteProcessRun(_ context.Context, run workflow.RunWrite) (int64, error) {
+	s.refused <- strings.TrimPrefix(run.Name, "run-")
+	return 0, errors.New("graph down")
+}
+
+func TestARunWhoseStartIsNotWrittenEndsItsSupervision(t *testing.T) {
+	t.Parallel()
+	r := newDetachedRig(t)
+	store := &refusingStore{refused: make(chan string, 1)}
+	runs := workflow.NewRuns(store, 77, nil)
+	t.Cleanup(func() { runs.Close(context.Background()) })
+	entry := workflowapi.NewRunEntry(workflowToken, runs, &process.Engine{Graph: r.graph})
+
+	got := post(entry, "/workflow/runs", "Bearer "+workflowToken, r.startBody("x"))
+
+	if got.Code != http.StatusBadGateway {
+		t.Fatalf("scenario broken: %d %s", got.Code, got.Body.String())
+	}
+	if runs.Stop(await(t, store.refused, "the refused start"), context.Canceled) {
+		t.Fatal("a run that never started is still supervised")
+	}
+}
+
+type stuckEndings struct {
+	runStore
+	blocked chan struct{}
+	gate    chan struct{}
+}
+
+func (s *stuckEndings) WriteProcessRun(ctx context.Context, run workflow.RunWrite) (int64, error) {
+	if run.Status != workflow.StatusRunning {
+		select {
+		case s.blocked <- struct{}{}:
+		default:
+		}
+		<-s.gate
+	}
+	return s.runStore.WriteProcessRun(ctx, run)
+}
+
+type onDropped struct {
+	slog.Handler
+	call func()
+}
+
+func (h onDropped) Handle(_ context.Context, record slog.Record) error {
+	if record.Message == "run record dropped" {
+		h.call()
+	}
+	return nil
+}
+
+func (h onDropped) Enabled(context.Context, slog.Level) bool { return true }
+
+func TestARunIsNoLongerSupervisedWhenItsEndIsRecorded(t *testing.T) {
+	t.Parallel()
+	r := newDetachedRig(t)
+	close(r.graph.release)
+	store := &stuckEndings{blocked: make(chan struct{}, 1), gate: make(chan struct{})}
+	var atRecord func()
+	runs := workflow.NewRuns(store, 77, slog.New(onDropped{call: func() {
+		if atRecord != nil {
+			atRecord()
+		}
+	}}))
+	t.Cleanup(func() { runs.Close(context.Background()) })
+	t.Cleanup(func() { close(store.gate) })
+	filler := workflow.Finished{RunID: workflow.NewRunID(), Response: process.Response{Status: "completed"}}
+	runs.Record(filler)
+	await(t, store.blocked, "the writer to be stuck")
+	for runs.Stats().DroppedQueue == 0 {
+		runs.Record(filler)
+	}
+	checked, supervised := false, false
+	atRecord = func() {
+		checked = true
+		supervised = runs.Stop(strings.TrimPrefix(store.written()[0].Name, "run-"), context.Canceled)
+	}
+	entry := workflowapi.NewRunEntry(workflowToken, runs, &process.Engine{Graph: r.graph})
+
+	got := post(entry, "/workflow/runs", "Bearer "+workflowToken, r.startBody("x"))
+
+	if got.Code != http.StatusOK || !checked {
+		t.Fatalf("scenario broken: %d, record seen: %t", got.Code, checked)
+	}
+	if supervised {
+		t.Fatal("the run was still supervised when its end was recorded")
 	}
 }
 

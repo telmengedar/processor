@@ -42,6 +42,46 @@ func TestOnlyEightRunsAtOnceGetAPlaceWithoutACallerAndAnEndedOneGivesItsPlaceBac
 	}
 }
 
+func freePlaces(runs *workflow.Runs) int {
+	free := 0
+	for i := range 20 {
+		leave, _ := runs.Supervise("probe"+strconv.Itoa(i), func(error) {})
+		if leave() {
+			free++
+		}
+	}
+	return free
+}
+
+func TestARunThatEndsWithItsCallerStillThereGivesNoPlaceBack(t *testing.T) {
+	t.Parallel()
+	runs := workflow.NewRuns(&captureStore{}, 1, nil)
+	t.Cleanup(func() { runs.Close(context.Background()) })
+	for i := range 3 {
+		_, ended := runs.Supervise(strconv.Itoa(i), func(error) {})
+		ended()
+	}
+
+	if free := freePlaces(runs); free != 8 {
+		t.Fatalf("%d places after three connected runs ended, want 8", free)
+	}
+}
+
+func TestACallerThatLeavesAfterItsRunEndedTakesNoPlace(t *testing.T) {
+	t.Parallel()
+	runs := workflow.NewRuns(&captureStore{}, 1, nil)
+	t.Cleanup(func() { runs.Close(context.Background()) })
+	for i := range 3 {
+		leave, ended := runs.Supervise(strconv.Itoa(i), func(error) {})
+		ended()
+		leave()
+	}
+
+	if free := freePlaces(runs); free != 8 {
+		t.Fatalf("%d places after three late departures, want 8", free)
+	}
+}
+
 func TestStopCancelsOnlyARunThatIsStillSupervised(t *testing.T) {
 	t.Parallel()
 	runs := workflow.NewRuns(&captureStore{}, 1, nil)
