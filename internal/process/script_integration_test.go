@@ -137,7 +137,6 @@ func TestScriptBoundsAndSandboxFailure(t *testing.T) {
 		{"output", "print('x'*70000)", "script_output_bound"},
 		{"stderr", "import sys;sys.stderr.write('x'*9000)", "script_output_bound"},
 		{"nonfinite", "def execute(c): return {'mode':'result','value':float('nan')}", "script_failed"},
-		{"cpu", "while True: pass", "script_failed"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -147,6 +146,20 @@ func TestScriptBoundsAndSandboxFailure(t *testing.T) {
 			}
 		})
 	}
+	t.Run("cpu", func(t *testing.T) {
+		reply, err := p.script(context.Background(), "import resource\ndef execute(c): return {'mode':'result','value':list(resource.getrlimit(resource.RLIMIT_CPU))}", "execute", map[string]any{})
+		if err != nil || fmt.Sprint(reply.Result["value"]) != "[2 2]" {
+			t.Fatalf("cpu limit=%v err=%v", reply.Result["value"], err)
+		}
+	})
+	t.Run("killed by signal", func(t *testing.T) {
+		undumped := p
+		undumped.RequireNonDumpable = true
+		reply, err := undumped.script(context.Background(), "def execute(c):\n try:\n  import ctypes\n  ctypes.string_at(0)\n except BaseException: pass\n return {'mode':'result','value':'survived'}", "execute", map[string]any{})
+		if err == nil || asError(err, "").Code != "script_failed" {
+			t.Fatalf("reply=%v err=%v", reply.Result, err)
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	_, err := p.script(ctx, "import time;time.sleep(20)", "execute", map[string]any{})
