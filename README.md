@@ -33,10 +33,19 @@ Required configuration, read from the environment at startup:
 `PROCESSOR_MODEL_PROTOCOL` is `openai-compat` (the default) or `ollama`. The full table is in DiVoid.
 
 `PROCESSOR_RUNS_ADDR` (optional, `host:port`, wildcard allowed) opens a further listener for callers on
-other hosts. It serves only `POST /workflow/runs`, `GET /workflow/runs` and `GET /workflow/runs/{runId}`,
-each only with `Authorization: Bearer <workflow token>`; host name, origin and cookies are not looked at.
+other hosts. It serves only `POST /workflow/runs`, `GET /workflow/runs`, `GET /workflow/runs/{runId}` and
+`DELETE /workflow/runs/{runId}`, each only with `Authorization: Bearer <workflow token>`; host name,
+origin and cookies are not looked at.
 It needs `PROCESSOR_WORKFLOW_TOKEN` and `PROCESSOR_WORKFLOW_ROOT`, and the service does not start when the
 address cannot be bound. It speaks plain HTTP, so limit who can connect to it.
+
+A run started over `POST /workflow/runs` does not end when its caller disconnects. From then on it has
+1 hour, or less where `PROCESSOR_RUN_BOUND` leaves less. At most 8 runs go on without a caller; a caller
+that leaves while they do has its run stopped. To stop a run, send `DELETE /workflow/runs/{runId}`:
+hanging up no longer does. It answers 202 while the service is executing the run and otherwise with the
+run's record. A stopped run ends with `process_cancelled`; what it has written stays written. Shutdown
+waits for a run without a caller like for any other. `/process-runs` and `/runs` still end with their
+caller.
 
 ```sh
 go run ./cmd/processor
@@ -71,7 +80,7 @@ must be reachable from inside the container, and the stop timeout has to cover t
 ```sh
 docker build --build-arg PROCESSOR_BUILD="$(git rev-parse HEAD)" -t processor .
 
-docker run -d --name processor -p 127.0.0.1:8080:8080 --stop-timeout 675 \
+docker run -d --name processor -p 127.0.0.1:8080:8080 --stop-timeout 700 \
   -e PROCESSOR_DIVOID_URL -e PROCESSOR_DIVOID_KEY \
   -e PROCESSOR_MODEL_URL -e PROCESSOR_MODEL_ID \
   processor

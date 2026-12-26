@@ -65,7 +65,7 @@ func newServer(handler http.Handler) (*http.Server, context.CancelCauseFunc) {
 	return &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: readHeaderTimeout,
-		BaseContext:       func(net.Listener) context.Context { return runs },
+		BaseContext:       func(net.Listener) context.Context { return runhttp.WithLifetime(runs) },
 	}, cancelRuns
 }
 

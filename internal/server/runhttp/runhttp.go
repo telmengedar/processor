@@ -36,7 +36,7 @@ func ParseRequest(body io.Reader) (process.Request, bool) {
 // ErrShutdown is the cause a run's context carries when the server's drain grace expired with the run still in flight.
 var ErrShutdown = errors.New("service shutting down")
 
-// Run runs request on engine, within the engine's run bound where the deployment set one and under no deadline of the product's otherwise; a run cut by the server's shutdown answers with the shutdown error.
+// Run runs request on engine, within the engine's run bound where the deployment set one and under no deadline of the product's otherwise; a run cut by shutdown or stopped by its supervision answers with the error of that reason.
 func Run(parent context.Context, engine *process.Engine, request process.Request) process.Response {
 	ctx := parent
 	if engine.RunBound > 0 {
@@ -44,12 +44,18 @@ func Run(parent context.Context, engine *process.Engine, request process.Request
 		ctx, cancel = context.WithTimeout(parent, engine.RunBound)
 		defer cancel()
 	}
-	return answerShutdown(parent, engine.Run(ctx, request))
+	return answerStop(parent, engine.Run(ctx, request))
 }
 
-func answerShutdown(parent context.Context, response process.Response) process.Response {
-	if response.Error != nil && errors.Is(context.Cause(parent), ErrShutdown) {
+func answerStop(parent context.Context, response process.Response) process.Response {
+	if response.Error == nil {
+		return response
+	}
+	switch cause := context.Cause(parent); {
+	case errors.Is(cause, ErrShutdown):
 		response.Error = &process.Error{Code: "shutdown", Message: "the service shut down before the run finished"}
+	case errors.Is(cause, ErrCancelled), errors.Is(cause, errCallerlessBound), errors.Is(cause, errNoPlace):
+		response.Error = &process.Error{Code: "process_cancelled", Message: cause.Error()}
 	}
 	return response
 }

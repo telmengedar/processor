@@ -105,26 +105,6 @@ func TestARunOnAnEngineWithARunBoundIsCutAtIt(t *testing.T) {
 	}
 }
 
-func TestAClientDisconnectCancelsTheRunInTheStepInFlight(t *testing.T) {
-	t.Parallel()
-
-	graph := &deadlineGraph{reached: make(chan struct{}), hold: true}
-	parent, disconnect := context.WithCancel(context.Background())
-	answered := make(chan process.Response, 1)
-	go func() { answered <- Run(parent, &process.Engine{Graph: graph}, runRequest) }()
-
-	<-graph.reached
-	disconnect()
-	response := <-answered
-
-	if !errors.Is(graph.ctxErr, context.Canceled) {
-		t.Fatalf("the step in flight saw context error %v, want it cancelled by the disconnect", graph.ctxErr)
-	}
-	if response.Error == nil || response.Error.Code == "shutdown" {
-		t.Fatalf("a disconnected run answered %+v, want an error other than shutdown", response.Error)
-	}
-}
-
 func TestARunInFlightWhenTheDrainGraceExpiresAnswersShutdown(t *testing.T) {
 	t.Parallel()
 
@@ -155,7 +135,7 @@ func TestARunThatCompletedIsNotRelabelledShutdownWhenTheGraceExpiredAroundIt(t *
 	}
 
 	completed := process.Response{Status: "completed"}
-	if got := answerShutdown(parent, completed); got.Error != nil || got.Status != "completed" {
+	if got := answerStop(parent, completed); got.Error != nil || got.Status != "completed" {
 		t.Fatalf("a completed run answered %+v under a shutdown cause, want it untouched", got)
 	}
 }

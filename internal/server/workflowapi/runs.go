@@ -29,16 +29,31 @@ func (a *api) startRun(r *http.Request) wire.Reply {
 	if !ok {
 		return wire.Fail(http.StatusBadRequest, wire.InvalidRequest, runhttp.RequestMessage)
 	}
-	run, err := a.runs.Start(r.Context(), workflow.Finished{RunID: workflow.NewRunID(), Via: workflow.ViaWorkflow, Started: time.Now(), Request: request})
+	id := workflow.NewRunID()
+	ctx, done := runhttp.Supervise(r.Context(), a.runs, id)
+	defer done()
+	run, err := a.runs.Start(runhttp.Lifetime(r.Context()), workflow.Finished{RunID: id, Via: workflow.ViaWorkflow, Started: time.Now(), Request: request})
 	if err != nil {
 		return wire.Fail(http.StatusBadGateway, wire.GraphUnavailable, "the run was not started because its record could not be written")
 	}
 	defer a.runs.Release(run)
 	begun := time.Now()
-	run.Response = runhttp.Run(r.Context(), a.engine, request)
+	run.Response = runhttp.Run(ctx, a.engine, request)
 	run.Elapsed = time.Since(begun)
+	done()
 	a.runs.Record(run)
 	return wire.OK(runhttp.Status(run.Response), wire.RunStarted{RunID: run.RunID, Response: run.Response})
+}
+
+func (a *api) cancelRun(r *http.Request) wire.Reply {
+	if a.runs == nil {
+		return runsUnavailable()
+	}
+	id := r.PathValue("runId")
+	if a.runs.Stop(id, runhttp.ErrCancelled) {
+		return wire.OK(http.StatusAccepted, wire.RunStopping{RunID: id, Status: workflow.StatusRunning})
+	}
+	return a.run(r)
 }
 
 func runsUnavailable() wire.Reply {
