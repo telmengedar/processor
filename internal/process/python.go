@@ -9,7 +9,7 @@ type Python struct {
 	RequireNonDumpable bool
 	scriptExecutable   string
 	scriptLibraries    []string
-	refusal            *Error
+	startFailed        bool
 }
 
 type cappedOutput struct {

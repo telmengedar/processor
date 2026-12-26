@@ -32,7 +32,7 @@ func TestRun_HostWithoutSandbox_LogsItAndRefusesToPublishPython(t *testing.T) {
 		_ = rp.cmd.Process.Kill()
 		_ = rp.cmd.Wait()
 	}()
-	awaitStderr(t, rp.stderr, `level=ERROR msg="python steps cannot run on this host, publishing them is refused" reason="script_sandbox_unavailable: Python steps cannot run on this host: the Python runtime is not installed"`, time.Second)
+	awaitStderr(t, rp.stderr, `level=ERROR msg="python steps cannot run on this host, publishing them is refused while that lasts" reason="script_sandbox_unavailable: Python steps cannot run on this host: the Python runtime is not installed"`, time.Second)
 
 	request, err := http.NewRequest(http.MethodPost, "http://"+rp.addr+"/workflow/loops", strings.NewReader(`{"name":"Chat","blueprint":{"version":2,"name":"code","entry":"run","inputs":{"seed":{"type":"integer"}},"outputs":{"value":{"type":"integer"}},"nodes":[{"symbol":"run","type":"process-step","name":"run","body":{"version":2,"key":"run","kind":"code","input":{"seed":{"source":"argument","path":"seed"}},"exports":{"value":{"source":"local","path":"result"}}}},{"symbol":"code","type":"process-step-code","name":"code","body":"def execute(c): return {'mode':'result','value':1}"}],"edges":[{"from":"code","to":"run","role":"code"}]}}`))
 	if err != nil {

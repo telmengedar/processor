@@ -389,7 +389,7 @@ func (s *taskScope) publish(ctx context.Context, args map[string]any) (any, erro
 	s.drafts[canonical] = true
 	b, tools, err := s.operator.admit(ctx, *proposal.Blueprint)
 	if err == nil {
-		err = s.operator.Engine.Python.Admit(b)
+		err = s.operator.Engine.Python.Admit(ctx, b)
 	}
 	if err != nil {
 		s.attempt.Step = refusedStep(*proposal.Blueprint, err)

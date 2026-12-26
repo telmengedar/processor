@@ -1,6 +1,7 @@
 package process
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -17,36 +18,41 @@ const (
 	runtimeMissing     = "the Python runtime is not installed"
 )
 
-// Check runs an empty step in the sandbox and remembers why a host cannot run one.
+// Check runs an empty step in the sandbox and remembers a failure, so that admission asks the host again.
 func (p *Python) Check(ctx context.Context) error {
-	_, err := p.script(ctx, "", "traversal", map[string]any{})
-	var failed *Error
-	if !errors.As(err, &failed) || failed.Code != SandboxUnavailable {
-		return nil
-	}
-	p.refusal = failure(SandboxUnavailable, "Python steps cannot run on this host: "+failed.cause)
-	return p.refusal
+	err := p.probe(ctx)
+	p.startFailed = err != nil
+	return err
 }
 
-// Admit refuses a Blueprint carrying Python source on a host whose Check failed.
-func (p Python) Admit(b Blueprint) error {
-	if p.refusal != nil && slices.ContainsFunc(b.Nodes, func(n DraftNode) bool { return carriesPython(n.Type) }) {
-		return p.refusal
+// Admit refuses a Blueprint carrying Python source where the start check failed and the sandbox still does not run.
+func (p Python) Admit(ctx context.Context, b Blueprint) error {
+	if p.startFailed && slices.ContainsFunc(b.Nodes, func(n DraftNode) bool { return carriesPython(n.Type) }) {
+		return p.probe(ctx)
 	}
 	return nil
 }
 
-// AdmitLoaded refuses a loaded process carrying Python source on a host whose Check failed.
-func (p Python) AdmitLoaded(s *Snapshot) error {
-	if p.refusal == nil {
+// AdmitLoaded is Admit for a loaded process.
+func (p Python) AdmitLoaded(ctx context.Context, s *Snapshot) error {
+	if !p.startFailed {
 		return nil
 	}
 	for _, node := range s.Nodes {
 		if carriesPython(node.Type) {
-			return p.refusal
+			return p.probe(ctx)
 		}
 	}
 	return nil
+}
+
+func (p Python) probe(ctx context.Context) error {
+	_, err := p.script(ctx, "", "traversal", map[string]any{})
+	if err == nil {
+		return nil
+	}
+	failed := asError(err, SandboxUnavailable)
+	return failure(SandboxUnavailable, "Python steps cannot run on this host: "+cmp.Or(failed.cause, failed.Message))
 }
 
 func carriesPython(nodeType string) bool {

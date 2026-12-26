@@ -201,7 +201,7 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 
 	engine := &process.Engine{Graph: graph, Model: model.(completion.Model), ContextBytes: limits.ContextBytes, RunBound: limits.RunBound}
 	if err := engine.Python.Check(ctx); err != nil {
-		logger.Error("python steps cannot run on this host, publishing them is refused", "reason", err)
+		logger.Error("python steps cannot run on this host, publishing them is refused while that lasts", "reason", err)
 	}
 	if operatorEnabled {
 		engine.Operator, operatorErr = process.NewOperator(ctx, engine, graph, operatorProfile, operatorToken, boot.LoadOutboundCredentials())
