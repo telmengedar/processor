@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/telmengedar/processor/internal/completion"
@@ -252,37 +253,39 @@ func TestApproverCredentialIsSeparate(t *testing.T) {
 
 func TestOutboundDecisionRaceHasOneWinner(t *testing.T) {
 	for round := range 12 {
-		test, real := newTestReceiver(t, nil), newTestReceiver(t, nil)
-		setup := approvedSetup(t, test, real, answers, 1)
-		controller, _ := bootController(t, setup)
-		controller.duration = 10*time.Second + 100*time.Millisecond
-		pending := awaitingTask(t, controller)
-		if round%3 == 0 {
-			time.Sleep(time.Until(pending.Approval.ExpiresAt))
-		}
-		var approved, denied error
-		var race sync.WaitGroup
-		race.Go(func() {
-			approved = controller.Decide(pending.TaskID, ApprovalDecision{ApprovalID: pending.Approval.ApprovalID, Decision: "approve"})
+		synctest.Test(t, func(t *testing.T) {
+			test, real := newMemoryReceiver(t, "https://test.invalid"), newMemoryReceiver(t, "https://real.invalid")
+			setup := approvedSetup(t, test, real, answers, 1)
+			controller, _ := bootController(t, setup)
+			controller.duration = 10*time.Second + 100*time.Millisecond
+			pending := awaitingTask(t, controller)
+			if round%3 == 0 {
+				time.Sleep(time.Until(pending.Approval.ExpiresAt))
+			}
+			var approved, denied error
+			var race sync.WaitGroup
+			race.Go(func() {
+				approved = controller.Decide(pending.TaskID, ApprovalDecision{ApprovalID: pending.Approval.ApprovalID, Decision: "approve"})
+			})
+			race.Go(func() {
+				denied = controller.Decide(pending.TaskID, ApprovalDecision{ApprovalID: pending.Approval.ApprovalID, Decision: "deny"})
+			})
+			if round%3 == 1 {
+				race.Go(func() { _, _ = controller.Cancel(pending.TaskID) })
+			}
+			race.Wait()
+			event := finished(t, controller, pending.TaskID)
+			state := event.Outbound.State
+			if approved == nil && denied == nil {
+				t.Fatalf("round %d: two decisions", round)
+			}
+			if (state == "sent") != (len(real.requests()) == 1) || len(real.requests()) > 1 {
+				t.Fatalf("round %d: state=%s sends=%d", round, state, len(real.requests()))
+			}
+			if state == "sent" && approved != nil || state == "denied" && denied != nil || state == "expired" && (approved == nil || denied == nil) {
+				t.Fatalf("round %d: state=%s approve=%v deny=%v", round, state, approved, denied)
+			}
 		})
-		race.Go(func() {
-			denied = controller.Decide(pending.TaskID, ApprovalDecision{ApprovalID: pending.Approval.ApprovalID, Decision: "deny"})
-		})
-		if round%3 == 1 {
-			race.Go(func() { _, _ = controller.Cancel(pending.TaskID) })
-		}
-		race.Wait()
-		event := finished(t, controller, pending.TaskID)
-		state := event.Outbound.State
-		if approved == nil && denied == nil {
-			t.Fatalf("round %d: two decisions", round)
-		}
-		if (state == "sent") != (len(real.requests()) == 1) || len(real.requests()) > 1 {
-			t.Fatalf("round %d: state=%s sends=%d", round, state, len(real.requests()))
-		}
-		if state == "sent" && approved != nil || state == "denied" && denied != nil || state == "expired" && (approved == nil || denied == nil) {
-			t.Fatalf("round %d: state=%s approve=%v deny=%v", round, state, approved, denied)
-		}
 	}
 }
 

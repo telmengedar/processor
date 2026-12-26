@@ -2,8 +2,6 @@ package process
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -37,8 +36,9 @@ type fakeBridge struct {
 func newFakeBridge(t *testing.T, answer string) *fakeBridge {
 	t.Helper()
 	bridge := &fakeBridge{stored: map[string]map[string]any{}, answer: answer}
-	bridge.Server = httptest.NewTLSServer(http.HandlerFunc(bridge.serve))
-	t.Cleanup(bridge.Close)
+	bridge.Server = httptest.NewTestServer(t, http.HandlerFunc(bridge.serve))
+	bridge.Client()
+	bridge.URL = "https://bridge.invalid"
 	return bridge
 }
 
@@ -240,8 +240,8 @@ func checkTool() Tool {
 func teamsSetup(t *testing.T, bridge *fakeBridge) outboundSetup {
 	t.Helper()
 	leaf := outboundLeafFor(checkTool(), map[string]any{"kind": argument("parameters.kind"), "text": argument("parameters.text")}, 1)
-	setup := newOutboundSetupFor(t, newTestReceiver(t, nil), 3, answers, checkTool(), leaf)
-	setup.withReal(newTestReceiver(t, nil))
+	setup := newOutboundSetupFor(t, newMemoryReceiver(t, "https://test.invalid"), 3, answers, checkTool(), leaf)
+	setup.withReal(newMemoryReceiver(t, "https://real.invalid"))
 	setup.approver, setup.bridgeToken = "", "bridge-credential"
 	setup.profile.Outbound.Teams = &OutboundTeams{URL: bridge.URL, ApproverBindingID: "approver-fixture", ApproverBindingRevision: "v1"}
 	return setup
@@ -250,9 +250,7 @@ func teamsSetup(t *testing.T, bridge *fakeBridge) outboundSetup {
 func teamsController(t *testing.T, bridge *fakeBridge, setup outboundSetup) (*TaskController, *Operator) {
 	t.Helper()
 	controller, operator := bootController(t, setup)
-	pool := x509.NewCertPool()
-	pool.AddCert(bridge.Certificate())
-	operator.channel.(*teamsApprover).client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: pool}
+	reach(operator.channel.(*teamsApprover).client, bridge.Server)
 	return controller, operator
 }
 
@@ -307,4 +305,11 @@ func inParallel[R any](t *testing.T, rows map[string]R, run func(*testing.T, R))
 		all.Go(func() { t.Run(name, func(t *testing.T) { run(t, row) }) })
 	}
 	all.Wait()
+}
+
+func inBubbles[R any](t *testing.T, rows map[string]R, run func(*testing.T, R)) {
+	t.Helper()
+	inParallel(t, rows, func(t *testing.T, row R) {
+		synctest.Test(t, func(t *testing.T) { run(t, row) })
+	})
 }

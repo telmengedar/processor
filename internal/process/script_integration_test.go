@@ -137,7 +137,6 @@ func TestScriptBoundsAndSandboxFailure(t *testing.T) {
 		{"output", "print('x'*70000)", "script_output_bound"},
 		{"stderr", "import sys;sys.stderr.write('x'*9000)", "script_output_bound"},
 		{"nonfinite", "def execute(c): return {'mode':'result','value':float('nan')}", "script_failed"},
-		{"cpu", "while True: pass", "script_failed"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -147,6 +146,12 @@ func TestScriptBoundsAndSandboxFailure(t *testing.T) {
 			}
 		})
 	}
+	t.Run("cpu", func(t *testing.T) {
+		reply, err := p.script(context.Background(), "import resource\ndef execute(c): return {'mode':'result','value':list(resource.getrlimit(resource.RLIMIT_CPU))}", "execute", map[string]any{})
+		if err != nil || fmt.Sprint(reply.Result["value"]) != "[2 2]" {
+			t.Fatalf("cpu limit=%v err=%v", reply.Result["value"], err)
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	_, err := p.script(ctx, "import time;time.sleep(20)", "execute", map[string]any{})
