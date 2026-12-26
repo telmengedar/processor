@@ -162,6 +162,10 @@ type Runs struct {
 
 	running sync.Map
 
+	liveMu     sync.Mutex
+	live       map[string]*liveRun
+	callerless int
+
 	mu     sync.RWMutex
 	closed bool
 	queue  chan Finished
@@ -184,7 +188,7 @@ func NewRuns(store RunStore, root int64, logger *slog.Logger) *Runs {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &Runs{store: store, root: root, logger: logger, queue: make(chan Finished, runQueueSize), done: make(chan struct{}), ctx: ctx, cancel: cancel}
+	r := &Runs{store: store, root: root, logger: logger, queue: make(chan Finished, runQueueSize), done: make(chan struct{}), ctx: ctx, cancel: cancel, live: map[string]*liveRun{}}
 	go r.write()
 	return r
 }

@@ -58,6 +58,7 @@ func (a *api) handleRuns(mux *http.ServeMux) {
 	mux.HandleFunc("POST /workflow/runs", a.serve(a.startRun))
 	mux.HandleFunc("GET /workflow/runs", a.serve(a.listRuns))
 	mux.HandleFunc("GET /workflow/runs/{runId}", a.serve(a.run))
+	mux.HandleFunc("DELETE /workflow/runs/{runId}", a.serve(a.cancelRun))
 }
 
 func (a *api) serve(next action) http.HandlerFunc {

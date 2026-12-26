@@ -93,7 +93,7 @@ func TestTheRunEntryServesOnlyTheRunRoutes(t *testing.T) {
 	all := []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions}
 	cases := map[string][]string{
 		"/workflow/runs":          {http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions},
-		"/workflow/runs/" + runID: {http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions},
+		"/workflow/runs/" + runID: {http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodOptions},
 	}
 	for _, path := range []string{
 		"/workflow/", "/workflow", "/workflow/catalogue", "/workflow/processes", process, process + "/layout", "/workflow/validate",

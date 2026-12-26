@@ -54,9 +54,15 @@ type RunStarted struct {
 	Response process.Response `json:"response"`
 }
 
+// RunStopping is the body of a cancel that reached a run this service is executing.
+type RunStopping struct {
+	RunID  string `json:"runId"`
+	Status string `json:"status"`
+}
+
 // Body lists every shape a workflow route may answer with.
 type Body interface {
-	workflow.Catalogue | workflow.ProcessList | workflow.Revision | workflow.RunList | workflow.RunRecord | workflow.Validation | workflow.LoopList | workflow.LoopView | workflow.Published | workflow.Layout | RunStarted
+	workflow.Catalogue | workflow.ProcessList | workflow.Revision | workflow.RunList | workflow.RunRecord | workflow.Validation | workflow.LoopList | workflow.LoopView | workflow.Published | workflow.Layout | RunStarted | RunStopping
 }
 
 // Reply is a status and an encoded body; only OK and Fail make one.
