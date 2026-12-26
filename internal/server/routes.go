@@ -30,12 +30,14 @@ func (h *Handler) AwaitTask(ctx context.Context) error { return h.tasks.Wait(ctx
 // NewHandlerWithRuns builds the routes recording /process-runs into runs; nil records nothing.
 func NewHandlerWithRuns(ctx context.Context, turn *loop.Turn, runs *workflow.Runs, engines ...*process.Engine) *Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", handleHealth(turn.Build))
-	mux.HandleFunc("POST /runs", handleRuns(turn))
 	var engine *process.Engine
-	if len(engines) > 0 {
+	var sandbox string
+	if len(engines) > 0 && engines[0] != nil {
 		engine = engines[0]
+		sandbox = engine.Python.Status()
 	}
+	mux.HandleFunc("GET /health", handleHealth(turn.Build, sandbox))
+	mux.HandleFunc("POST /runs", handleRuns(turn))
 	mux.HandleFunc("POST /process-runs", handleProcessRuns(engine, runs))
 	var operator *process.Operator
 	if engine != nil {
@@ -58,12 +60,13 @@ func NewHandlerWithRuns(ctx context.Context, turn *loop.Turn, runs *workflow.Run
 }
 
 type healthResponse struct {
-	Status string `json:"status"`
-	Build  string `json:"build,omitempty"`
+	Status  string `json:"status"`
+	Build   string `json:"build,omitempty"`
+	Sandbox string `json:"sandbox,omitempty"`
 }
 
-func handleHealth(build string) http.HandlerFunc {
-	body, _ := json.Marshal(healthResponse{Status: "ok", Build: build})
+func handleHealth(build, sandbox string) http.HandlerFunc {
+	body, _ := json.Marshal(healthResponse{Status: "ok", Build: build, Sandbox: sandbox})
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)

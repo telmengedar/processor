@@ -17,6 +17,7 @@ var scriptWrapper string
 type ScriptPhase struct {
 	Phase     string `json:"phase"`
 	Hash      string `json:"hash"`
+	Sandbox   string `json:"sandbox"`
 	Outcome   string `json:"outcome"`
 	ElapsedMS int64  `json:"elapsedMs"`
 }
@@ -61,7 +62,7 @@ func (p Python) script(ctx context.Context, source, phase string, local map[stri
 			return reply, unstartable(runtimeMissing)
 		}
 	}
-	body, err := json.Marshal(map[string]any{"source": source, "phase": phase, "context": local, "libraries": libraries})
+	body, err := json.Marshal(map[string]any{"source": source, "phase": phase, "context": local, "libraries": libraries, "sandbox": p.mode()})
 	if err != nil {
 		return reply, failure("invalid_binding", "script input cannot be serialized")
 	}
@@ -91,6 +92,9 @@ func (p Python) script(ctx context.Context, source, phase string, local map[stri
 	if err != nil {
 		if !bytes.HasPrefix(out.data.Bytes(), []byte("{\"started\":true}")) {
 			return reply, unstartable(startFailure(err, diagnostic.data.String()))
+		}
+		if refusal, ok := notLoaded(err, diagnostic.data.String()); ok && p.mode() == SandboxSealed {
+			return reply, refusal
 		}
 		return reply, failure("script_failed", "script invocation failed")
 	}
@@ -169,7 +173,7 @@ func (e *Engine) recordedScript(ctx context.Context, source, hash, phase string,
 	if err != nil {
 		outcome = asError(err, "script_failed").Code
 	}
-	trace.Script = append(trace.Script, ScriptPhase{Phase: phase, Hash: hash, Outcome: outcome, ElapsedMS: time.Since(started).Milliseconds()})
+	trace.Script = append(trace.Script, ScriptPhase{Phase: phase, Hash: hash, Sandbox: e.Python.mode(), Outcome: outcome, ElapsedMS: time.Since(started).Milliseconds()})
 	return reply, err
 }
 

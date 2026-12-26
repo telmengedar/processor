@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -14,9 +15,30 @@ import (
 const SandboxUnavailable = "script_sandbox_unavailable"
 
 const (
-	sandboxRefusedExit = 78
-	runtimeMissing     = "the Python runtime is not installed"
+	// SandboxLandlock limits a script's files with Landlock; it is what an unset Python.Sandbox means.
+	SandboxLandlock = "landlock"
+	// SandboxSealed loads a fixed module list and then refuses every file operation.
+	SandboxSealed = "sealed"
 )
+
+const (
+	sandboxRefusedExit  = 78
+	missingModuleExit   = 79
+	missingEncodingExit = 80
+	runtimeMissing      = "the Python runtime is not installed"
+)
+
+var loadedName = regexp.MustCompile(`^[A-Za-z0-9_.]{1,64}$`)
+
+func (p Python) mode() string { return cmp.Or(p.Sandbox, SandboxLandlock) }
+
+// Status is the sandbox mode in force, or "unavailable" where the start check failed.
+func (p Python) Status() string {
+	if p.startFailed {
+		return "unavailable"
+	}
+	return p.mode()
+}
 
 // Check runs an empty step in the sandbox and remembers a failure, so that admission asks the host again.
 func (p *Python) Check(ctx context.Context) error {
@@ -52,7 +74,11 @@ func (p Python) probe(ctx context.Context) error {
 		return nil
 	}
 	failed := asError(err, SandboxUnavailable)
-	return failure(SandboxUnavailable, "Python steps cannot run on this host: "+cmp.Or(failed.cause, failed.Message))
+	reason := cmp.Or(failed.cause, failed.Message)
+	if strings.Contains(reason, "Landlock") {
+		reason += "; PROCESSOR_SCRIPT_SANDBOX=" + SandboxSealed + " runs without it"
+	}
+	return failure(SandboxUnavailable, "Python steps cannot run on this host: "+reason)
 }
 
 func carriesPython(nodeType string) bool {
@@ -63,6 +89,24 @@ func unstartable(cause string) *Error {
 	refusal := failure(SandboxUnavailable, "isolated Python runtime unavailable")
 	refusal.cause = cause
 	return refusal
+}
+
+func notLoaded(err error, diagnostic string) (*Error, bool) {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return nil, false
+	}
+	name := diagnostic[strings.LastIndexByte(diagnostic, '\n')+1:]
+	if !loadedName.MatchString(name) {
+		return nil, false
+	}
+	switch exit.ExitCode() {
+	case missingModuleExit:
+		return failure("script_module_unavailable", "the "+SandboxSealed+" sandbox offers no module "+name), true
+	case missingEncodingExit:
+		return failure("script_encoding_unavailable", "the "+SandboxSealed+" sandbox offers no encoding "+name), true
+	}
+	return nil, false
 }
 
 func startFailure(err error, diagnostic string) string {

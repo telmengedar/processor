@@ -23,6 +23,13 @@ func sandboxShim(t *testing.T, before string) Python {
 	return p
 }
 
+func landlockShim(t *testing.T, before string) Python {
+	t.Helper()
+	p := sandboxShim(t, before)
+	p.Sandbox = SandboxLandlock
+	return p
+}
+
 func kernelLandlockAnswer(abi int, code string) string {
 	return "import ctypes,errno\nreal=ctypes.CDLL\nclass Kernel:\n def __init__(self,*a,**k): self.lib=real(*a,**k)\n def __getattr__(self,n): return getattr(self.lib,n)\n def syscall(self,*a):\n  ctypes.set_errno(" + code + ")\n  return " + strconv.Itoa(abi) + "\nctypes.CDLL=Kernel"
 }
@@ -39,14 +46,15 @@ func TestCheck_WorkingSandbox_AdmitsPython(t *testing.T) {
 
 func TestCheck_IsolationFails_NamesWhatIsMissing(t *testing.T) {
 	broken := sandboxPython(t)
+	broken.Sandbox = SandboxLandlock
 	broken.scriptLibraries = append(broken.scriptLibraries, "/no/such/runtime-library")
 	for _, test := range []struct {
 		name   string
 		python Python
 		cause  string
 	}{
-		{"no landlock", sandboxShim(t, kernelLandlockAnswer(-1, "errno.ENOSYS")), "the kernel offers no Landlock: ENOSYS"},
-		{"old landlock", sandboxShim(t, kernelLandlockAnswer(2, "0")), "unsupported Landlock ABI 2, 3 to 11 is required"},
+		{"no landlock", landlockShim(t, kernelLandlockAnswer(-1, "errno.ENOSYS")), "the kernel offers no Landlock: ENOSYS; PROCESSOR_SCRIPT_SANDBOX=sealed runs without it"},
+		{"old landlock", landlockShim(t, kernelLandlockAnswer(2, "0")), "unsupported Landlock ABI 2, 3 to 11 is required; PROCESSOR_SCRIPT_SANDBOX=sealed runs without it"},
 		{"library missing", broken, "isolation failed with FileNotFoundError"},
 		{"interpreter fails", sandboxShim(t, "sys.stderr.write('loader noise')\nsys.exit(3)"), "the interpreter did not start"},
 		{"refused without a reason", sandboxShim(t, "sys.exit(78)"), "the interpreter did not start"},

@@ -54,8 +54,20 @@ that root created longer ago, including those written before it was set; a run t
 executing or writing is kept, and a deleted record does not come back.
 The sweep does not reach database backups, dumps, Processor's memory or stored model answers.
 
-Python steps and Python tools run in a sandbox that needs the image's Python runtime and a Linux kernel
-with Landlock ABI 3 to 11 on x86_64 or aarch64. At start the service runs an empty script in it. When that
+Python steps and Python tools run in a sandbox that needs the image's Python runtime and Linux with
+seccomp filters on x86_64 or aarch64. `PROCESSOR_SCRIPT_SANDBOX` chooses the sandbox:
+
+- `landlock` (the default when unset) needs a kernel with Landlock ABI 3 to 11. A script reads the Python
+  library and its imports, no other file.
+- `sealed` needs no Landlock. It loads a fixed list of computing and text modules (`MODULES` in
+  `internal/process/script.py`) and then refuses every file operation. A script that imports a module
+  outside the list fails with `script_module_unavailable`, naming the module; one that asks for a text
+  encoding that is not loaded fails with `script_encoding_unavailable`, naming the encoding. Here one mechanism, the
+  system call filter, guards both files and network.
+
+The service never changes the mode by itself, and any other value is a start error. The mode is in the
+start log, in `GET /health` as `sandbox` (`unavailable` when the check at start failed) and on every Python
+phase of a run record. At start the service runs an empty script in the sandbox. When that
 fails, it logs `python steps cannot run on this host` at error level with the reason and keeps serving.
 From then on, creating a loop, publishing a revision or adopting a process that carries Python runs the
 empty script again and is refused with `script_sandbox_unavailable` if it fails again, so one failure at

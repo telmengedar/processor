@@ -59,6 +59,7 @@ func TestCodeToolSelectedPathRunsInSandbox(t *testing.T) {
 
 func TestCodeToolIsolationDenials(t *testing.T) {
 	p := sandboxPython(t)
+	p.Sandbox = SandboxLandlock
 	sentinel := filepath.Join(t.TempDir(), "sentinel")
 	if err := os.WriteFile(sentinel, []byte("public-test-sentinel"), 0600); err != nil {
 		t.Fatal(err)
