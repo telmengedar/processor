@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/telmengedar/processor/internal/silence"
@@ -111,32 +112,33 @@ func TestReadingTheBodyCompletesWhereChunksKeepArrivingLongerThanTheBound(t *tes
 func TestTheClockRestartsWhenTheResponseHeadersArriveSoTheFirstBodyByteMayTakeAFullBoundMore(t *testing.T) {
 	t.Parallel()
 
-	const bound, wait = 200 * time.Millisecond, 150 * time.Millisecond
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(wait)
-		w.WriteHeader(http.StatusOK)
-		w.(http.Flusher).Flush()
-		time.Sleep(wait)
-		_, _ = io.WriteString(w, "body")
-	}))
-	t.Cleanup(server.Close)
-	watch := silence.Begin(context.Background(), bound)
-	defer watch.End()
+	synctest.Test(t, func(t *testing.T) {
+		const bound, wait = 200 * time.Millisecond, 150 * time.Millisecond
+		server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(wait)
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			time.Sleep(wait)
+			_, _ = io.WriteString(w, "body")
+		}))
+		watch := silence.Begin(context.Background(), bound)
+		defer watch.End()
 
-	started := time.Now()
-	resp, err := watch.Do(server.Client(), request(t, server))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	got, err := io.ReadAll(resp.Body)
+		started := time.Now()
+		resp, err := watch.Do(server.Client(), request(t, server))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		got, err := io.ReadAll(resp.Body)
 
-	if elapsed := time.Since(started); elapsed <= bound {
-		t.Fatalf("the reply lasted %v, which does not outlast the %v bound, so this proves nothing", elapsed, bound)
-	}
-	if err != nil || string(got) != "body" {
-		t.Fatalf("read %q with err %v, want the body and no error", got, err)
-	}
+		if err != nil || string(got) != "body" {
+			t.Fatalf("read %q with err %v, want the body and no error", got, err)
+		}
+		if elapsed := time.Since(started); elapsed <= bound {
+			t.Fatalf("the reply lasted %v, which does not outlast the %v bound, so this proves nothing", elapsed, bound)
+		}
+	})
 }
 
 func TestFiredReturnsNilWhileTheEndpointIsWithinTheBoundAndTheSilenceErrorOnceItIsNot(t *testing.T) {
