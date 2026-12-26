@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/telmengedar/processor/internal/completion"
@@ -159,16 +160,18 @@ func TestUnreadableRepeatStaysWithinTheLimits(t *testing.T) {
 	})
 	t.Run("deadline reached during the first reply", func(t *testing.T) {
 		t.Parallel()
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-		defer cancel()
-		calls := 0
-		r, usage := run(t, ctx, 4, 0, func(ctx context.Context, _ completion.Request) (completion.Result, error) {
-			calls++
-			<-ctx.Done()
-			return completion.Result{}, completion.ErrModelReplyUnreadable
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+			defer cancel()
+			calls := 0
+			r, usage := run(t, ctx, 4, 0, func(ctx context.Context, _ completion.Request) (completion.Result, error) {
+				calls++
+				<-ctx.Done()
+				return completion.Result{}, completion.ErrModelReplyUnreadable
+			})
+			if calls != 1 || usage.ModelCalls != 1 || r.Error == nil || r.Error.Code != "process_cancelled" {
+				t.Fatalf("calls=%d usage=%+v response=%+v", calls, usage, r)
+			}
 		})
-		if calls != 1 || usage.ModelCalls != 1 || r.Error == nil || r.Error.Code != "process_cancelled" {
-			t.Fatalf("calls=%d usage=%+v response=%+v", calls, usage, r)
-		}
 	})
 }

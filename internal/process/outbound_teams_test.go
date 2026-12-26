@@ -7,10 +7,12 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -26,7 +28,7 @@ func TestTeamsApprovalSendsOnlyOnBoundDecision(t *testing.T) {
 		change        func(map[string]any)
 		delay         time.Duration
 	}
-	inParallel(t, map[string]row{
+	inBubbles(t, map[string]row{
 		"yes":                      {answer: "yes", state: "sent"},
 		"no":                       {answer: "no", state: "denied"},
 		"another word":             {answer: "Yes", state: "test_passed"},
@@ -139,7 +141,7 @@ func TestTeamsApprovalUnavailableNeverSends(t *testing.T) {
 	unread := func(read func(http.ResponseWriter, int, map[string]any) bool) row {
 		return row{read: read, registers: 1, reads: 1, state: "expired"}
 	}
-	inParallel(t, map[string]row{
+	inBubbles(t, map[string]row{
 		"bridge down":                      {down: true, state: "test_passed"},
 		"refused credential":               {credential: "other-credential", registers: 1, state: "test_passed"},
 		"forbidden registration":           unregistered(1, status(http.StatusForbidden, "")),
@@ -164,10 +166,12 @@ func TestTeamsApprovalUnavailableNeverSends(t *testing.T) {
 		if row.credential != "" {
 			setup.bridgeToken = row.credential
 		}
-		controller, _ := teamsController(t, bridge, setup)
+		controller, operator := teamsController(t, bridge, setup)
 		controller.duration = shortWindow
 		if row.down {
-			bridge.Close()
+			operator.channel.(*teamsApprover).client.Transport.(*http.Transport).DialTLSContext = func(context.Context, string, string) (net.Conn, error) {
+				return nil, syscall.ECONNREFUSED
+			}
 		}
 		started := beginCheck(t, controller)
 		if shown := started.Approval != nil; shown != (row.reads > 0) {
