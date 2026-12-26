@@ -152,6 +152,14 @@ func TestScriptBoundsAndSandboxFailure(t *testing.T) {
 			t.Fatalf("cpu limit=%v err=%v", reply.Result["value"], err)
 		}
 	})
+	t.Run("killed by signal", func(t *testing.T) {
+		undumped := p
+		undumped.RequireNonDumpable = true
+		reply, err := undumped.script(context.Background(), "def execute(c):\n try:\n  import ctypes\n  ctypes.string_at(0)\n except BaseException: pass\n return {'mode':'result','value':'survived'}", "execute", map[string]any{})
+		if err == nil || asError(err, "").Code != "script_failed" {
+			t.Fatalf("reply=%v err=%v", reply.Result, err)
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	_, err := p.script(ctx, "import time;time.sleep(20)", "execute", map[string]any{})
