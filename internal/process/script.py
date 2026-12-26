@@ -24,8 +24,10 @@ def isolate(libraries):
     if libc.prctl(38, 1, 0, 0, 0) != 0:
         raise RuntimeError('no_new_privs')
     abi = libc.syscall(444, 0, 0, 1)
+    if abi < 0:
+        raise RuntimeError('the kernel offers no Landlock: ' + errno.errorcode.get(ctypes.get_errno(), 'unknown error'))
     if abi < 3 or abi > 11:
-        raise RuntimeError('unsupported Landlock ABI')
+        raise RuntimeError('unsupported Landlock ABI %d, 3 to 11 is required' % abi)
 
     class Ruleset(ctypes.Structure):
         _fields_ = [('handled_access_fs', ctypes.c_uint64)]
@@ -116,7 +118,8 @@ def context(value):
 request = json.load(sys.stdin)
 try:
     isolate(request['libraries'])
-except BaseException:
+except BaseException as error:
+    sys.stderr.write(str(error) if isinstance(error, RuntimeError) else 'isolation failed with ' + type(error).__name__)
     sys.exit(78)
 print('{"started":true}', flush=True)
 local = context(request['context'])

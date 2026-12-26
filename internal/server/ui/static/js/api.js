@@ -37,7 +37,7 @@ export function classify(status, code) {
   if (status === 409 && code === "loop_name_taken") return "name_taken";
   if (status === 409 && code === "revision_in_loop") return "revision_in_loop";
   if (status === 409 && code === "operator_managed") return "operator_managed";
-  if (status === 422) return code === "invalid_request" ? "rejected" : "invalid_draft";
+  if (status === 422) return code === "invalid_request" || code === "script_sandbox_unavailable" ? "rejected" : "invalid_draft";
   if (status === 400) return "invalid_request";
   if (status === 500) return "internal";
   return "other";

@@ -248,6 +248,7 @@ type Error struct {
 	where     Location
 	violation string
 	submitted string
+	cause     string
 }
 
 // Location names where in a draft a refusal arose; each part is set only when the loader knows it.

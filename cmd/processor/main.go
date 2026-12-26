@@ -200,6 +200,9 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 	fillPort.Start(ctx)
 
 	engine := &process.Engine{Graph: graph, Model: model.(completion.Model), ContextBytes: limits.ContextBytes, RunBound: limits.RunBound}
+	if err := engine.Python.Check(ctx); err != nil {
+		logger.Error("python steps cannot run on this host, publishing them is refused", "reason", err)
+	}
 	if operatorEnabled {
 		engine.Operator, operatorErr = process.NewOperator(ctx, engine, graph, operatorProfile, operatorToken, boot.LoadOutboundCredentials())
 		if operatorErr != nil {
@@ -224,6 +227,7 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 	}
 	if workflowRoot > 0 {
 		loops = workflow.NewLoops(graph, reader, workflowRoot)
+		loops.Python = engine.Python
 	}
 	workflowRoutes := workflowapi.New(workflowToken, reader, runs, loops, engine)
 	if options != nil {
