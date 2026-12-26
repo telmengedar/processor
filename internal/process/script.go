@@ -58,7 +58,7 @@ func (p Python) script(ctx context.Context, source, phase string, local map[stri
 	if libraries == nil {
 		raw, err := os.ReadFile("/opt/processor-python/libraries.json")
 		if err != nil || json.Unmarshal(raw, &libraries) != nil {
-			return reply, failure("script_sandbox_unavailable", "isolated Python runtime unavailable")
+			return reply, unstartable(runtimeMissing)
 		}
 	}
 	body, err := json.Marshal(map[string]any{"source": source, "phase": phase, "context": local, "libraries": libraries})
@@ -90,7 +90,7 @@ func (p Python) script(ctx context.Context, source, phase string, local map[stri
 	}
 	if err != nil {
 		if !bytes.HasPrefix(out.data.Bytes(), []byte("{\"started\":true}")) {
-			return reply, failure("script_sandbox_unavailable", "isolated Python runtime unavailable")
+			return reply, unstartable(startFailure(err, diagnostic.data.String()))
 		}
 		return reply, failure("script_failed", "script invocation failed")
 	}

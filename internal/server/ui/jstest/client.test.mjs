@@ -84,6 +84,7 @@ test("every status of the error table maps to its kind", () => {
     [409, "operator_managed", "operator_managed"],
     [409, "something_else", "other"],
     [422, "invalid_request", "rejected"],
+    [422, "script_sandbox_unavailable", "rejected"],
     [422, "", "invalid_draft"],
     [502, "publication_incomplete", "publication_failed"],
     [502, "publication_unverified", "publication_failed"],
