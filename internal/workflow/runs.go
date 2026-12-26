@@ -248,7 +248,6 @@ func (r *Runs) Record(run Finished) {
 	defer r.mu.RUnlock()
 	if r.closed {
 		r.endsBy(run, time.Now())
-		r.held.Delete(run.RunID)
 		r.droppedShutdown.Add(1)
 		return
 	}

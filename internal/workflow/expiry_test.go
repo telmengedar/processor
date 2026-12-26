@@ -321,6 +321,25 @@ func TestStartExpiry_FailedDeletion_DeletesTheOthersAndTriesAgain(t *testing.T) 
 	})
 }
 
+func TestStartExpiry_EveryDeletionFails_WarnsWithTheCount(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		graph := &expiryGraph{deleting: func(context.Context, int64) error { return errors.New("down") }}
+		graph.add(expired(1, workflow.NewRunID()), expired(2, workflow.NewRunID()))
+		runs, log := expiring(t, &captureStore{})
+
+		runs.StartExpiry(graph, retention)
+		synctest.Wait()
+
+		if !slices.Equal(graph.tried(), []int64{1, 2}) || len(graph.removed()) != 0 {
+			t.Fatalf("attempted %v, deleted %v", graph.tried(), graph.removed())
+		}
+		if !strings.Contains(log.String(), `level=WARN msg="run records expired" deleted=0 failed=2`) {
+			t.Fatalf("log: %s", log.String())
+		}
+	})
+}
+
 func TestStartExpiry_FailedListing_DeletesNothingAndTriesAgain(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -410,6 +429,62 @@ func TestClose_DuringADeletion_EndsTheExpiryWithoutCountingAFailure(t *testing.T
 		}
 		if !strings.Contains(log.String(), "deleted=1 failed=0") {
 			t.Fatalf("log: %s", log.String())
+		}
+	})
+}
+
+func TestClose_DeletionSlowToEnd_WaitsForIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		graph := &expiryGraph{deleting: func(context.Context, int64) error { <-release; return nil }}
+		graph.add(expired(1, workflow.NewRunID()))
+		runs, _ := expiring(t, &captureStore{})
+		runs.StartExpiry(graph, retention)
+		synctest.Wait()
+
+		var closed atomic.Bool
+		go func() {
+			runs.Close(context.Background())
+			closed.Store(true)
+		}()
+		synctest.Wait()
+		if !slices.Equal(graph.tried(), []int64{1}) || closed.Load() {
+			t.Fatalf("attempted %v, closed %t while the deletion was in flight", graph.tried(), closed.Load())
+		}
+
+		close(release)
+		synctest.Wait()
+		if !closed.Load() {
+			t.Fatal("Close did not return once the sweep had ended")
+		}
+	})
+}
+
+func TestClose_QueuedRecordStillBeingWritten_EndsTheExpiryBeforeTheQueueHasDrained(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		store := &captureStore{completing: func(context.Context) error { <-release; return nil }}
+		var cancelled atomic.Bool
+		graph := &expiryGraph{deleting: func(ctx context.Context, _ int64) error {
+			<-ctx.Done()
+			cancelled.Store(true)
+			return ctx.Err()
+		}}
+		graph.add(expired(1, workflow.NewRunID()))
+		runs, _ := expiring(t, store)
+		runs.Record(ended(started(t, runs)))
+		runs.StartExpiry(graph, retention)
+		synctest.Wait()
+
+		go runs.Close(context.Background())
+		synctest.Wait()
+		written, over := runs.Stats().Written, cancelled.Load()
+		close(release)
+
+		if written != 0 || !over {
+			t.Fatalf("with %d records written, the expiry had ended: %t", written, over)
 		}
 	})
 }
