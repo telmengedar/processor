@@ -36,10 +36,10 @@ func (c *Client) ListGraph(ctx context.Context, scope process.GraphReadScope, qu
 			ID      *int64  `json:"id"`
 			Type    *string `json:"type"`
 			Name    *string `json:"name"`
-			Content *string `json:"content"`
+			Content string  `json:"content"`
 			Root    *int64  `json:"rootNodeId"`
 		}
-		if json.Unmarshal(raw, &n) != nil || n.ID == nil || *n.ID <= 0 || n.Type == nil || n.Name == nil || n.Content == nil || n.Root == nil || seen[*n.ID] {
+		if json.Unmarshal(raw, &n) != nil || n.ID == nil || *n.ID <= 0 || n.Type == nil || n.Name == nil || n.Root == nil || seen[*n.ID] {
 			return listError("listing_incomplete", "invalid or duplicate node row")
 		}
 		seen[*n.ID] = true
@@ -52,7 +52,7 @@ func (c *Client) ListGraph(ctx context.Context, scope process.GraphReadScope, qu
 		if len(nodes) == scope.MaxNodes {
 			return listError("listing_limit", "graph listing exceeds authored maximum")
 		}
-		nodes = append(nodes, process.GraphListNode{ID: *n.ID, Type: *n.Type, Name: *n.Name, Content: *n.Content})
+		nodes = append(nodes, process.GraphListNode{ID: *n.ID, Type: *n.Type, Name: *n.Name, Content: n.Content})
 		return nil
 	})
 	if err != nil {
