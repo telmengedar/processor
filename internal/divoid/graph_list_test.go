@@ -14,7 +14,7 @@ import (
 )
 
 func TestGraphListReturnsMoreThanSix(t *testing.T) {
-	for _, mode := range []string{"complete", "overflow", "foreignRoot", "foreignType", "duplicate", "missing", "nullContent", "laterError", "cursor", "total"} {
+	for _, mode := range []string{"complete", "overflow", "foreignRoot", "foreignType", "duplicate", "missing", "nullContent", "absentContent", "laterError", "cursor", "total"} {
 		t.Run(mode, func(t *testing.T) {
 			calls := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,8 +47,11 @@ func TestGraphListReturnsMoreThanSix(t *testing.T) {
 					if mode == "duplicate" {
 						row["id"] = 1
 					}
-					if mode == "nullContent" {
+					if mode == "nullContent" && id == 3 {
 						row["content"] = nil
+					}
+					if mode == "absentContent" && id == 3 {
+						delete(row, "content")
 					}
 					rows = append(rows, row)
 				}
@@ -67,14 +70,85 @@ func TestGraphListReturnsMoreThanSix(t *testing.T) {
 				max = 6
 			}
 			result, err := NewClient(srv.URL, "", srv.Client(), nil).ListGraph(context.Background(), process.GraphReadScope{Root: 7, MaxNodes: max}, process.GraphListQuery{Type: "topic"})
-			if mode == "complete" {
-				if err != nil || result.Count != 7 || len(result.Nodes) != 7 || calls != 2 || result.Nodes[6].Content != "body" {
+			switch mode {
+			case "complete", "nullContent", "absentContent":
+				if err != nil || result.Count != 7 || len(result.Nodes) != 7 || calls != 2 {
 					t.Fatalf("%+v %v calls=%d", result, err, calls)
 				}
-			} else if err == nil || result.Nodes != nil || result.Count != 0 {
-				t.Fatalf("partial/unsafe result %+v %v", result, err)
+				for i, node := range result.Nodes {
+					want := "body"
+					if i == 2 && mode != "complete" {
+						want = ""
+					}
+					if node.ID != int64(i+1) || node.Content != want {
+						t.Fatalf("row %d: %+v, want content %q", i, node, want)
+					}
+				}
+			default:
+				if err == nil || result.Nodes != nil || result.Count != 0 {
+					t.Fatalf("partial/unsafe result %+v %v", result, err)
+				}
 			}
 		})
+	}
+}
+
+func TestGraphListStillRefusesARowWithoutIdentityOrWithNonTextContent(t *testing.T) {
+	for _, broken := range []string{"noID", "noType", "noName", "noRoot", "numberContent"} {
+		t.Run(broken, func(t *testing.T) {
+			rows := []map[string]any{
+				{"id": 1, "rootNodeId": 7, "type": "topic", "name": "healthy", "content": "body"},
+				{"id": 2, "rootNodeId": 7, "type": "topic", "name": "broken", "content": "body"},
+			}
+			switch broken {
+			case "noID":
+				delete(rows[1], "id")
+			case "noType":
+				delete(rows[1], "type")
+			case "noName":
+				delete(rows[1], "name")
+			case "noRoot":
+				delete(rows[1], "rootNodeId")
+			case "numberContent":
+				rows[1]["content"] = 5
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"result": rows, "total": 2})
+			}))
+			defer srv.Close()
+			result, err := NewClient(srv.URL, "", srv.Client(), nil).ListGraph(context.Background(), process.GraphReadScope{Root: 7, MaxNodes: 7}, process.GraphListQuery{Type: "topic"})
+			var typed *process.Error
+			if !errors.As(err, &typed) || typed.Code != "listing_incomplete" || result.Nodes != nil || result.Count != 0 {
+				t.Fatalf("unsafe row accepted or wrong failure: %+v %v", result, err)
+			}
+		})
+	}
+}
+
+func TestANodeLeftWithoutContentIsListedAndHealedByTheNextApply(t *testing.T) {
+	f, c := newApplyFixture(t)
+	f.nodes[101] = map[string]any{"id": int64(101), "type": "entity", "name": "a — A", "rootNodeId": int64(7), "skipEmbedding": false}
+	ctx := context.Background()
+	name := "a — A"
+	list := func() process.GraphListResult {
+		t.Helper()
+		result, err := c.ListGraph(ctx, process.GraphReadScope{Root: 7, MaxNodes: 7}, process.GraphListQuery{Type: "entity", Name: &name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	before := list()
+	if before.Count != 1 || before.Nodes[0].ID != 101 || before.Nodes[0].Content != "" {
+		t.Fatalf("half-written node not listed as empty: %+v", before)
+	}
+	report := c.ApplyGraph(ctx, process.GraphWriteScope{Root: 7, Types: []string{"entity"}}, process.GraphPlan{Nodes: []process.GraphNode{{Ref: "a", Type: "entity", Key: "a", Name: name, Content: "a body"}}})
+	if report.Status != "COMPLETED" || report.NodesCreated != 0 || report.NodesUpdated != 1 {
+		t.Fatalf("not healed in place: %+v", report)
+	}
+	after := list()
+	if after.Count != 1 || after.Nodes[0].ID != 101 || after.Nodes[0].Content != "a body" {
+		t.Fatalf("healed listing: %+v", after)
 	}
 }
 
