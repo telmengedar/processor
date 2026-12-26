@@ -54,6 +54,13 @@ that root created longer ago, including those written before it was set; a run t
 executing or writing is kept, and a deleted record does not come back.
 The sweep does not reach database backups, dumps, Processor's memory or stored model answers.
 
+Python steps and Python tools run in a sandbox that needs the image's Python runtime and a Linux kernel
+with Landlock ABI 3 to 11 on x86_64 or aarch64. At start the service runs an empty script in it. Where the
+sandbox does not start, it logs `python steps cannot run on this host` at error level with the reason and
+keeps serving: creating a loop, publishing a revision or adopting a process that carries Python is refused
+with `script_sandbox_unavailable`, and a run that reaches Python fails with the same code. A run of
+`cmd/process-import` is not checked.
+
 ```sh
 go run ./cmd/processor
 ```

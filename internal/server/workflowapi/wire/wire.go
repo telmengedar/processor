@@ -12,7 +12,7 @@ import (
 // Code is one of the closed list of error codes; its zero value is unset and answers as an internal error.
 type Code struct{ index uint8 }
 
-var codeNames = [...]string{"", "workflow_api_unavailable", "unauthorized", "not_found", "invalid_request", "graph_unavailable", "export_failed", "runs_unavailable", "loops_unavailable", "loop_name_taken", "revision_conflict", "operator_managed", "publication_incomplete", "publication_unverified", "revision_in_loop", "internal_error"}
+var codeNames = [...]string{"", "workflow_api_unavailable", "unauthorized", "not_found", "invalid_request", "graph_unavailable", "export_failed", "runs_unavailable", "loops_unavailable", "loop_name_taken", "revision_conflict", "operator_managed", "publication_incomplete", "publication_unverified", "revision_in_loop", "internal_error", "script_sandbox_unavailable"}
 
 var (
 	// APIUnavailable answers every route while no credential is configured.
@@ -46,6 +46,9 @@ var (
 	RevisionInLoop = Code{14}
 
 	internalError = Code{15}
+
+	// SandboxUnavailable answers a publication that needs Python on a host where the sandbox does not start.
+	SandboxUnavailable = Code{16}
 )
 
 // RunStarted is the body of a started run.

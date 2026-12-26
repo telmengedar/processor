@@ -155,6 +155,7 @@ type Loops struct {
 	Store  LoopStore
 	Reader *Reader
 	Root   int64
+	Python process.Python
 
 	names sync.Mutex
 	mu    sync.Mutex

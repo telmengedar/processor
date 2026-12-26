@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/server/workflowapi/wire"
 	"github.com/telmengedar/processor/internal/workflow"
 )
@@ -20,6 +21,7 @@ func loopFailure(err error) wire.Reply {
 	var invalid *workflow.Invalid
 	var rejected *workflow.Rejected
 	var owned *workflow.RevisionInLoop
+	var refusal *process.Error
 	switch {
 	case errors.Is(err, workflow.ErrLoopNotFound):
 		return wire.Fail(http.StatusNotFound, wire.NotFound, "the loop was not found")
@@ -29,6 +31,8 @@ func loopFailure(err error) wire.Reply {
 		return wire.Fail(http.StatusConflict, wire.LoopNameTaken, "another loop carries this name")
 	case errors.Is(err, workflow.ErrOperatorManaged):
 		return wire.Fail(http.StatusConflict, wire.OperatorManaged, "the revision belongs to the task operator")
+	case errors.As(err, &refusal) && refusal.Code == process.SandboxUnavailable:
+		return wire.Fail(http.StatusUnprocessableEntity, wire.SandboxUnavailable, refusal.Message)
 	case errors.As(err, &owned):
 		return wire.FailWith(http.StatusConflict, wire.RevisionInLoop, err.Error(), wire.Details{Loop: owned.Loop})
 	case errors.As(err, &conflict):

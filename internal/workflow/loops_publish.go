@@ -88,6 +88,9 @@ func (l *Loops) publishRevision(ctx context.Context, loopName string, number int
 	if !validation.Valid {
 		return revision{}, &Invalid{Validation: validation}
 	}
+	if err := l.Python.Admit(b); err != nil {
+		return revision{}, err
+	}
 	published, err := process.Import(ctx, rooted{l.Store, l.Root}, b, existingMembers(b, binding)...)
 	if err != nil {
 		if published.Hold && published.ProcessID == 0 && !published.UncertainAllocation {
@@ -119,7 +122,7 @@ func (l *Loops) publishRevision(ctx context.Context, loopName string, number int
 }
 
 func (l *Loops) adopt(ctx context.Context, id int64, note string) (revision, error) {
-	checked, err := l.Reader.Check(ctx, id)
+	checked, _, snapshot, err := l.Reader.load(ctx, id)
 	if err != nil {
 		return revision{}, err
 	}
@@ -128,6 +131,9 @@ func (l *Loops) adopt(ctx context.Context, id int64, note string) (revision, err
 	}
 	if checked.Integrity.Status != statusLoadable {
 		return revision{}, &Rejected{Message: "the revision does not load now"}
+	}
+	if err := l.Python.AdmitLoaded(snapshot); err != nil {
+		return revision{}, err
 	}
 	if err := l.ensureUnowned(ctx, id); err != nil {
 		return revision{}, err
