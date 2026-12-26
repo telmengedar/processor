@@ -161,6 +161,9 @@ type Runs struct {
 	logger *slog.Logger
 
 	running sync.Map
+	held    sync.Map
+
+	stopExpiry func()
 
 	liveMu     sync.Mutex
 	live       map[string]*liveRun
@@ -209,6 +212,7 @@ func (r *Runs) Start(ctx context.Context, run Finished) (Finished, error) {
 	defer cancel()
 	run.Response = process.Response{Process: process.Identity{ID: run.Request.ProcessID, Name: run.Request.Process}, Status: StatusRunning, Trace: []process.Trace{}}
 	r.running.Store(run.RunID, time.Time{})
+	r.held.Store(run.RunID, true)
 	write, err := r.encode(run)
 	if err == nil {
 		write.LinkRequired = true
@@ -216,6 +220,7 @@ func (r *Runs) Start(ctx context.Context, run Finished) (Finished, error) {
 	}
 	if run.node == 0 {
 		r.running.Delete(run.RunID)
+		r.held.Delete(run.RunID)
 		r.logger.Warn("run refused, its start was not written", "run", run.RunID, "error", err)
 		return run, ErrGraphUnavailable
 	}
@@ -227,7 +232,9 @@ func (r *Runs) Start(ctx context.Context, run Finished) (Finished, error) {
 
 // Release ends the execution of a started run that was never handed to Record.
 func (r *Runs) Release(run Finished) {
-	r.running.CompareAndSwap(run.RunID, time.Time{}, time.Now())
+	if r.running.CompareAndSwap(run.RunID, time.Time{}, time.Now()) {
+		r.held.Delete(run.RunID)
+	}
 }
 
 // Record queues a finished run without ever blocking; a full or closed queue drops it.
@@ -249,6 +256,7 @@ func (r *Runs) Record(run Finished) {
 		r.enqueued.Add(1)
 	default:
 		r.endsBy(run, time.Now())
+		r.held.Delete(run.RunID)
 		r.droppedQueue.Add(1)
 		r.logger.Warn("run record dropped", "reason", "queue_full", "dropped", r.droppedQueue.Load())
 	}
@@ -279,8 +287,11 @@ func (r *Runs) Stats() RunStats {
 	return RunStats{Enqueued: r.enqueued.Load(), Written: r.written.Load(), Failed: r.failed.Load(), DroppedQueue: r.droppedQueue.Load(), DroppedShutdown: r.droppedShutdown.Load()}
 }
 
-// Close stops accepting runs and writes what is queued until ctx ends, then drops the rest.
+// Close ends the expiry, stops accepting runs and writes what is queued until ctx ends, then drops the rest.
 func (r *Runs) Close(ctx context.Context) {
+	if r.stopExpiry != nil {
+		r.stopExpiry()
+	}
 	r.mu.Lock()
 	if !r.closed {
 		r.closed = true
@@ -299,22 +310,27 @@ func (r *Runs) Close(ctx context.Context) {
 func (r *Runs) write() {
 	defer close(r.done)
 	for run := range r.queue {
-		if r.stop.Load() {
-			r.endsBy(run, time.Now())
-			r.droppedShutdown.Add(1)
-			continue
-		}
-		ctx, cancel := context.WithTimeout(r.ctx, runWriteBound)
-		err := r.file(ctx, run)
-		cancel()
-		if err != nil {
-			r.endsBy(run, time.Now())
-			r.failed.Add(1)
-			r.logger.Warn("run record not written", "run", run.RunID, "error", err)
-			continue
-		}
-		r.written.Add(1)
+		r.settle(run)
+		r.held.Delete(run.RunID)
 	}
+}
+
+func (r *Runs) settle(run Finished) {
+	if r.stop.Load() {
+		r.endsBy(run, time.Now())
+		r.droppedShutdown.Add(1)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, runWriteBound)
+	err := r.file(ctx, run)
+	cancel()
+	if err != nil {
+		r.endsBy(run, time.Now())
+		r.failed.Add(1)
+		r.logger.Warn("run record not written", "run", run.RunID, "error", err)
+		return
+	}
+	r.written.Add(1)
 }
 
 func (r *Runs) file(ctx context.Context, run Finished) error {

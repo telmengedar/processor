@@ -10,12 +10,9 @@ import (
 	"github.com/telmengedar/processor/internal/workflow"
 )
 
-// ProcessRunNodeType is the graph node type every process run record is filed as.
-const ProcessRunNodeType = "process-run"
-
 // WriteProcessRun files one run record under its root with its status set at creation and links it to the process revision; a non-zero id beside an error means the record stays without its link.
 func (c *Client) WriteProcessRun(ctx context.Context, run workflow.RunWrite) (int64, error) {
-	id, err := c.createFrom(ctx, createNodeRequest{Type: ProcessRunNodeType, Name: run.Name, RootNodeID: run.Root, SkipEmbedding: true, Status: run.Status}, "process run node")
+	id, err := c.createFrom(ctx, createNodeRequest{Type: workflow.ProcessRunNodeType, Name: run.Name, RootNodeID: run.Root, SkipEmbedding: true, Status: run.Status}, "process run node")
 	if err != nil {
 		return 0, err
 	}
@@ -57,7 +54,7 @@ func (c *Client) linkProcessRun(ctx context.Context, id int64, run workflow.RunW
 
 // ListProcessRuns pages run nodes under the root newest first with their status, narrowed by exact name, status, linked process and creation window.
 func (c *Client) ListProcessRuns(ctx context.Context, query workflow.RunQuery) (workflow.RunPage, error) {
-	q := url.Values{"type": {ProcessRunNodeType}, "rootNodeId": {strconv.FormatInt(query.Root, 10)}, "fields": {"id,name,content,status"}, "sort": {"id"}, "descending": {"true"}, "count": {strconv.Itoa(query.Count)}}
+	q := url.Values{"type": {workflow.ProcessRunNodeType}, "rootNodeId": {strconv.FormatInt(query.Root, 10)}, "fields": {"id,name,content,status"}, "sort": {"id"}, "descending": {"true"}, "count": {strconv.Itoa(query.Count)}}
 	if query.Name != "" {
 		q.Set("name", query.Name)
 	}

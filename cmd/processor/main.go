@@ -210,6 +210,11 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 	var runs *workflow.Runs
 	if workflowRoot > 0 {
 		runs = workflow.NewRuns(graph, workflowRoot, logger)
+		if limits.RunRetention > 0 {
+			runs.StartExpiry(graph, limits.RunRetention)
+		} else {
+			logger.Info("run records are kept, PROCESSOR_RUN_RETENTION is not set")
+		}
 	}
 	reader := &workflow.Reader{Graph: graph, Lister: graph}
 	var loops *workflow.Loops

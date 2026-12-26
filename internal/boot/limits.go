@@ -11,17 +11,21 @@ const (
 	envModelTimeout  = "PROCESSOR_MODEL_TIMEOUT"
 	envContextBytes  = "PROCESSOR_CONTEXT_BYTES"
 	envShutdownGrace = "PROCESSOR_SHUTDOWN_GRACE"
+	envRunRetention  = "PROCESSOR_RUN_RETENTION"
 )
 
-// LimitsConfig is the deployment's override of the engine's fixed bounds; a zero member leaves that bound at the product's own.
+const minRunRetention = 48 * time.Hour
+
+// LimitsConfig is the deployment's override of the engine's fixed bounds and its run retention; a zero member leaves that bound at the product's own, and a zero retention keeps every run record.
 type LimitsConfig struct {
 	RunBound      time.Duration
 	ModelTimeout  time.Duration
 	ContextBytes  int
 	ShutdownGrace time.Duration
+	RunRetention  time.Duration
 }
 
-// LoadLimits returns the deployment's overrides of the run deadline, the model-call timeout, the judgement context ceiling and the shutdown drain grace; a variable that is set but empty, unparsable or not positive is a startup error.
+// LoadLimits returns the deployment's overrides of the run deadline, the model-call timeout, the judgement context ceiling and the shutdown drain grace, and its run retention; a variable that is set but empty, unparsable or not positive, or a retention below 48 hours, is a startup error.
 func LoadLimits() (LimitsConfig, error) {
 	return loadLimits(lookupEnv)
 }
@@ -47,7 +51,15 @@ func loadLimits(lookup lookupFunc) (LimitsConfig, error) {
 		return LimitsConfig{}, err
 	}
 
-	return LimitsConfig{RunBound: runBound, ModelTimeout: modelTimeout, ContextBytes: contextBytes, ShutdownGrace: shutdownGrace}, nil
+	runRetention, err := positiveDurationEnv(lookup, envRunRetention)
+	if err != nil {
+		return LimitsConfig{}, err
+	}
+	if runRetention != 0 && runRetention < minRunRetention {
+		return LimitsConfig{}, fmt.Errorf("%s is %s, below the minimum of %s; raise it, or leave it unset to keep run records", envRunRetention, runRetention, minRunRetention)
+	}
+
+	return LimitsConfig{RunBound: runBound, ModelTimeout: modelTimeout, ContextBytes: contextBytes, ShutdownGrace: shutdownGrace, RunRetention: runRetention}, nil
 }
 
 func positiveDurationEnv(lookup lookupFunc, key string) (time.Duration, error) {
