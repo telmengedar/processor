@@ -175,8 +175,9 @@ func TestExistingMemberLostMemberAllocationRetainsPartialIDs(t *testing.T) {
 	}
 }
 
-func TestDeclaredContentIsWhatPublishingStoresForDataAndStepMembers(t *testing.T) {
+func TestDeclaredContentIsWhatPublishingStoresForDataStepAndToolMembers(t *testing.T) {
 	g, b, _ := bindingFixture()
+	b.Nodes = append(b.Nodes, DraftNode{Symbol: "reader", Type: "process-tool", Name: "reader", Body: Tool{Version: 2, Name: "read_node", Description: "Read a neutral node.", Builtin: "read_node", Schema: Schema{Type: "object"}}})
 	published, err := Import(context.Background(), g, b)
 	if err != nil {
 		t.Fatal(err)

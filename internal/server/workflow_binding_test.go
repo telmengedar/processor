@@ -102,6 +102,20 @@ func TestARevisionPublishedWithABindingUsesTheExistingNode(t *testing.T) {
 	}
 }
 
+func TestALoopPublishedWithABindingOnAToolUsesTheExistingNode(t *testing.T) {
+	t.Parallel()
+	g := graphWithSharedRoot()
+	h := loopsHandler(g)
+	b := rootedBlueprint(t)
+	b.Nodes = append(b.Nodes, process.DraftNode{Symbol: "reader", Type: "process-tool", Name: "reader", Body: map[string]any{"version": 2, "name": "read_node", "description": "Read a neutral node.", "builtin": "read_node", "schema": map[string]any{"type": "object"}}})
+	first := publishedOver(t, h, "/workflow/loops", map[string]any{"name": "First", "blueprint": b})
+	stored := g.nodes[first.Members["reader"]]
+	second := publishedOver(t, h, "/workflow/loops", map[string]any{"name": "Second", "blueprint": b, "binding": map[string]any{"symbol": "reader", "id": stored.ID}})
+	if stored.Content == "" || second.Members["reader"] != stored.ID || g.nodes[stored.ID] != stored || second.Loop.Integrity.Status != "loadable" {
+		t.Fatalf("reader %d, want %d holding %q: %+v", second.Members["reader"], stored.ID, stored.Content, second.Loop.Integrity)
+	}
+}
+
 func TestARefusedBindingWritesNothing(t *testing.T) {
 	t.Parallel()
 	const (
