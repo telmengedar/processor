@@ -47,6 +47,13 @@ run's record. A stopped run ends with `process_cancelled`; what it has written s
 waits for a run without a caller like for any other. `/process-runs` and `/runs` still end with their
 caller.
 
+With `PROCESSOR_WORKFLOW_ROOT` set, every run over `/workflow/runs` and `/process-runs` leaves a record in
+the graph. Without `PROCESSOR_RUN_RETENTION` the records are kept. Set to a duration of at least `48h`,
+such as `336h` (14 days), it makes the service delete, at start and then every hour, the records under
+that root created longer ago, including those written before it was set; a run the service is still
+executing or writing is kept, and a deleted record does not come back.
+The sweep does not reach database backups, dumps, Processor's memory or stored model answers.
+
 ```sh
 go run ./cmd/processor
 ```
