@@ -606,7 +606,7 @@ func (t *Turn) judge(ctx context.Context, settings RunSettings, memory *workingM
 		}
 		if jerr != nil {
 			if reserved == "" {
-				return judgement{fills: judged.fills}, fmt.Errorf("%w: %v", ErrModelUnavailable, jerr)
+				return judgement{fills: judged.fills}, fmt.Errorf("%w: %w", ErrModelUnavailable, jerr)
 			}
 			judged.answer = ""
 			judged.usages = append(judged.usages, nil)

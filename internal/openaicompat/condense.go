@@ -112,7 +112,7 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return CondenseResult{Sampling: sampling}, true, fmt.Errorf("openaicompat: unexpected status %d: %s", resp.StatusCode, readUpstreamMessage(resp.Body))
+		return CondenseResult{Sampling: sampling}, true, fmt.Errorf("openaicompat: %w", statusCause(resp))
 	}
 
 	wire, err := decodeCompletion(resp, false, 0)

@@ -291,6 +291,8 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 							code, message = "model_budget_refused", "model budget refused"
 						case errors.Is(callErr, completion.ErrModelRateLimited):
 							code, message = "model_rate_limited", "model rate limited"
+						case errors.Is(callErr, completion.ErrModelContextExceeded):
+							code, message = "model_context_exceeded", "the prompt is longer than the model's context window"
 						case errors.Is(callErr, completion.ErrModelReplyUnreadable):
 							code, message = "invalid_decision", "the model server could not read the model's tool call"
 						}

@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
 )
@@ -809,6 +810,20 @@ func TestRunsReturns502WithModelUnavailableWhenTheModelCallFails(t *testing.T) {
 	assertErrorCode(t, rec, codeModelUnavailable)
 }
 
+func TestRuns_ModelRefusesThePromptAsTooLong_Answers422ModelContextExceeded(t *testing.T) {
+	t.Parallel()
+
+	graph := stubGraph{anchor: loop.Anchor{ID: 42, Substance: "anchor body"}, found: true}
+	turn := loop.NewTurn(graph, &stubModel{err: fmt.Errorf("ollama: model=m: %w", completion.ErrModelContextExceeded)}, nil, fixedSystem("system text"), "test-model", testLogger())
+
+	rec := postRuns(t, turn, `{"input":"hello","subject":42}`)
+
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want %d, body=%s", rec.Code, http.StatusUnprocessableEntity, rec.Body.String())
+	}
+	assertErrorCode(t, rec, codeContextExceeded)
+}
+
 func assertErrorCode(t *testing.T, rec *httptest.ResponseRecorder, want string) {
 	t.Helper()
 
@@ -1009,13 +1024,13 @@ func envelopeCodes(t *testing.T) []string {
 	return slices.Compact(codes)
 }
 
-func TestTheErrorEnvelopeCanEmitExactlySevenCodes(t *testing.T) {
+func TestTheErrorEnvelopeCanEmitExactlyEightCodes(t *testing.T) {
 	t.Parallel()
 
-	want := []string{"config_not_found", "graph_unavailable", "invalid_config", "invalid_request", "model_unavailable", "run_deadline_exceeded", "subject_not_found"}
+	want := []string{"config_not_found", "graph_unavailable", "invalid_config", "invalid_request", "model_context_exceeded", "model_unavailable", "run_deadline_exceeded", "subject_not_found"}
 
 	if got := envelopeCodes(t); !slices.Equal(got, want) {
-		t.Fatalf("the envelope can emit %v, want exactly %v — an eighth code is a design decision, not an addition", got, want)
+		t.Fatalf("the envelope can emit %v, want exactly %v — a ninth code is a design decision, not an addition", got, want)
 	}
 }
 
@@ -1237,6 +1252,7 @@ func TestEachErrorCodeConstantCarriesItsWireValue(t *testing.T) {
 		{codeSubjectNotFound, "subject_not_found"},
 		{codeGraphUnavailable, "graph_unavailable"},
 		{codeModelUnavailable, "model_unavailable"},
+		{codeContextExceeded, "model_context_exceeded"},
 		{codeRunDeadlineExceeded, "run_deadline_exceeded"},
 		{codeConfigNotFound, "config_not_found"},
 		{codeInvalidConfig, "invalid_config"},

@@ -378,6 +378,9 @@ func TestNativeContextBoundPreservedWithoutModelCallOrRawPrompt(t *testing.T) {
 	if safeCode("output_limit") != "output_limit" {
 		t.Fatal("output_limit was hidden")
 	}
+	if safeCode("model_context_exceeded") != "model_context_exceeded" {
+		t.Fatal("model_context_exceeded was hidden")
+	}
 	if safeCode("PRIVATE_UNKNOWN_CODE") != "native_failure" {
 		t.Fatal("unknown diagnostic escaped")
 	}

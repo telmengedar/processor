@@ -113,5 +113,8 @@ func (c *Client) profileResponseError(status int, body io.Reader) error {
 	case "rate_limited":
 		return completion.ErrModelRateLimited
 	}
+	if exceedsContext(status, raw) {
+		return completion.ErrModelContextExceeded
+	}
 	return errProfileUnavailable
 }

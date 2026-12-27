@@ -87,8 +87,12 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusInternalServerError && unreadableReply(errorEntry(resp.Body)) {
+		message := errorEntry(resp.Body)
+		if resp.StatusCode == http.StatusInternalServerError && unreadableReply(message) {
 			return completion.Result{}, completion.ErrModelReplyUnreadable
+		}
+		if exceedsContext(resp.StatusCode, message) {
+			return completion.Result{}, completion.ErrModelContextExceeded
 		}
 		return completion.Result{}, fmt.Errorf("completion status %d", resp.StatusCode)
 	}
