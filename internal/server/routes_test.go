@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/telmengedar/processor/internal/loop"
+	"github.com/telmengedar/processor/internal/process"
 )
 
 func testLogger() *slog.Logger {
@@ -130,6 +131,19 @@ func TestHealth(t *testing.T) {
 	}
 	if body := rec.Body.String(); body != `{"status":"ok"}` {
 		t.Fatalf("body = %q, want %q", body, `{"status":"ok"}`)
+	}
+}
+
+func TestHandleHealth_WithAnEngine_NamesTheSandbox(t *testing.T) {
+	t.Parallel()
+
+	for mode, want := range map[string]string{"": "landlock", "sealed": "sealed"} {
+		engine := &process.Engine{Python: process.Python{Sandbox: mode}}
+		rec := httptest.NewRecorder()
+		NewHandlerWithRuns(context.Background(), newTestTurn(stubGraph{}), nil, engine).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+		if body := rec.Body.String(); body != `{"status":"ok","sandbox":"`+want+`"}` {
+			t.Fatalf("%q: body = %s", mode, body)
+		}
 	}
 }
 

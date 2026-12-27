@@ -27,6 +27,7 @@ type taskFailure struct {
 
 type taskCodeTool struct {
 	Hash    string `json:"hash"`
+	Sandbox string `json:"sandbox"`
 	Outcome string `json:"outcome"`
 }
 
@@ -98,7 +99,7 @@ func codeTools(trace []Trace) []taskCodeTool {
 	for _, visit := range trace {
 		for _, phase := range visit.Script {
 			if phase.Phase == "tool" {
-				tools = append(tools, taskCodeTool{Hash: phase.Hash, Outcome: phase.Outcome})
+				tools = append(tools, taskCodeTool{Hash: phase.Hash, Sandbox: phase.Sandbox, Outcome: phase.Outcome})
 			}
 		}
 	}

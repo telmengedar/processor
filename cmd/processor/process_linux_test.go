@@ -694,12 +694,16 @@ func TestAStampedBinaryLogsItsBuildFirstAndRecordsItInTheVerboseBody(t *testing.
 	}
 }
 
+var hostSandbox = regexp.MustCompile(`,"sandbox":"(landlock|unavailable)"`)
+
+func withoutSandbox(body string) string { return hostSandbox.ReplaceAllString(body, "") }
+
 func TestAStampedBinaryServesItsBuildOnHealth(t *testing.T) {
 	t.Parallel()
 
 	rp, _ := servingBuildHarness(t, buildStampedProcessorBinary(t, buildSentinel))
 
-	if got, want := healthBody(t, rp), `{"status":"ok","build":"`+buildSentinel+`"}`; got != want {
+	if got, want := withoutSandbox(healthBody(t, rp)), `{"status":"ok","build":"`+buildSentinel+`"}`; got != want {
 		t.Fatalf("health body = %s, want %s", got, want)
 	}
 }
@@ -709,7 +713,7 @@ func TestAnUnstampedBinaryServesHealthWithoutABuild(t *testing.T) {
 
 	rp, _ := servingBuildHarness(t, buildProcessorBinary(t))
 
-	if got, want := healthBody(t, rp), `{"status":"ok"}`; got != want {
+	if got, want := withoutSandbox(healthBody(t, rp)), `{"status":"ok"}`; got != want {
 		t.Fatalf("health body = %s, want %s", got, want)
 	}
 }

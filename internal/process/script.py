@@ -8,21 +8,41 @@ import sys
 import sysconfig
 
 
-def isolate(libraries):
-    if platform.machine() not in ('x86_64', 'aarch64'):
-        raise RuntimeError('unsupported architecture')
-    resource.setrlimit(resource.RLIMIT_CPU, (2, 2))
-    resource.setrlimit(resource.RLIMIT_AS, (128 * 1024 * 1024, 128 * 1024 * 1024))
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_NPROC, (1, 1))
-    resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
-    os.closerange(3, 1048576)
-    os.environ.clear()
-    libc = ctypes.CDLL(None, use_errno=True)
-    seccomp = ctypes.CDLL('libseccomp.so.2', use_errno=True)
-    if libc.prctl(38, 1, 0, 0, 0) != 0:
-        raise RuntimeError('no_new_privs')
+MODULES = (
+    '_strptime abc array base64 binascii bisect calendar cmath codecs collections collections.abc colorsys '
+    'contextlib copy csv dataclasses datetime decimal difflib encodings.ascii encodings.cp1252 encodings.cp437 '
+    'encodings.cp850 encodings.idna encodings.iso8859_15 encodings.latin_1 encodings.punycode '
+    'encodings.raw_unicode_escape encodings.unicode_escape encodings.utf_16 encodings.utf_16_be '
+    'encodings.utf_16_le encodings.utf_32 encodings.utf_32_be encodings.utf_32_le encodings.utf_8_sig enum '
+    'fractions functools graphlib hashlib heapq hmac html io ipaddress itertools json math numbers operator random re '
+    'secrets statistics string struct textwrap time traceback types typing unicodedata urllib.parse uuid zlib'
+).split()
+
+
+class UnloadedEncoding(LookupError):
+    def __init__(self, encoding):
+        super().__init__('unknown encoding: ' + encoding)
+        self.encoding = encoding
+
+
+def unloaded_encoding(name):
+    raise UnloadedEncoding(name)
+
+
+def preload():
+    import codecs
+    import importlib
+    for name in MODULES:
+        importlib.import_module(name)
+    sys.path.clear()
+    sys.path_importer_cache.clear()
+    sys.path_hooks.clear()
+    sys.meta_path[:] = [finder for finder in sys.meta_path
+                        if getattr(finder, '__name__', '') in ('BuiltinImporter', 'FrozenImporter')]
+    codecs.register(unloaded_encoding)
+
+
+def restrict_files(libc, libraries):
     abi = libc.syscall(444, 0, 0, 1)
     if abi < 0:
         raise RuntimeError('the kernel offers no Landlock: ' + errno.errorcode.get(ctypes.get_errno(), 'unknown error'))
@@ -60,6 +80,27 @@ def isolate(libraries):
     finally:
         os.close(fd)
 
+
+def isolate(libraries, sealed):
+    if platform.machine() not in ('x86_64', 'aarch64'):
+        raise RuntimeError('unsupported architecture')
+    resource.setrlimit(resource.RLIMIT_CPU, (2, 2))
+    resource.setrlimit(resource.RLIMIT_AS, (128 * 1024 * 1024, 128 * 1024 * 1024))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_NPROC, (1, 1))
+    resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    if sealed:
+        preload()
+    os.closerange(3, 1048576)
+    os.environ.clear()
+    libc = ctypes.CDLL(None, use_errno=True)
+    seccomp = ctypes.CDLL('libseccomp.so.2', use_errno=True)
+    if libc.prctl(38, 1, 0, 0, 0) != 0:
+        raise RuntimeError('no_new_privs')
+    if not sealed:
+        restrict_files(libc, libraries)
+
     seccomp.seccomp_init.argtypes = [ctypes.c_uint32]
     seccomp.seccomp_init.restype = ctypes.c_void_p
     seccomp.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
@@ -67,16 +108,20 @@ def isolate(libraries):
     seccomp.seccomp_rule_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint]
     seccomp.seccomp_load.argtypes = [ctypes.c_void_p]
     seccomp.seccomp_release.argtypes = [ctypes.c_void_p]
+    seccomp.seccomp_attr_set.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint32]
     policy = seccomp.seccomp_init(0x00050000 | errno.EPERM)
     if not policy:
         raise RuntimeError('seccomp allocation')
     allow = 0x7fff0000
     try:
-        names = ('read write close lseek fstat newfstatat stat statx access faccessat faccessat2 '
-                 'readlink readlinkat getdents64 openat mmap mmap2 mprotect munmap brk mremap madvise '
+        if sealed and seccomp.seccomp_attr_set(policy, 4, 1) != 0:
+            raise RuntimeError('seccomp thread synchronisation')
+        names = ('read write close lseek fstat mmap mmap2 mprotect munmap brk mremap madvise '
                  'rt_sigaction rt_sigprocmask rt_sigreturn sigaltstack clock_gettime clock_nanosleep '
                  'nanosleep getrandom getpid gettid getuid geteuid getgid getegid uname sysinfo '
-                 'getcwd futex restart_syscall exit exit_group sched_yield getrlimit').split()
+                 'futex restart_syscall exit exit_group sched_yield getrlimit').split()
+        if not sealed:
+            names += 'newfstatat stat statx access faccessat faccessat2 readlink readlinkat getdents64 openat getcwd'.split()
         for name in names:
             number = seccomp.seccomp_syscall_resolve_name(name.encode())
             if number >= 0 and seccomp.seccomp_rule_add(policy, allow, number, 0) != 0:
@@ -94,7 +139,7 @@ def isolate(libraries):
             if number >= 0 and seccomp.seccomp_rule_add_array(policy, allow, number, 1, ctypes.byref(comparison)) != 0:
                 raise RuntimeError('seccomp constrained rule')
         if seccomp.seccomp_load(policy) != 0:
-            raise RuntimeError('seccomp enforcement')
+            raise RuntimeError('seccomp enforcement: ' + errno.errorcode.get(ctypes.get_errno(), 'unknown error'))
     finally:
         seccomp.seccomp_release(policy)
 
@@ -115,16 +160,20 @@ def context(value):
         return [context(v) for v in value]
     return value
 
-request = json.load(sys.stdin)
 try:
-    isolate(request['libraries'])
+    request = json.load(sys.stdin)
+except RecursionError:
+    sys.exit(81)
+sealed = request.get('sandbox') == 'sealed'
+try:
+    isolate(request['libraries'], sealed)
 except BaseException as error:
     sys.stderr.write(str(error) if isinstance(error, RuntimeError) else 'isolation failed with ' + type(error).__name__)
     sys.exit(78)
 print('{"started":true}', flush=True)
-local = context(request['context'])
 namespace = {'__name__': '__workflow__'}
 try:
+    local = context(request['context'])
     exec(compile(request['source'], '<workflow>', 'exec'), namespace)
     if request['phase'] == 'tool':
         response = {'value': namespace['run'](request['context'])}
@@ -134,5 +183,13 @@ try:
     else:
         response = {'edge': namespace.get('traversal', lambda c: None)(local)}
     print(json.dumps(response, allow_nan=False, separators=(',', ':')))
+except ModuleNotFoundError as error:
+    if not sealed:
+        sys.exit(1)
+    sys.stderr.write('\n' + str(error.name))
+    sys.exit(79)
+except UnloadedEncoding as error:
+    sys.stderr.write('\n' + str(error.encoding))
+    sys.exit(80)
 except BaseException:
     sys.exit(1)

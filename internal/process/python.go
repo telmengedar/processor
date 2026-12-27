@@ -7,6 +7,7 @@ import (
 
 type Python struct {
 	RequireNonDumpable bool
+	Sandbox            string
 	scriptExecutable   string
 	scriptLibraries    []string
 	startFailed        bool

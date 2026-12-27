@@ -50,7 +50,7 @@ func TestGapGeneratesToolAndNextRequestUsesIt(t *testing.T) {
 				t.Fatalf("request 2: %v %+v offered=%v", err, second, offered)
 			}
 			receipt, _ := storedReceiptOf(t, store, second.RunID)
-			if !reflect.DeepEqual(receipt.CodeTools, []taskCodeTool{{Hash: Hash(a.source), Outcome: "completed"}}) {
+			if !reflect.DeepEqual(receipt.CodeTools, []taskCodeTool{{Hash: Hash(a.source), Sandbox: o.Engine.Python.Status(), Outcome: "completed"}}) {
 				t.Fatalf("request 2 did not run the generated tool: %+v", receipt.CodeTools)
 			}
 			brokenToolPhase(t, o)

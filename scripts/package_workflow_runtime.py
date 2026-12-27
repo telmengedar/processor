@@ -1,6 +1,8 @@
+import compileall
 import ctypes.util
 import json
 from pathlib import Path
+import py_compile
 import shutil
 import subprocess
 import sys
@@ -14,6 +16,9 @@ shutil.copy2(sys.executable, runtime / 'bin/python3', follow_symlinks=True)
 stdlib = Path(sysconfig.get_path('stdlib'))
 shutil.copytree(stdlib, runtime / 'lib' / stdlib.name,
                 ignore=shutil.ignore_patterns('site-packages', '__pycache__', 'test', 'tests', 'ensurepip'))
+if not compileall.compile_dir(runtime / 'lib' / stdlib.name, quiet=1, stripdir=str(root), prependdir='/',
+                              invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH):
+    raise SystemExit('the standard library does not compile')
 seccomp = ctypes.util.find_library('seccomp')
 if not seccomp:
     raise SystemExit('libseccomp is required')

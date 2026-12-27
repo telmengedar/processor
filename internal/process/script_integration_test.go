@@ -55,7 +55,11 @@ func sandboxPython(t *testing.T) Python {
 			}
 		}
 	}
-	p := Python{scriptExecutable: executable, scriptLibraries: libraries}
+	mode := os.Getenv("PROCESSOR_SCRIPT_SANDBOX")
+	if mode != "" && mode != SandboxLandlock && mode != SandboxSealed {
+		t.Fatalf("PROCESSOR_SCRIPT_SANDBOX is %q", mode)
+	}
+	p := Python{Sandbox: mode, scriptExecutable: executable, scriptLibraries: libraries}
 	_, err = p.script(context.Background(), `def execute(c): return {"mode":"result","value":1}`, "execute", map[string]any{})
 	if err != nil {
 		t.Fatalf("sandbox control failed: %v", err)
@@ -97,6 +101,7 @@ func TestScriptExecuteProtocolAndTraversal(t *testing.T) {
 
 func TestPythonSandboxDeniesHostAndNetwork(t *testing.T) {
 	p := sandboxPython(t)
+	p.Sandbox = SandboxLandlock
 	sentinel := filepath.Join(t.TempDir(), "sentinel")
 	if err := os.WriteFile(sentinel, []byte("public-test-sentinel"), 0600); err != nil {
 		t.Fatal(err)
@@ -445,6 +450,7 @@ func TestScriptCannotForgeAuthority(t *testing.T) {
 
 func TestScriptKernelPolicyAndBootstrapBoundary(t *testing.T) {
 	p := sandboxPython(t)
+	p.Sandbox = SandboxLandlock
 	runtimeFile := filepath.Join(t.TempDir(), "runtime-dependency")
 	if err := os.WriteFile(runtimeFile, []byte("runtime-readable"), 0600); err != nil {
 		t.Fatal(err)
