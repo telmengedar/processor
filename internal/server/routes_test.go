@@ -822,6 +822,15 @@ func TestRuns_ModelRefusesThePromptAsTooLong_Answers422ModelContextExceeded(t *t
 		t.Fatalf("status = %d, want %d, body=%s", rec.Code, http.StatusUnprocessableEntity, rec.Body.String())
 	}
 	assertErrorCode(t, rec, codeContextExceeded)
+	const want = "the prompt is longer than the model's context window: ollama: model=m: model context window exceeded"
+	var envelope struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil || envelope.Error.Message != want {
+		t.Fatalf("message = %q, want %q (decode: %v)", envelope.Error.Message, want, err)
+	}
 }
 
 func assertErrorCode(t *testing.T, rec *httptest.ResponseRecorder, want string) {

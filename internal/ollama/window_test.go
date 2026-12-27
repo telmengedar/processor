@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/loop"
@@ -34,7 +37,43 @@ func modelCalls(c *Client) map[string]func() error {
 	}
 }
 
-func TestExceedsContext_WindowRefusal_NamesItWithoutTheUpstreamText(t *testing.T) {
+func stallingServer(t *testing.T, status int) *httptest.Server {
+	t.Helper()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_ = http.NewResponseController(w).Flush()
+		<-release
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	return srv
+}
+
+func TestComplete_OllamaStalledErrorBodyOnAnotherStatus_FailsWithoutWaitingForIt(t *testing.T) {
+	t.Parallel()
+	const bound = 10 * time.Second
+	for _, status := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			t.Parallel()
+			srv := stallingServer(t, status)
+			c := NewClient(srv.URL, "model-x", "", loop.Sampling{}, srv.Client()).WithSilenceBound(bound)
+
+			started := time.Now()
+			_, err := c.Complete(context.Background(), completion.Request{})
+			elapsed := time.Since(started)
+
+			if err == nil || err.Error() != "completion status "+strconv.Itoa(status) {
+				t.Fatalf("err = %v", err)
+			}
+			if elapsed >= bound/2 {
+				t.Fatalf("waited %s for a body the outcome does not depend on", elapsed)
+			}
+		})
+	}
+}
+
+func TestExceedsContext_OllamaWindowSentence_NamesItWithoutTheUpstreamText(t *testing.T) {
 	t.Parallel()
 	const marker = "SERVER-TEXT-MARKER-4a1c"
 	srv, _ := respondingServer(t, http.StatusBadRequest, `{"error":"`+windowRefusalText+" "+marker+`"}`)
@@ -51,7 +90,7 @@ func TestExceedsContext_WindowRefusal_NamesItWithoutTheUpstreamText(t *testing.T
 	}
 }
 
-func TestExceedsContext_OtherRefusal_IsNotNamed(t *testing.T) {
+func TestExceedsContext_OtherOllamaRefusal_IsNotNamed(t *testing.T) {
 	t.Parallel()
 	for reply, tc := range map[string]struct {
 		status int
