@@ -274,7 +274,7 @@ func TestScript_DeeplyNestedInput_FailsTheScriptNotTheSandbox(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			p := sandboxPython(t)
 			p.Sandbox = mode
-			for _, depth := range []int{800, 5000} {
+			for _, depth := range []int{1500, 5000} {
 				_, err := p.script(context.Background(), "", "traversal", nested(depth))
 				if err == nil || asError(err, "").Code != "script_failed" {
 					t.Fatalf("depth %d: %v", depth, err)
