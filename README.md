@@ -35,8 +35,9 @@ Required configuration, read from the environment at startup:
 Some models refuse sampling parameters. With `"sampling":"none"` in `PROCESSOR_MODEL_OPENAI_PROFILE`, for
 example `{"version":1,"sampling":"none"}`, no request to that model carries `temperature`, `top_p` or
 `top_k`, whatever a step, a retry, a config or `PROCESSOR_MODEL_TEMPERATURE` and `PROCESSOR_MODEL_TOP_P`
-say, and the run record shows no sampling as sent; a config's `temperature` stays listed as what the
-config asked for. `none` is the only value. A condense model takes the same member in
+say, and the run record shows no temperature or `top_p` as sent; a config's `temperature` stays listed
+as what the config asked for. Frequency and presence penalties are not sampling parameters here and are
+sent as before. `none` is the only value. A condense model takes the same member in
 `PROCESSOR_CONDENSE_MODEL_OPENAI_PROFILE`.
 
 Under a profile a reply with `finish_reason` `content_filter` is not retried and is reported as a refusal
