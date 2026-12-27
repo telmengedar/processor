@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strings"
 )
@@ -34,10 +33,6 @@ type transportRuntime struct {
 	step            int64
 	visit           int
 	bound           int
-}
-
-func (r *transportRuntime) limit() int {
-	return orDefault(r.bound, math.MaxInt)
 }
 
 func checkStepBinding(value any, inputs map[string]Declaration, exports, local, exception bool) error {
@@ -261,7 +256,7 @@ func (r *transportRuntime) advance(exports any, args map[string]any, value any) 
 	if sizeErr != nil {
 		return failure("transport_bound", sizeErr.Error())
 	}
-	if size > r.limit() {
+	if size > r.bound {
 		return failure("transport_bound", "outgoing transport exceeds byte bound")
 	}
 	r.data = data

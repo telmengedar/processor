@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -30,7 +32,7 @@ func TestNativeListingModelSelectionRequiresProjection(t *testing.T) {
 					input = nil
 					step.Context = []ContextItem{{Key: "selection", Value: budgetBinding("transport", "selection"), Required: kind == "required"}}
 				}
-				_, _, _, err := v2Messages(step, input, nil, &Snapshot{}, &transportRuntime{data: map[string]any{"selection": selected}})
+				_, _, _, err := v2Messages(step, input, nil, &Snapshot{}, &transportRuntime{data: map[string]any{"selection": selected}, bound: math.MaxInt})
 				if e, ok := err.(*Error); !ok || e.Code != "context_bound" || !strings.Contains(e.Message, "deterministic projection") {
 					t.Fatalf("selected native accepted: %v", err)
 				}
@@ -82,7 +84,7 @@ func TestModelPhysicalBoundaryWithRetainedState(t *testing.T) {
 				g := &draftGraph{nodes: map[int64]loop.Anchor{}}
 				deployment := boundaryBytes
 				if row.fromDefinition {
-					b.ContextBytes, deployment = boundaryBytes, 0
+					b.ContextBytes, deployment = json.RawMessage(strconv.Itoa(boundaryBytes)), 0
 				}
 				pub, err := Import(context.Background(), g, b)
 				if err != nil {

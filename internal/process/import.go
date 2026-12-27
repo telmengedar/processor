@@ -31,7 +31,7 @@ type DraftEdge struct {
 }
 
 type Blueprint struct {
-	ContextBytes  int                    `json:"contextBytes,omitempty"`
+	ContextBytes  json.RawMessage        `json:"contextBytes,omitempty"`
 	MaxVisits     int                    `json:"maxVisits,omitempty"`
 	MaxJudgements int                    `json:"maxJudgements,omitempty"`
 	MaxDispatches int                    `json:"maxDispatches,omitempty"`
@@ -148,6 +148,10 @@ func publish(ctx context.Context, p Publisher, b Blueprint, bound *boundMember) 
 	if b.Name == "" || len(b.Nodes) == 0 {
 		return r, failure("invalid_definition", "invalid import bounds")
 	}
+	contextBytes := 0
+	if b.ContextBytes != nil && (json.Unmarshal(b.ContextBytes, &contextBytes) != nil || contextBytes <= 0) {
+		return r, failure("invalid_definition", "contextBytes must be a positive integer")
+	}
 	symbols := map[string]bool{}
 	for _, node := range b.Nodes {
 		if !pathKey.MatchString(node.Symbol) || symbols[node.Symbol] || (b.Version != 2 && node.Type != "process-step" && node.Type != "process-tool") || node.Type == "" || node.Type == "process" {
@@ -199,7 +203,7 @@ func publish(ctx context.Context, p Publisher, b Blueprint, bound *boundMember) 
 	if version == 0 {
 		version = 1
 	}
-	d := Definition{ContextBytes: b.ContextBytes, MaxVisits: b.MaxVisits, MaxJudgements: b.MaxJudgements, MaxDispatches: b.MaxDispatches, Exception: r.Members[b.Exception], Version: version, Entry: r.Members[b.Entry], Inputs: b.Inputs, Outputs: b.Outputs, Members: []Member{}}
+	d := Definition{ContextBytes: contextBytes, MaxVisits: b.MaxVisits, MaxJudgements: b.MaxJudgements, MaxDispatches: b.MaxDispatches, Exception: r.Members[b.Exception], Version: version, Entry: r.Members[b.Entry], Inputs: b.Inputs, Outputs: b.Outputs, Members: []Member{}}
 	resolved := &draftGraph{nodes: map[int64]loop.Anchor{r.ProcessID: {ID: r.ProcessID, Type: "process", Name: b.Name}}}
 	for _, node := range b.Nodes {
 		var body any

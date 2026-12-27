@@ -288,3 +288,34 @@ func TestTheCatalogueReportsTheDeploymentContextCeilingOrNone(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRefusesANonPositiveBlueprintContextBytesByName(t *testing.T) {
+	t.Parallel()
+	const blueprint = `{"version":2,"name":"answer","entry":"done","inputs":{"message":{"type":"string"}},"outputs":{"reply":{"type":"string"}},"nodes":[{"symbol":"done","type":"process-step","name":"done","body":{"version":2,"key":"done","kind":"return","output":{"reply":"ok"}}}],"edges":[]%s}`
+	handler := New("fixture", &workflow.Reader{}, nil, nil, &process.Engine{})
+	for member, valid := range map[string]bool{
+		``:                      true,
+		`,"contextBytes":1`:     true,
+		`,"contextBytes":98304`: true,
+		`,"contextBytes":0`:     false,
+		`,"contextBytes":null`:  false,
+		`,"contextBytes":-1`:    false,
+		`,"contextBytes":1.5`:   false,
+		`,"contextBytes":"8"`:   false,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/workflow/validate", strings.NewReader(fmt.Sprintf(blueprint, member)))
+		request.Header.Set("Authorization", "Bearer fixture")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		var verdict workflow.Validation
+		if err := json.Unmarshal(response.Body.Bytes(), &verdict); err != nil || response.Code != http.StatusOK {
+			t.Fatalf("%q: status %d body %s", member, response.Code, response.Body.String())
+		}
+		if verdict.Valid != valid {
+			t.Fatalf("%q: valid=%v, want %v: %s", member, verdict.Valid, valid, response.Body.String())
+		}
+		if !valid && (verdict.Error == nil || verdict.Error.Code != "invalid_definition" || !strings.Contains(verdict.Error.Message, "contextBytes")) {
+			t.Fatalf("%q: the refusal does not name the key: %s", member, response.Body.String())
+		}
+	}
+}

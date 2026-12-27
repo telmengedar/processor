@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,7 +14,10 @@ import (
 
 func optionalSlotsBlueprint(version, definitionBytes int) process.Blueprint {
 	items := []process.ContextItem{{Key: "small", Value: "small-value"}, {Key: "large", Value: strings.Repeat("x", 40000)}}
-	b := process.Blueprint{Version: version, ContextBytes: definitionBytes, Name: "optional slots", Entry: "judge", Inputs: map[string]process.Declaration{"message": {Type: "string"}}, Outputs: map[string]process.Declaration{"reply": {Type: "string"}}}
+	b := process.Blueprint{Version: version, Name: "optional slots", Entry: "judge", Inputs: map[string]process.Declaration{"message": {Type: "string"}}, Outputs: map[string]process.Declaration{"reply": {Type: "string"}}}
+	if definitionBytes != 0 {
+		b.ContextBytes = json.RawMessage(strconv.Itoa(definitionBytes))
+	}
 	judge := process.Step{Version: version, Key: "judge", Kind: "judgement", Context: items}
 	if version == 1 {
 		judge.Prompt = "Judge."
@@ -159,17 +163,32 @@ func TestLoadTakesAPositiveIntegerContextBytesOfAnySizeAndNamesItWhenWrong(t *te
 	}
 }
 
-func TestExportKeepsTheDefinitionContextBytes(t *testing.T) {
+func TestContextBytesSurvivesExportAndImportOfAStoredDefinition(t *testing.T) {
 	t.Parallel()
 	for _, version := range []int{1, 2} {
-		g, p := authored(t, optionalSlotsBlueprint(version, 8000))
-		s, err := process.Load(context.Background(), g, process.Request{ProcessID: p.ProcessID})
-		if err != nil {
-			t.Fatal(err)
-		}
-		exported, _, err := process.Export(s)
-		if err != nil || exported.ContextBytes != 8000 {
-			t.Fatalf("v%d exported contextBytes %d: %v", version, exported.ContextBytes, err)
+		for _, stored := range []int{0, 8000} {
+			g, p := authored(t, optionalSlotsBlueprint(version, stored))
+			s, err := process.Load(context.Background(), g, process.Request{ProcessID: p.ProcessID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			exported, _, err := process.Export(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire, err := json.Marshal(exported)
+			if err != nil || strings.Contains(string(wire), `"contextBytes"`) != (stored != 0) {
+				t.Fatalf("v%d stored %d: exported %s: %v", version, stored, wire, err)
+			}
+			var sent process.Blueprint
+			if err := json.Unmarshal(wire, &sent); err != nil {
+				t.Fatal(err)
+			}
+			again, republished := authored(t, sent)
+			s, err = process.Load(context.Background(), again, process.Request{ProcessID: republished.ProcessID})
+			if err != nil || s.Definition.ContextBytes != stored {
+				t.Fatalf("v%d stored %d came back as %+v: %v", version, stored, s, err)
+			}
 		}
 	}
 }
