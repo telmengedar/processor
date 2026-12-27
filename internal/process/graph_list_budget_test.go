@@ -138,7 +138,7 @@ func TestGraphListBudgetAbsentPreservesDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := (&Engine{Graph: g}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}}})
+	response := (&Engine{Graph: g, ContextBytes: boundaryBytes}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}}})
 	if response.Status == "completed" || response.Output != nil {
 		t.Fatalf("omitted budget widened %+v", response)
 	}
@@ -276,7 +276,7 @@ func TestGraphListBudgetDoesNotWidenOtherTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := (&Engine{Graph: g}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}}})
+	response := (&Engine{Graph: g, ContextBytes: boundaryBytes}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}}})
 	if g.reads != 1 || response.Error == nil || response.Error.Code != "transport_bound" || response.Output != nil {
 		t.Fatalf("other tool widened: %+v reads%d", response, g.reads)
 	}
@@ -325,7 +325,7 @@ func TestGraphListNativeActionConsumesDetachedData(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			response := (&Engine{Graph: g}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}}})
+			response := (&Engine{Graph: g, ContextBytes: boundaryBytes}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}}})
 			if path == "" {
 				if response.Error == nil || response.Error.Code != "transport_bound" || response.Output != nil {
 					t.Fatalf("native action acquired origin allowance %+v", response)
@@ -348,7 +348,7 @@ func TestGraphListOmittedBudgetAfterIssuedPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := (&Engine{Graph: g}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}}})
+	response := (&Engine{Graph: g, ContextBytes: boundaryBytes}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}}})
 	raw, _ := json.Marshal(response.Output)
 	var output struct {
 		Summary struct {
@@ -520,7 +520,7 @@ func TestGraphListAbsentBudgetCountsTowardAggregateTransport(t *testing.T) {
 				t.Fatal(err)
 			}
 			ordinary := strings.Repeat("y", 20000)
-			if len(raw) >= MaxContextBytes || len(raw)+len(ordinary) <= MaxContextBytes {
+			if len(raw) >= boundaryBytes || len(raw)+len(ordinary) <= boundaryBytes {
 				t.Fatal("fixture does not distinguish local and aggregate bounds")
 			}
 			g := &budgetGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, result: result}
@@ -535,7 +535,7 @@ func TestGraphListAbsentBudgetCountsTowardAggregateTransport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			response := (&Engine{Graph: g}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}, "ordinary": ordinary}})
+			response := (&Engine{Graph: g, ContextBytes: boundaryBytes}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}, "ordinary": ordinary}})
 			if g.reads != 1 {
 				t.Fatalf("reader not reached %+v reads%d", response, g.reads)
 			}
@@ -563,5 +563,18 @@ func TestGraphListAbsentBudgetIgnoresHostCeiling(t *testing.T) {
 				t.Fatalf("host ceiling affected omitted budget %+v reads%d", response, g.reads)
 			}
 		})
+	}
+}
+
+func TestGraphListBudgetAbsentWithoutACeilingKeepsTheWholeListing(t *testing.T) {
+	g := &budgetGraph{draftGraph: &draftGraph{nodes: map[int64]loop.Anchor{}}, result: GraphListResult{Nodes: []GraphListNode{{ID: 1, Type: "fact", Content: strings.Repeat("x", 100000)}}, Count: 1}}
+	pub, err := Import(context.Background(), g, budgetForwardBlueprint(nil, "", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := (&Engine{Graph: g}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{"type": "fact"}}})
+	raw, _ := json.Marshal(response.Output)
+	if g.reads != 1 || response.Status != "completed" || !strings.Contains(string(raw), strings.Repeat("x", 100000)) {
+		t.Fatalf("reads=%d status=%s error=%+v outputBytes=%d", g.reads, response.Status, response.Error, len(raw))
 	}
 }

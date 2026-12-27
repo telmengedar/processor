@@ -57,8 +57,9 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 	}
 	state := map[string]any{}
 	var transport *transportRuntime
+	ceiling := contextCeiling(e.ContextBytes, s.Definition.ContextBytes)
 	if s.Definition.Version == 2 {
-		transport = &transportRuntime{data: map[string]any{}, bound: e.ContextBytes}
+		transport = &transportRuntime{data: map[string]any{}, bound: ceiling}
 	}
 	current := s.Definition.Entry
 	calls, dispatches := 0, 0
@@ -220,7 +221,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 				if transport != nil {
 					messages, trace.Context, exposed, err = v2Messages(step, input, request.Arguments, s, transport)
 				} else {
-					messages, trace.Context, err = stepMessages(step, input, request.Arguments, state, s, lastRound, roundValue)
+					messages, trace.Context, err = stepMessages(step, input, request.Arguments, state, s, lastRound, roundValue, ceiling)
 				}
 				if err != nil {
 					break
@@ -241,7 +242,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 							break
 						}
 					}
-					if len(rendered)+transportSize > MaxContextBytes {
+					if len(rendered)+transportSize > ceiling {
 						err = failure("context_bound", "task rendered context and tool schemas exceed byte bound")
 						break
 					}
@@ -596,10 +597,10 @@ func nextEdge(edges []Edge, result any) (Edge, error) {
 	return Edge{}, failure("invalid_transition", "expected exactly one matching transition")
 }
 
-func stepMessages(step Step, input any, args, state map[string]any, s *Snapshot, round *selectedCall, roundValue any) ([]completion.Message, []Admission, error) {
+func stepMessages(step Step, input any, args, state map[string]any, s *Snapshot, round *selectedCall, roundValue any, ceiling int) ([]completion.Message, []Admission, error) {
 	data := map[string]any{"input": input}
 	admissions := []Admission{}
-	budget := MaxContextBytes - len(step.Prompt)
+	budget := ceiling - len(step.Prompt)
 	encoded, _ := json.Marshal(data)
 	budget -= len(encoded)
 	if budget < 0 {

@@ -167,7 +167,7 @@ func TestCheckedDraftBoundAndCancellationHaveNoRecovery(t *testing.T) {
 				}
 				return completion.Result{Text: text}, nil
 			})
-			r := (&process.Engine{Graph: g, Model: m}).Run(ctx, process.Request{ProcessID: p.ProcessID, Arguments: map[string]any{"message": "hi", "persona": 90}})
+			r := (&process.Engine{Graph: g, Model: m, ContextBytes: 32 << 10}).Run(ctx, process.Request{ProcessID: p.ProcessID, Arguments: map[string]any{"message": "hi", "persona": 90}})
 			want, wantCalls := "context_bound", 2
 			switch mode {
 			case "transport":

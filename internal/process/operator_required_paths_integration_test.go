@@ -189,7 +189,7 @@ func TestR2PinnedReleaseAndOrdinaryProcessCompatibility(t *testing.T) {
 	request := TaskRequest{Task: strings.Repeat("x", 3900), Parameters: map[string]any{"text": strings.Repeat("y", 4000)}}
 	raw, _ := json.Marshal(request)
 	result := o.Run(context.Background(), request)
-	if result.Outcome != "answered" || *calls != 5 || requestBytes == 0 || requestBytes > MaxContextBytes {
+	if result.Outcome != "answered" || *calls != 5 || requestBytes == 0 || requestBytes > boundaryBytes {
 		t.Fatalf("full R2 context failed: %+v calls=%d fullProviderRequestBytes=%d", result, *calls, requestBytes)
 	}
 	t.Logf("approved guide=%dB tools=%dB task=%dB full provider request representation=%dB calls=%d", len(guide), len(tools), len(raw), requestBytes, *calls)

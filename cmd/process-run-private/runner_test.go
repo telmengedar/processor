@@ -367,7 +367,7 @@ func TestNativeContextBoundPreservedWithoutModelCallOrRawPrompt(t *testing.T) {
 	g.nodes[1] = n
 	o.processHash = process.Hash(n.Content)
 	m := &fakeModel{}
-	r := execute(context.Background(), o, process.Request{ProcessID: 1, Arguments: map[string]any{"snapshot": "PRIVATE_ARGUMENT_SENTINEL"}}, g, m, boot.LimitsConfig{})
+	r := execute(context.Background(), o, process.Request{ProcessID: 1, Arguments: map[string]any{"snapshot": "PRIVATE_ARGUMENT_SENTINEL"}}, g, m, boot.LimitsConfig{ContextBytes: 32 << 10})
 	if r.NativeErrorCode != "context_bound" || r.NativeStatus != "failed" || r.Outcome != "failed" || r.Hold || m.calls != 0 || r.Attempts != 0 || g.writes != 0 {
 		t.Fatalf("unexpected bounded result: %+v", r)
 	}

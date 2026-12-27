@@ -27,10 +27,10 @@ func TestGraphListAuthoredBudgetReachesDeterministicConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(serialized) <= MaxContextBytes || len(serialized) >= budget {
+	if len(serialized) <= boundaryBytes || len(serialized) >= budget {
 		t.Fatal("fixture did not exceed ordinary budget within authored allowance")
 	}
-	t.Logf("compactResultBytes=%d authoredResultBytes=%d defaultTransportBytes=%d count=%d", len(serialized), budget, MaxContextBytes, g.result.Count)
+	t.Logf("compactResultBytes=%d authoredResultBytes=%d boundaryBytes=%d count=%d", len(serialized), budget, boundaryBytes, g.result.Count)
 	pub, err := Import(context.Background(), g, budgetBlueprint(&budget))
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestGraphListPayloadForgeryAndScriptCopy(t *testing.T) {
 			if mode == "ordinary argument" {
 				args["forged"] = map[string]any{"data": jsonValue(g.result), "origin": "listing", "budget": budget}
 			}
-			response := (&Engine{Graph: g, Python: p}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: args})
+			response := (&Engine{Graph: g, Python: p, ContextBytes: boundaryBytes}).Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: args})
 			if response.Status == "completed" || response.Error == nil || response.Error.Code != "transport_bound" || response.Output != nil {
 				t.Fatalf("unissued JSON gained budget %+v", response)
 			}

@@ -88,7 +88,7 @@ func commandWithGuard(ctx context.Context, args []string, in io.Reader, out io.W
 		return 1
 	}
 	limits, err := boot.LoadLimits()
-	if err != nil || limits.ContextBytes != 0 && limits.ContextBytes != 32768 {
+	if err != nil {
 		r.NativeErrorCode = "invalid_configuration"
 		return 1
 	}

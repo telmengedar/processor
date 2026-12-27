@@ -30,10 +30,10 @@ type EdgeKind struct {
 	Description string   `json:"description"`
 }
 
-// Limits holds the engine's hard bounds.
+// Limits holds the definition size bound and the deployment's context ceiling, a byte count or "none".
 type Limits struct {
 	DefinitionBytes int `json:"definitionBytes"`
-	ContextBytes    int `json:"contextBytes"`
+	ContextBytes    any `json:"contextBytes"`
 }
 
 // Defaults holds what a definition's budget options take when the definition leaves them out.
@@ -115,7 +115,7 @@ func NewCatalogue() Catalogue {
 		ReferenceRules:  rules,
 		TransitionRules: map[string]TransitionRules{"1": transitionRules(stepKinds["1"], []string{}), "2": transitionRules(stepKinds["2"], []string{"name", "default"})},
 		FieldShapes:     fieldShapes(),
-		Limits:          Limits{DefinitionBytes: process.MaxDefinitionBytes, ContextBytes: process.MaxContextBytes},
+		Limits:          Limits{DefinitionBytes: process.MaxDefinitionBytes, ContextBytes: "none"},
 		Defaults:        Defaults{MaxVisits: process.DefaultMaxVisits, MaxJudgements: process.DefaultMaxJudgements, MaxDispatches: process.DefaultMaxDispatches},
 	}
 }

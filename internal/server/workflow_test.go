@@ -100,7 +100,7 @@ func (g *workflowGraph) FirstLinked(_ context.Context, nodeType string, linked i
 const workflowToken = "fixture-workflow-credential"
 
 func composed(g *workflowGraph, token string, runs *workflow.Runs, turn *loop.Turn, engines ...*process.Engine) http.Handler {
-	var engine *process.Engine
+	engine := &process.Engine{Graph: g}
 	if len(engines) > 0 {
 		engine = engines[0]
 	}

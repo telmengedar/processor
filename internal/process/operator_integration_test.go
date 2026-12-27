@@ -352,6 +352,7 @@ func TestHandbookReleaseBindingsFailClosed(t *testing.T) {
 
 func TestTaskRenderedContextCountsToolSchemasBeforeProvider(t *testing.T) {
 	operator, store, calls := operatorFixture(t, nil)
+	operator.Engine.ContextBytes = boundaryBytes
 	id := operator.Profile.Operator.ID
 	var definition Definition
 	if err := decode(store.nodes[id].Content, &definition); err != nil {
@@ -366,7 +367,7 @@ func TestTaskRenderedContextCountsToolSchemasBeforeProvider(t *testing.T) {
 			if err := decode(node.Content, &tool); err != nil {
 				t.Fatal(err)
 			}
-			tool.Description = strings.Repeat("x", MaxContextBytes)
+			tool.Description = strings.Repeat("x", boundaryBytes)
 			raw, _ := json.Marshal(tool)
 			node.Content = string(raw)
 			store.nodes[member.ID] = node

@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"time"
 
 	"github.com/telmengedar/processor/internal/completion"
@@ -13,13 +14,16 @@ const MaxDefinitionBytes = 1 << 20
 const DefaultMaxVisits = 32
 const DefaultMaxJudgements = 8
 const DefaultMaxDispatches = 16
-const MaxContextBytes = 32 << 10
 
 func orDefault(n, fallback int) int {
 	if n == 0 {
 		return fallback
 	}
 	return n
+}
+
+func contextCeiling(deployment, definition int) int {
+	return min(orDefault(deployment, math.MaxInt), orDefault(definition, math.MaxInt))
 }
 
 type Graph interface {
@@ -48,6 +52,7 @@ type Declaration struct {
 }
 
 type Definition struct {
+	ContextBytes      int                    `json:"contextBytes,omitempty"`
 	MaxVisits         int                    `json:"maxVisits,omitempty"`
 	MaxJudgements     int                    `json:"maxJudgements,omitempty"`
 	MaxDispatches     int                    `json:"maxDispatches,omitempty"`
@@ -289,7 +294,7 @@ type Engine struct {
 	Graph                       Graph
 	Model                       completion.Model
 	Python                      Python
-	// ContextBytes overrides the byte ceiling on a v2 judgement's rendered messages with the transport, and on the transport itself; zero leaves MaxContextBytes.
+	// ContextBytes is the deployment's byte ceiling on the context of every run; zero sets none.
 	ContextBytes int
 	// RunBound is the deadline a deployment sets on one run; zero leaves the run without one.
 	RunBound time.Duration
