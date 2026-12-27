@@ -114,6 +114,9 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 	}
 	s := &Snapshot{ID: id, Name: root.Name, Hash: Hash(root.Content), Steps: map[int64]Step{}, Tools: map[int64]Tool{}, Nodes: map[int64]loop.Anchor{}, Hashes: map[int64]string{}, Edges: map[int64][]Edge{}}
 	if err := decode(root.Content, &s.Definition); err != nil {
+		if failingField[Definition](root.Content, err) == "contextBytes" {
+			return nil, failure("invalid_definition", "contextBytes must be a positive integer")
+		}
 		return nil, failure("invalid_definition", "invalid process body")
 	}
 	d := s.Definition
@@ -122,13 +125,13 @@ func Load(ctx context.Context, g Graph, request Request) (*Snapshot, error) {
 	for _, option := range []struct {
 		key   string
 		value int
-	}{{"maxVisits", d.MaxVisits}, {"maxJudgements", d.MaxJudgements}, {"maxDispatches", d.MaxDispatches}} {
+	}{{"contextBytes", d.ContextBytes}, {"maxVisits", d.MaxVisits}, {"maxJudgements", d.MaxJudgements}, {"maxDispatches", d.MaxDispatches}} {
 		if _, present := options[option.key]; present && option.value == 0 || option.value < 0 {
 			return nil, failure("invalid_definition", option.key+" must be a positive integer")
 		}
-		if option.value != 0 && d.Version != 2 {
-			return nil, failure("invalid_definition", "invalid budget options")
-		}
+	}
+	if d.Version != 2 && (d.MaxVisits != 0 || d.MaxJudgements != 0 || d.MaxDispatches != 0) {
+		return nil, failure("invalid_definition", "invalid budget options")
 	}
 	if d.Version != 2 && d.Exception != 0 {
 		return nil, failure("invalid_definition", "exception handler requires v2")

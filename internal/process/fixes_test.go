@@ -67,12 +67,12 @@ func TestToolRoundIdentityCannotExceedJudgementContextBound(t *testing.T) {
 				size += len(call.ID) + len(call.Name) + len(call.Arguments)
 			}
 		}
-		if size > process.MaxContextBytes {
-			t.Fatalf("message data %d bytes exceeds context bound %d", size, process.MaxContextBytes)
+		if size > 32<<10 {
+			t.Fatalf("message data %d bytes exceeds context bound %d", size, 32<<10)
 		}
 		return completion.Result{Text: "reply"}, nil
 	})
-	_, response := request(t, g, m, `{"process":"Gangolf Chat","arguments":{"message":"hi","persona":90}}`)
+	response := (&process.Engine{Graph: g, Model: m, ContextBytes: 32 << 10}).Run(context.Background(), process.Request{Process: "Gangolf Chat", Arguments: map[string]any{"message": "hi", "persona": 90}})
 	if response.Status != "completed" || calls != 3 {
 		t.Fatalf("tool loop did not complete: %+v calls=%d", response, calls)
 	}

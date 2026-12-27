@@ -35,8 +35,12 @@ func unknownRoute(*http.Request) wire.Reply {
 	return wire.Fail(http.StatusNotFound, wire.NotFound, "no such workflow route")
 }
 
-func catalogue(*http.Request) wire.Reply {
-	return wire.OK(http.StatusOK, workflow.NewCatalogue())
+func (a *api) catalogue(*http.Request) wire.Reply {
+	served := workflow.NewCatalogue()
+	if a.engine.ContextBytes > 0 {
+		served.Limits.ContextBytes = a.engine.ContextBytes
+	}
+	return wire.OK(http.StatusOK, served)
 }
 
 func (a *api) processes(r *http.Request) wire.Reply {

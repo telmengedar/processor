@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/workflow"
 )
 
@@ -234,7 +235,7 @@ func TestEveryAnswerDeclaresJSONContent(t *testing.T) {
 	t.Parallel()
 
 	const want = "application/json; charset=utf-8"
-	configured := New("fixture", &workflow.Reader{}, nil, nil, nil)
+	configured := New("fixture", &workflow.Reader{}, nil, nil, &process.Engine{})
 	cases := map[string]struct {
 		handler http.Handler
 		header  string
@@ -272,5 +273,18 @@ func TestAProcessListWithALoopIdBeyondTheIntegerRangeIsABadRequestWhereAnUnknown
 	}
 	if status, code := get("loop=99999999999999999999"); status != http.StatusBadRequest || code != "invalid_request" {
 		t.Fatalf("a loop id beyond the integer range answered %d %s", status, code)
+	}
+}
+
+func TestTheCatalogueReportsTheDeploymentContextCeilingOrNone(t *testing.T) {
+	t.Parallel()
+	for ceiling, want := range map[int]string{0: `"contextBytes":"none"`, 98304: `"contextBytes":98304`} {
+		request := httptest.NewRequest(http.MethodGet, "/workflow/catalogue", nil)
+		request.Header.Set("Authorization", "Bearer fixture")
+		response := httptest.NewRecorder()
+		New("fixture", &workflow.Reader{}, nil, nil, &process.Engine{ContextBytes: ceiling}).ServeHTTP(response, request)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), want) {
+			t.Fatalf("ceiling %d: status %d, want %s in the catalogue", ceiling, response.Code, want)
+		}
 	}
 }

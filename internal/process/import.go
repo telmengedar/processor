@@ -31,6 +31,7 @@ type DraftEdge struct {
 }
 
 type Blueprint struct {
+	ContextBytes  int                    `json:"contextBytes,omitempty"`
 	MaxVisits     int                    `json:"maxVisits,omitempty"`
 	MaxJudgements int                    `json:"maxJudgements,omitempty"`
 	MaxDispatches int                    `json:"maxDispatches,omitempty"`
@@ -198,7 +199,7 @@ func publish(ctx context.Context, p Publisher, b Blueprint, bound *boundMember) 
 	if version == 0 {
 		version = 1
 	}
-	d := Definition{MaxVisits: b.MaxVisits, MaxJudgements: b.MaxJudgements, MaxDispatches: b.MaxDispatches, Exception: r.Members[b.Exception], Version: version, Entry: r.Members[b.Entry], Inputs: b.Inputs, Outputs: b.Outputs, Members: []Member{}}
+	d := Definition{ContextBytes: b.ContextBytes, MaxVisits: b.MaxVisits, MaxJudgements: b.MaxJudgements, MaxDispatches: b.MaxDispatches, Exception: r.Members[b.Exception], Version: version, Entry: r.Members[b.Entry], Inputs: b.Inputs, Outputs: b.Outputs, Members: []Member{}}
 	resolved := &draftGraph{nodes: map[int64]loop.Anchor{r.ProcessID: {ID: r.ProcessID, Type: "process", Name: b.Name}}}
 	for _, node := range b.Nodes {
 		var body any

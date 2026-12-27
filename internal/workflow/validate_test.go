@@ -267,7 +267,7 @@ func TestTheBlueprintCarriesNoWholeProcessInstructionOrDescription(t *testing.T)
 		fields = append(fields, kind.Field(i).Name)
 	}
 	slices.Sort(fields)
-	want := []string{"Edges", "Entry", "Exception", "Inputs", "MaxDispatches", "MaxJudgements", "MaxVisits", "Name", "Nodes", "Outputs", "Version"}
+	want := []string{"ContextBytes", "Edges", "Entry", "Exception", "Inputs", "MaxDispatches", "MaxJudgements", "MaxVisits", "Name", "Nodes", "Outputs", "Version"}
 	if !slices.Equal(fields, want) {
 		t.Fatalf("the blueprint fields are %v, want exactly %v: process-level text belongs to the loop node, never to what execution reads", fields, want)
 	}

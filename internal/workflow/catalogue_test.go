@@ -469,13 +469,13 @@ func TestEveryEngineLimitConstantIsInTheCatalogue(t *testing.T) {
 	}
 	slices.Sort(declared)
 	catalogue := workflow.NewCatalogue()
-	values := map[string]int{}
+	values := map[string]any{}
 	for _, part := range []any{catalogue.Limits, catalogue.Defaults} {
 		raw, err := json.Marshal(part)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var read map[string]int
+		var read map[string]any
 		if err := json.Unmarshal(raw, &read); err != nil {
 			t.Fatal(err)
 		}
@@ -491,13 +491,12 @@ func TestEveryEngineLimitConstantIsInTheCatalogue(t *testing.T) {
 		"DefaultMaxVisits":     {"maxVisits", process.DefaultMaxVisits},
 		"DefaultMaxJudgements": {"maxJudgements", process.DefaultMaxJudgements},
 		"DefaultMaxDispatches": {"maxDispatches", process.DefaultMaxDispatches},
-		"MaxContextBytes":      {"contextBytes", process.MaxContextBytes},
 	}
 	names := []string{}
 	for name, row := range covered {
 		names = append(names, name)
-		if values[row.key] != row.value {
-			t.Errorf("%s is %d but the catalogue reports %s as %d", name, row.value, row.key, values[row.key])
+		if values[row.key] != float64(row.value) {
+			t.Errorf("%s is %d but the catalogue reports %s as %v", name, row.value, row.key, values[row.key])
 		}
 	}
 	slices.Sort(names)

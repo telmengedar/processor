@@ -456,7 +456,7 @@ func TestGroundingActualReleaseExampleAndRenderedContext(t *testing.T) {
 	}
 	c := NewTaskController(context.Background(), o)
 	event, err := c.Start(context.Background(), TaskRequest{Task: strings.Repeat("x", 3900), Parameters: map[string]any{"notes": strings.Repeat("y", 3900)}})
-	if err != nil || event.Input == nil || providerBytes == 0 || providerBytes > MaxContextBytes || *calls != 4 {
+	if err != nil || event.Input == nil || providerBytes == 0 || providerBytes > boundaryBytes || *calls != 4 {
 		t.Fatal("actual native R3 role/example did not reach ask", err, event.Outcome, providerBytes, *calls)
 	}
 	result, err := c.Input(context.Background(), event.TaskID, CallerAnswer{InputID: event.Input.InputID, Answer: "public"})

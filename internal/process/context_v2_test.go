@@ -2,28 +2,36 @@ package process
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 )
 
+const boundaryBytes = 32 << 10
+
 func TestV2IncomingTransportAndRenderedContextShareBound(t *testing.T) {
 	t.Parallel()
 	step := Step{Prompt: strings.Repeat("{{context.message}}", 200), Context: []ContextItem{{Key: "message", Value: strings.Repeat("x", 100), Required: true}}}
-	r := &transportRuntime{data: map[string]any{"intentional_background": strings.Repeat("b", 14000)}}
+	r := &transportRuntime{data: map[string]any{"intentional_background": strings.Repeat("b", 14000)}, bound: boundaryBytes}
 	messages, _, _, err := v2Messages(step, nil, nil, &Snapshot{}, r)
 	typed, ok := err.(*Error)
 	if !ok || typed.Code != "context_bound" || len(messages) != 0 {
-		t.Fatalf("combined context exceeded32768 without rejection: error=%v messages=%d", err, len(messages))
+		t.Fatalf("combined context exceeded the bound without rejection: error=%v messages=%d", err, len(messages))
 	}
 }
 
-func TestTheDefaultContextCeilingIs32KiB(t *testing.T) {
+func TestContextCeiling_OfTwoLimits_TakesTheSmallerOneThatIsSet(t *testing.T) {
 	t.Parallel()
-	if MaxContextBytes != 32768 {
-		t.Fatalf("MaxContextBytes = %d, want 32768: an absent override must leave the canonical deployment's ceiling unchanged", MaxContextBytes)
-	}
-	if got := (&transportRuntime{}).limit(); got != MaxContextBytes {
-		t.Fatalf("limit() of a runtime with no override = %d, want %d", got, MaxContextBytes)
+	for _, row := range []struct{ deployment, definition, want int }{
+		{0, 0, math.MaxInt},
+		{4096, 0, 4096},
+		{0, 8192, 8192},
+		{4096, 8192, 4096},
+		{8192, 4096, 4096},
+	} {
+		if got := contextCeiling(row.deployment, row.definition); got != row.want {
+			t.Errorf("contextCeiling(%d, %d) = %d, want %d", row.deployment, row.definition, got, row.want)
+		}
 	}
 }
 
@@ -32,9 +40,9 @@ func TestV2RaisedBoundAdmitsTheContextTheDefaultBoundRefuses(t *testing.T) {
 	step := Step{Prompt: strings.Repeat("{{context.message}}", 200), Context: []ContextItem{{Key: "message", Value: strings.Repeat("x", 100), Required: true}}}
 	data := map[string]any{"intentional_background": strings.Repeat("b", 14000)}
 
-	_, _, _, refused := v2Messages(step, nil, nil, &Snapshot{}, &transportRuntime{data: data})
+	_, _, _, refused := v2Messages(step, nil, nil, &Snapshot{}, &transportRuntime{data: data, bound: boundaryBytes})
 	if typed, ok := refused.(*Error); !ok || typed.Code != "context_bound" {
-		t.Fatalf("default bound did not refuse the context, so this test proves nothing: %v", refused)
+		t.Fatalf("lower bound did not refuse the context, so this test proves nothing: %v", refused)
 	}
 
 	messages, _, _, err := v2Messages(step, nil, nil, &Snapshot{}, &transportRuntime{data: data, bound: 96 << 10})
@@ -57,9 +65,9 @@ func TestV2OptionalContextIsAdmittedOnceTheRaisedBoundHasRoomForIt(t *testing.T)
 	t.Parallel()
 	step := Step{Prompt: "p", Context: []ContextItem{{Key: "big", Value: strings.Repeat("x", 40000)}}}
 
-	_, defaulted, _, err := v2Messages(step, nil, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}})
+	_, defaulted, _, err := v2Messages(step, nil, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}, bound: boundaryBytes})
 	if err != nil || defaulted[0].Included {
-		t.Fatalf("default bound admitted the optional item or failed: included=%v error=%v", defaulted[0].Included, err)
+		t.Fatalf("lower bound admitted the optional item or failed: included=%v error=%v", defaulted[0].Included, err)
 	}
 
 	_, raised, _, err := v2Messages(step, nil, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}, bound: 96 << 10})
@@ -72,14 +80,14 @@ func TestTransportAdvanceIsBoundedByTheRuntimeLimit(t *testing.T) {
 	t.Parallel()
 	exports := map[string]any{"large": strings.Repeat("x", 40000)}
 
-	refused := (&transportRuntime{data: map[string]any{}}).advance(exports, nil, nil)
+	refused := (&transportRuntime{data: map[string]any{}, bound: boundaryBytes}).advance(exports, nil, nil)
 	if typed, ok := refused.(*Error); !ok || typed.Code != "transport_bound" {
-		t.Fatalf("default bound did not refuse the outgoing transport, so this test proves nothing: %v", refused)
+		t.Fatalf("lower bound did not refuse the outgoing transport, so this test proves nothing: %v", refused)
 	}
 
 	r := &transportRuntime{data: map[string]any{}, bound: 96 << 10}
-	if err := r.advance(exports, nil, nil); err != nil || transportBytes(r.data) <= MaxContextBytes {
-		t.Fatalf("raised bound did not carry a transport beyond the default: error=%v bytes=%d", err, transportBytes(r.data))
+	if err := r.advance(exports, nil, nil); err != nil || transportBytes(r.data) <= boundaryBytes {
+		t.Fatalf("raised bound did not carry a transport beyond the lower bound: error=%v bytes=%d", err, transportBytes(r.data))
 	}
 }
 
@@ -135,7 +143,7 @@ func TestTransportAdvanceAtExactlyTheBoundIsAcceptedAndOneByteOverIsRefused(t *t
 	}
 	overhead := transportBytes(probe.data) - 1
 
-	for _, bound := range []int{4096, MaxContextBytes} {
+	for _, bound := range []int{4096, boundaryBytes} {
 		exports := map[string]any{"large": strings.Repeat("x", bound-overhead)}
 		at := &transportRuntime{data: map[string]any{}, bound: bound}
 		if err := at.advance(exports, nil, nil); err != nil || transportBytes(at.data) != bound {

@@ -8,8 +8,8 @@ import (
 
 func TestScriptInputAndEncodingHaveNoByteBound(t *testing.T) {
 	t.Parallel()
-	large := map[string]any{"large": strings.Repeat("x", 4*MaxContextBytes)}
-	if local, err := scriptInput(large); err != nil || len(local["large"].(string)) != 4*MaxContextBytes {
+	large := map[string]any{"large": strings.Repeat("x", 4*boundaryBytes)}
+	if local, err := scriptInput(large); err != nil || len(local["large"].(string)) != 4*boundaryBytes {
 		t.Fatalf("a script input above 32 KiB was refused: %v", err)
 	}
 	if err := encodable(large); err != nil {

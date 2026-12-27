@@ -25,7 +25,7 @@ func TestNativeListingRetainedAcrossJudgements(t *testing.T) {
 		g.result.Nodes = append(g.result.Nodes, GraphListNode{ID: int64(i + 1), Type: "fact", Content: text})
 	}
 	before, _ := json.Marshal(g.result)
-	if len(before) <= MaxContextBytes {
+	if len(before) <= boundaryBytes {
 		t.Fatal("fixture too small")
 	}
 	b := budgetForwardBlueprint(&budget, "", false)
@@ -59,7 +59,7 @@ func TestNativeListingRetainedAcrossJudgements(t *testing.T) {
 		if err := json.Unmarshal([]byte(req.Messages[1].Content), &data); err != nil {
 			t.Fatal(err)
 		}
-		if len(data.Input.Chunk) != 5 || len(wire) > MaxContextBytes || strings.Contains(string(wire), "listing") {
+		if len(data.Input.Chunk) != 5 || len(wire) > boundaryBytes || strings.Contains(string(wire), "listing") {
 			t.Fatalf("unexpected model data bytes=%d", len(wire))
 		}
 		seen = append(seen, data.Input.Chunk...)

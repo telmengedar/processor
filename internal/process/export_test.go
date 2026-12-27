@@ -221,6 +221,7 @@ func TestExportLeavesNonMemberNumbersLiteral(t *testing.T) {
 }
 
 var memberFieldDecisions = map[string]string{
+	"Definition.ContextBytes":    "literal",
 	"Definition.MaxVisits":       "literal",
 	"Definition.MaxJudgements":   "literal",
 	"Step.MaxOutputTokens":       "literal",

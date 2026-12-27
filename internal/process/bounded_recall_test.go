@@ -240,7 +240,7 @@ func TestV2RecallBoundedTransportAndJudgementBudget(t *testing.T) {
 			}
 			return completion.Result{Text: "observed"}, nil
 		})
-		r := (&process.Engine{Graph: bg, Model: model}).Run(context.Background(), process.Request{ProcessID: p.ProcessID, Arguments: map[string]any{"input": map[string]any{"query": "q", "maxBytes": 4096}}})
+		r := (&process.Engine{Graph: bg, Model: model, ContextBytes: 32 << 10}).Run(context.Background(), process.Request{ProcessID: p.ProcessID, Arguments: map[string]any{"input": map[string]any{"query": "q", "maxBytes": 4096}}})
 		if padding == 0 {
 			if r.Status != "completed" || calls != 1 || !r.Trace[1].Context[0].Included || r.Trace[1].Context[0].Hash != process.Hash(string(mustJSON(t, rows[:1]))) {
 				t.Fatalf("bounded memory not usable: %+v calls=%d", r, calls)

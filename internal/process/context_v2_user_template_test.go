@@ -33,6 +33,7 @@ func undeclaredFixture() (Step, *Snapshot, *transportRuntime) {
 func TestV2MessagesWithoutUserTemplateMatchBaseGolden(t *testing.T) {
 	t.Parallel()
 	step, s, r := undeclaredFixture()
+	r.bound = boundaryBytes
 	messages, admissions, _, err := v2Messages(step, map[string]any{"task": "summarise", "limit": 3}, nil, s, r)
 	if err != nil {
 		t.Fatalf("v2Messages: %v", err)

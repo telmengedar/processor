@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 )
@@ -36,10 +37,7 @@ type transportRuntime struct {
 }
 
 func (r *transportRuntime) limit() int {
-	if r.bound > 0 {
-		return r.bound
-	}
-	return MaxContextBytes
+	return orDefault(r.bound, math.MaxInt)
 }
 
 func checkStepBinding(value any, inputs map[string]Declaration, exports, local, exception bool) error {

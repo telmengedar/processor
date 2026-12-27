@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/workflow"
 )
 
@@ -12,7 +13,7 @@ func TestTheSetupProofDoesNotReachTheRunEntry(t *testing.T) {
 	t.Parallel()
 
 	always := func(*http.Request) bool { return true }
-	full := WithTrustedAuth(New("fixture", &workflow.Reader{}, nil, nil, nil), always)
+	full := WithTrustedAuth(New("fixture", &workflow.Reader{}, nil, nil, &process.Engine{}), always)
 	entry := WithTrustedAuth(NewRunEntry("fixture", nil, nil), always)
 	answer := func(h http.Handler, path string) int {
 		response := httptest.NewRecorder()
