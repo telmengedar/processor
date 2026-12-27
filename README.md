@@ -67,8 +67,8 @@ seccomp filters on x86_64 or aarch64. `PROCESSOR_SCRIPT_SANDBOX` chooses the san
 
 The service never changes the mode by itself, and any other value is a start error. The mode is in the
 start log, in `GET /health` as `sandbox` (`unavailable` when the check at start failed) and on every Python
-phase of a run record. At start the service runs an empty script in the sandbox. When that
-fails, it logs `python steps cannot run on this host` at error level with the reason and keeps serving.
+phase of a run record and on each code tool in a task receipt. At start the service runs an empty script
+in the sandbox. When that fails, it logs `python steps cannot run on this host` at error level with the reason and keeps serving.
 From then on, creating a loop, publishing a revision or adopting a process that carries Python runs the
 empty script again and is refused with `script_sandbox_unavailable` if it fails again, so one failure at
 start does not last. A run that reaches Python on a host without the sandbox fails with the same code. A

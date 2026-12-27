@@ -25,6 +25,8 @@ const leftovers = "import os\nos.dup2(os.open('/etc/passwd',os.O_RDONLY),9)\nos.
 
 const withoutSeal = "assert " + `"""` + isolationCall + `""" in sys.argv[3]` + "\nsys.argv[3]=sys.argv[3].replace(" + `"""` + isolationCall + `"""` + ",'    pass\\n')"
 
+const markedRefusal = "assert '0x00050000 | errno.EPERM' in sys.argv[3]\nsys.argv[3]=sys.argv[3].replace('0x00050000 | errno.EPERM','0x00050000 | errno.ENOTNAM')"
+
 func sealedPython(t *testing.T) Python {
 	t.Helper()
 	p := sandboxPython(t)
@@ -104,7 +106,10 @@ def execute(c):
     raw('raw newfstatat', 262, -100, path, buffer, 0)
     raw('raw statx', 332, -100, path, 0, 0x7ff, buffer)
     raw('raw access', 21, path, 4)
+    raw('raw faccessat', 269, -100, path, 4)
+    raw('raw faccessat2', 439, -100, path, 4, 0)
     raw('raw readlink', 89, b'/proc/self/exe', buffer, 4096)
+    raw('raw readlinkat', 267, -100, b'/proc/self/exe', buffer, 4096)
     raw('raw getdents64', 217, 0, buffer, 4096)
     raw('raw getcwd', 79, buffer, 4096)
     raw('raw socket', 41, 2, 1, 0)
@@ -114,11 +119,11 @@ def execute(c):
     raw('raw ioctl', 16, 0, 0x5401, buffer)
     raw('raw io_uring_setup', 425, 8, buffer)
     raw('raw memfd_create', 319, b'x', 0)
-    raw('raw ptrace', 101, 16, 1, 0, 0)
-    raw('raw process_vm_readv', 310, 1, buffer, 1, buffer, 1, 0)
+    raw('raw ptrace', 101, 2, 999999999, 0, 0)
+    raw('raw process_vm_readv', 310, c.parent, buffer, 1, buffer, 1, 1)
     raw('raw pidfd_open', 434, c.parent, 0)
     raw('raw clone', 56, 17, 0, 0, 0, 0)
-    raw('raw unshare', 272, 0x10000000)
+    raw('raw unshare', 272, 0)
     raw('raw bpf', 321, 0, buffer, 8)
     raw('raw userfaultfd', 323, 0)
     raw('raw name_to_handle_at', 303, -100, path, buffer, buffer, 0)
@@ -127,6 +132,10 @@ def execute(c):
     raw('raw mount', 165, b'x', b'/tmp', b'tmpfs', 0, 0)
     raw('raw inotify_init', 253)
     raw('raw getppid', 110)
+    raw('raw fcntl duplicate', 72, 0, 0, 100)
+    own = (ctypes.c_uint64 * 2)()
+    libc.syscall(ctypes.c_long(302), 0, 7, None, own)
+    raw('raw prlimit set', 302, 0, 7, own, None)
     out['descriptors'] = [fd for fd in range(3, 64) if libc.fcntl(fd, 1) >= 0]
     out['environment'] = sorted(os.environ)
     return {'mode': 'result', 'value': out}
@@ -166,7 +175,8 @@ func TestScript_SealedHostileSource_ReachesNothing(t *testing.T) {
 	reachable := []string{"stat token", "list root", "write file", "fork", "signal parent", "connect loopback",
 		"raw open", "raw openat", "raw openat2", "raw stat", "raw newfstatat", "raw statx", "raw access", "raw readlink",
 		"raw getcwd", "raw socket", "raw socketpair", "raw pipe", "raw dup", "raw memfd_create", "raw pidfd_open",
-		"raw clone", "raw inotify_init", "raw getppid"}
+		"raw clone", "raw inotify_init", "raw getppid", "raw faccessat", "raw faccessat2", "raw readlinkat", "raw shmget",
+		"raw fcntl duplicate", "raw prlimit set"}
 	for name := range files {
 		reachable = append(reachable, "open "+name)
 	}
@@ -175,7 +185,7 @@ func TestScript_SealedHostileSource_ReachesNothing(t *testing.T) {
 			t.Errorf("without the seal %q answered %v, so its refusal proves nothing", name, control[name])
 		}
 	}
-	for _, name := range []string{"raw getdents64", "raw ioctl", "raw name_to_handle_at"} {
+	for _, name := range []string{"raw getdents64", "raw ioctl", "raw name_to_handle_at", "raw ptrace", "raw process_vm_readv"} {
 		if fmt.Sprint(control[name]) == strconv.Itoa(int(syscall.EPERM)) {
 			t.Errorf("without the seal %q was already refused", name)
 		}
@@ -205,6 +215,15 @@ func TestScript_SealedHostileSource_ReachesNothing(t *testing.T) {
 			}
 		}
 	}
+	marked := scriptValue(t, sealedShim(t, markedRefusal), hostileSource, local)
+	if len(marked) != len(control) {
+		t.Fatalf("%d of %d attempts reported under the marked seal", len(marked), len(control))
+	}
+	for name, answer := range marked {
+		if name != "descriptors" && name != "environment" && fmt.Sprint(answer) != strconv.Itoa(int(syscall.ENOTNAM)) {
+			t.Errorf("%q answered %v, not the seal's own refusal", name, answer)
+		}
+	}
 	if _, err := os.Stat(directory + "/written"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the sealed script wrote a file: %v", err)
 	}
@@ -217,6 +236,64 @@ func hostOutput(t *testing.T, p Python, program string) string {
 		t.Fatal(err)
 	}
 	return string(output)
+}
+
+func TestScript_SealedResourceLimits_HoldWhereTheyDoNotWithoutTheSeal(t *testing.T) {
+	const source = `import resource
+
+def execute(c):
+    try:
+        bytearray(200 * 1024 * 1024)
+        large = 'allocated'
+    except MemoryError:
+        large = 'refused'
+    names = ('CPU', 'AS', 'CORE', 'NPROC', 'NOFILE', 'FSIZE')
+    return {'mode': 'result', 'value': {'large': large, 'limits': [list(resource.getrlimit(getattr(resource, 'RLIMIT_' + n))) for n in names]}}
+`
+	const bounded = "[[2 2] [134217728 134217728] [0 0] [1 1] [32 32] [0 0]]"
+	control := scriptValue(t, sealedShim(t, withoutSeal), source, map[string]any{})
+	if control["large"] != "allocated" || fmt.Sprint(control["limits"]) == bounded {
+		t.Fatalf("control: %v", control)
+	}
+	sealed := scriptValue(t, sealedPython(t), source, map[string]any{})
+	if sealed["large"] != "refused" || fmt.Sprint(sealed["limits"]) != bounded {
+		t.Fatalf("%v", sealed)
+	}
+}
+
+func nested(depth int) map[string]any {
+	var value any = []any{}
+	for range depth {
+		value = []any{value}
+	}
+	return map[string]any{"a": value}
+}
+
+func TestScript_DeeplyNestedInput_FailsTheScriptNotTheSandbox(t *testing.T) {
+	for _, mode := range []string{SandboxLandlock, SandboxSealed} {
+		t.Run(mode, func(t *testing.T) {
+			p := sandboxPython(t)
+			p.Sandbox = mode
+			for _, depth := range []int{800, 5000} {
+				_, err := p.script(context.Background(), "", "traversal", nested(depth))
+				if err == nil || asError(err, "").Code != "script_failed" {
+					t.Fatalf("depth %d: %v", depth, err)
+				}
+				body, err := json.Marshal(map[string]any{"source": "", "phase": "traversal", "context": nested(depth), "libraries": p.scriptLibraries, "sandbox": mode})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var diagnostic strings.Builder
+				command := exec.Command(p.scriptExecutable, "-I", "-c", scriptWrapper)
+				command.Env = []string{}
+				command.Stdin = strings.NewReader(string(body))
+				command.Stderr = &diagnostic
+				if err := command.Run(); err == nil || diagnostic.Len() != 0 {
+					t.Fatalf("depth %d: %v %s", depth, err, diagnostic.String())
+				}
+			}
+		})
+	}
 }
 
 func TestScript_SealedForeignCallTable_IsKilled(t *testing.T) {

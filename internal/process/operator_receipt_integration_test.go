@@ -296,16 +296,22 @@ func TestTaskReceiptNamesExecutedCodeTools(t *testing.T) {
 		source  string
 		outcome string
 		answer  string
+		sandbox string
 	}{
-		{"completed", registeredSortTool(), registeredSortSource, "completed", "answered"},
-		{"raised", raisingTool(), raisingSource, "script_failed", "failed"},
+		{"completed", registeredSortTool(), registeredSortSource, "completed", "answered", "landlock"},
+		{"raised", raisingTool(), raisingSource, "script_failed", "failed", "landlock"},
+		{"completed sealed", registeredSortTool(), registeredSortSource, "completed", "answered", "sealed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			o, store, _ := operatorFixture(t, generating(registeredToolBlueprint("sorter", test.tool)))
 			plantRegistration(t, store, o, test.tool, test.source, "active")
+			o.Engine.Python.Sandbox = test.sandbox
 			result, receipt, body := runReceipt(t, o, store)
-			if result.Outcome != test.answer || len(receipt.CodeTools) != 1 || receipt.CodeTools[0] != (taskCodeTool{Hash: Hash(test.source), Outcome: test.outcome}) {
+			if !strings.Contains(body, `"sandbox":"`+test.sandbox+`"`) {
+				t.Fatalf("the receipt does not name the sandbox: %s", body)
+			}
+			if result.Outcome != test.answer || len(receipt.CodeTools) != 1 || receipt.CodeTools[0] != (taskCodeTool{Hash: Hash(test.source), Sandbox: test.sandbox, Outcome: test.outcome}) {
 				t.Fatalf("result=%+v tools=%+v", result, receipt.CodeTools)
 			}
 			if strings.Contains(body, "secret-tool-output") || strings.Contains(body, "a,aa,bb") {

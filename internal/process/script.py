@@ -160,7 +160,10 @@ def context(value):
         return [context(v) for v in value]
     return value
 
-request = json.load(sys.stdin)
+try:
+    request = json.load(sys.stdin)
+except RecursionError:
+    sys.exit(81)
 sealed = request.get('sandbox') == 'sealed'
 try:
     isolate(request['libraries'], sealed)
@@ -168,9 +171,9 @@ except BaseException as error:
     sys.stderr.write(str(error) if isinstance(error, RuntimeError) else 'isolation failed with ' + type(error).__name__)
     sys.exit(78)
 print('{"started":true}', flush=True)
-local = context(request['context'])
 namespace = {'__name__': '__workflow__'}
 try:
+    local = context(request['context'])
     exec(compile(request['source'], '<workflow>', 'exec'), namespace)
     if request['phase'] == 'tool':
         response = {'value': namespace['run'](request['context'])}

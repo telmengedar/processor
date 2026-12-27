@@ -99,7 +99,8 @@ func (r *withdrawalRun) run(t *testing.T, a algorithm, draft Blueprint) (TaskEve
 func (r *withdrawalRun) useBoth(t *testing.T, first, second algorithm) int64 {
 	t.Helper()
 	event, receipt := r.run(t, first, chained(first, second))
-	want := []taskCodeTool{{Hash: Hash(first.source), Outcome: "completed"}, {Hash: Hash(second.source), Outcome: "script_failed"}}
+	sandbox := r.o.Engine.Python.Status()
+	want := []taskCodeTool{{Hash: Hash(first.source), Sandbox: sandbox, Outcome: "completed"}, {Hash: Hash(second.source), Sandbox: sandbox, Outcome: "script_failed"}}
 	if !slices.Equal(receipt.CodeTools, want) {
 		t.Fatalf("both tools did not run: %+v", receipt.CodeTools)
 	}

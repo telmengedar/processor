@@ -25,6 +25,7 @@ const (
 	sandboxRefusedExit  = 78
 	missingModuleExit   = 79
 	missingEncodingExit = 80
+	deepInputExit       = 81
 	runtimeMissing      = "the Python runtime is not installed"
 )
 
@@ -107,6 +108,11 @@ func notLoaded(err error, diagnostic string) (*Error, bool) {
 		return failure("script_encoding_unavailable", "the "+SandboxSealed+" sandbox offers no encoding "+name), true
 	}
 	return nil, false
+}
+
+func inputTooDeep(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == deepInputExit
 }
 
 func startFailure(err error, diagnostic string) string {

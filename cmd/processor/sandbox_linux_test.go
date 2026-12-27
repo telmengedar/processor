@@ -3,15 +3,22 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/telmengedar/processor/internal/divoid"
+	"github.com/telmengedar/processor/internal/process"
 )
 
 func TestRun_HostWithoutSandbox_LogsItAndRefusesToPublishPython(t *testing.T) {
@@ -28,12 +35,61 @@ func TestRun_UnknownSandboxSetting_DoesNotStart(t *testing.T) {
 	t.Parallel()
 	bin := buildProcessorBinary(t)
 	for _, value := range []string{"", "trusted"} {
-		command := exec.Command(bin)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		command := exec.CommandContext(ctx, bin)
 		command.Env = harnessEnvWith(map[string]string{envHTTPAddr: "127.0.0.1:0", "PROCESSOR_SCRIPT_SANDBOX": value})
 		output, err := command.CombinedOutput()
-		if err == nil || !strings.Contains(string(output), "PROCESSOR_SCRIPT_SANDBOX is") {
-			t.Fatalf("%q: %v %s", value, err, output)
+		expired := ctx.Err() != nil
+		cancel()
+		if expired || err == nil || !strings.Contains(string(output), "PROCESSOR_SCRIPT_SANDBOX is") {
+			t.Fatalf("%q: still serving=%v, %v %s", value, expired, err, output)
 		}
+	}
+}
+
+func TestRun_SandboxSetting_RunsPythonInThatMode(t *testing.T) {
+	t.Parallel()
+	bin := buildProcessorBinary(t)
+	for _, test := range []struct{ name, setting, want string }{
+		{"unset", "", "landlock"},
+		{"landlock", "landlock", "landlock"},
+		{"sealed", "sealed", "sealed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			graph := &operatorGraphServer{nodes: map[int64]graphNode{}}
+			server := httptest.NewServer(graph)
+			defer server.Close()
+			published, err := process.Import(context.Background(), divoid.NewClient(server.URL, "k", nil, slog.New(slog.NewTextHandler(io.Discard, nil))), process.Blueprint{Version: 2, Name: "code", Entry: "run", Inputs: map[string]process.Declaration{"seed": {Type: "integer"}}, Outputs: map[string]process.Declaration{"value": {Type: "integer"}}, Nodes: []process.DraftNode{
+				{Symbol: "run", Type: "process-step", Name: "run", Body: process.Step{Version: 2, Key: "run", Kind: "code", Input: map[string]any{"seed": map[string]any{"source": "argument", "path": "seed"}}, Exports: map[string]any{"value": map[string]any{"source": "local", "path": "result"}}}},
+				{Symbol: "code", Type: "process-step-code", Name: "code", Body: "def execute(c): return {'mode':'result','value':c.seed}"},
+			}, Edges: []process.DraftEdge{{From: "code", To: "run", Role: "code"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{envHTTPAddr: "127.0.0.1:0", envDivoidURL: server.URL}
+			if test.setting != "" {
+				env["PROCESSOR_SCRIPT_SANDBOX"] = test.setting
+			}
+			rp := startServingProcess(t, bin, harnessEnvWith(env))
+			defer func() {
+				_ = rp.cmd.Process.Kill()
+				_ = rp.cmd.Wait()
+			}()
+			client := &http.Client{Timeout: 15 * time.Second}
+			response, err := client.Post("http://"+rp.addr+"/process-runs", "application/json", strings.NewReader(`{"processId":`+strconv.FormatInt(published.ProcessID, 10)+`,"arguments":{"seed":1}}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			var run process.Response
+			if err := json.NewDecoder(response.Body).Decode(&run); err != nil {
+				t.Fatal(err)
+			}
+			if len(run.Trace) != 1 || len(run.Trace[0].Script) != 1 || run.Trace[0].Script[0].Sandbox != test.want {
+				t.Fatalf("%+v", run)
+			}
+		})
 	}
 }
 

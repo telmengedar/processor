@@ -90,6 +90,9 @@ func (p Python) script(ctx context.Context, source, phase string, local map[stri
 		return reply, failure("script_timeout", "script invocation deadline expired")
 	}
 	if err != nil {
+		if inputTooDeep(err) {
+			return reply, failure("script_failed", "script input is nested too deeply")
+		}
 		if !bytes.HasPrefix(out.data.Bytes(), []byte("{\"started\":true}")) {
 			return reply, unstartable(startFailure(err, diagnostic.data.String()))
 		}

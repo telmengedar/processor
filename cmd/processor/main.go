@@ -205,13 +205,8 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 
 	fillPort.Start(ctx)
 
-	engine := &process.Engine{Graph: graph, Model: model.(completion.Model), ContextBytes: limits.ContextBytes, RunBound: limits.RunBound}
-	engine.Python.Sandbox = scriptSandbox
-	if err := engine.Python.Check(ctx); err != nil {
-		logger.Error("python steps cannot run on this host, publishing them is refused while that lasts", "reason", err, "sandbox", scriptSandbox)
-	} else {
-		logger.Info("python steps run in the sandbox", "sandbox", scriptSandbox)
-	}
+	engine := &process.Engine{Graph: graph, Model: model.(completion.Model), Python: process.Python{Sandbox: scriptSandbox}, ContextBytes: limits.ContextBytes, RunBound: limits.RunBound}
+	stateSandbox(logger, scriptSandbox, engine.Python.Check(ctx))
 	if operatorEnabled {
 		engine.Operator, operatorErr = process.NewOperator(ctx, engine, graph, operatorProfile, operatorToken, boot.LoadOutboundCredentials())
 		if operatorErr != nil {
@@ -264,6 +259,14 @@ func run(human io.Writer, configuration ...*setup.Serving) int {
 	}
 
 	return 0
+}
+
+func stateSandbox(logger *slog.Logger, mode string, failed error) {
+	if failed != nil {
+		logger.Error("python steps cannot run on this host, publishing them is refused while that lasts", "reason", failed, "sandbox", mode)
+		return
+	}
+	logger.Info("python steps run in the sandbox", "sandbox", mode)
 }
 
 func checkShutdownGrace(grace time.Duration) error {
