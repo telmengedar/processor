@@ -341,7 +341,7 @@ func (s *taskScope) call(ctx context.Context, args map[string]any) (any, error) 
 
 func externalFailure(code string, tools []taskCodeTool) bool {
 	switch code {
-	case "model_unavailable", "model_rate_limited", "model_budget_refused", "graph_unavailable", "script_sandbox_unavailable", "task_budget":
+	case "model_unavailable", "model_rate_limited", "model_budget_refused", "model_refused", "graph_unavailable", "script_sandbox_unavailable", "task_budget":
 		return true
 	}
 	return slices.ContainsFunc(tools, func(t taskCodeTool) bool { return t.Outcome == "script_sandbox_unavailable" })

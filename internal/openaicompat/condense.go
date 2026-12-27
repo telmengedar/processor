@@ -54,6 +54,7 @@ func (c *Client) Condense(ctx context.Context, prompt string, maxOutputTokens in
 }
 
 func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens int) (CondenseResult, bool, error) {
+	configured := c.callSampling(nil)
 	payload := condenseRequest{
 		Model:            c.modelID,
 		Messages:         []wireMessage{{Role: "user", Content: prompt}},
@@ -61,8 +62,8 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 		StreamOptions:    &wireStreamOptions{IncludeUsage: true},
 		MaxTokens:        maxOutputTokens,
 		ReasoningEffort:  reasoningEffortNone,
-		Temperature:      c.sampling.Temperature,
-		TopP:             c.sampling.TopP,
+		Temperature:      configured.Temperature,
+		TopP:             configured.TopP,
 		FrequencyPenalty: condenseFrequencyPenalty,
 		PresencePenalty:  condensePresencePenalty,
 	}

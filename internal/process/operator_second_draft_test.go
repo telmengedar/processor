@@ -45,7 +45,7 @@ func TestUnreachableStepRefusalNamesEntry(t *testing.T) {
 
 func TestExternalFailureSeparatesOutageAndBudgetFromTheProcessOwnFault(t *testing.T) {
 	t.Parallel()
-	for _, code := range []string{"model_unavailable", "model_rate_limited", "model_budget_refused", "graph_unavailable", "script_sandbox_unavailable", "task_budget"} {
+	for _, code := range []string{"model_unavailable", "model_rate_limited", "model_budget_refused", "model_refused", "graph_unavailable", "script_sandbox_unavailable", "task_budget"} {
 		if !externalFailure(code, nil) {
 			t.Errorf("%s counts against the process", code)
 		}

@@ -323,6 +323,7 @@ func TestOutageKeepsNewProcessActive(t *testing.T) {
 		{"model unavailable", errors.New("fixture model outage"), "model_unavailable"},
 		{"model rate limited", completion.ErrModelRateLimited, "model_rate_limited"},
 		{"model budget refused", completion.ErrModelBudgetRefused, "model_budget_refused"},
+		{"model refused", completion.ErrModelReplyRefused, "model_refused"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
