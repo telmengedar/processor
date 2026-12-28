@@ -324,6 +324,7 @@ func TestOutageKeepsNewProcessActive(t *testing.T) {
 		{"model rate limited", completion.ErrModelRateLimited, "model_rate_limited"},
 		{"model budget refused", completion.ErrModelBudgetRefused, "model_budget_refused"},
 		{"prompt past the model window", completion.ErrModelContextExceeded, "model_context_exceeded"},
+		{"model refused", completion.ErrModelReplyRefused, "model_refused"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

@@ -75,7 +75,7 @@ func TestV2RequiredRenderedContextBoundBeforeProvider(t *testing.T) {
 		calls++
 		return completion.Result{Text: "reply"}, nil
 	})
-	r := (&process.Engine{Graph: g, Model: m}).Run(context.Background(), process.Request{Process: "Gangolf Chat v2", Arguments: map[string]any{"message": strings.Repeat("x", 100), "persona": 90}})
+	r := (&process.Engine{Graph: g, Model: m, ContextBytes: 32 << 10}).Run(context.Background(), process.Request{Process: "Gangolf Chat v2", Arguments: map[string]any{"message": strings.Repeat("x", 100), "persona": 90}})
 	if r.Error == nil || r.Error.Code != "context_bound" || calls != 0 {
 		t.Fatalf("oversized rendered context reached provider: error=%v calls=%d", r.Error, calls)
 	}
@@ -263,7 +263,7 @@ func TestV2TransportBoundStopsHiddenOutgoingPayload(t *testing.T) {
 		calls++
 		return completion.Result{Text: "brief"}, nil
 	})
-	status, r := request(t, g, m, `{"process":"Gangolf Chat v2","arguments":{"message":"hi","persona":90}}`)
+	status, r := request(t, g, m, `{"process":"Gangolf Chat v2","arguments":{"message":"hi","persona":90}}`, 32<<10)
 	if status == 200 || r.Error.Code != "transport_bound" || calls != 1 || len(r.Trace) != 2 {
 		t.Fatalf("large bus accepted: %d %+v", status, r)
 	}
@@ -309,7 +309,7 @@ func TestV2NativeRoundRequiresExportedProvenance(t *testing.T) {
 				}
 				return completion.Result{Text: "ACCEPT"}, nil
 			})
-			status, r := request(t, g, m, `{"process":"Gangolf Chat v2","arguments":{"message":"hi","persona":90}}`)
+			status, r := request(t, g, m, `{"process":"Gangolf Chat v2","arguments":{"message":"hi","persona":90}}`, 32<<10)
 			if mode == "explicit" {
 				if status != 200 || calls != 4 {
 					t.Fatalf("explicit loop failed: %d %+v", status, r)
@@ -514,7 +514,7 @@ func TestV2DefinitionBudgetsMoveTheCapsWithoutAnUpperBound(t *testing.T) {
 	}
 }
 
-func TestV2EngineContextBytesLetsTheTransportPassTheDefaultBound(t *testing.T) {
+func TestV2EngineContextBytesLetsTheTransportPassALowerBound(t *testing.T) {
 	t.Parallel()
 	b := v2Blueprint(t)
 	draftBody(&b, "assess_situation")["exports"] = map[string]any{"large": strings.Repeat("x", 40000)}
@@ -526,7 +526,7 @@ func TestV2EngineContextBytesLetsTheTransportPassTheDefaultBound(t *testing.T) {
 	})
 	r := (&process.Engine{Graph: g, Model: m, ContextBytes: 96 << 10}).Run(context.Background(), process.Request{Process: "Gangolf Chat v2", Arguments: map[string]any{"message": "hi", "persona": 90}})
 	if calls != 1 || len(r.Trace) <= 2 {
-		t.Fatalf("the run did not get past the step whose export the default bound refuses: calls=%d trace=%d error=%v", calls, len(r.Trace), r.Error)
+		t.Fatalf("the run did not get past the step whose export a lower bound refuses: calls=%d trace=%d error=%v", calls, len(r.Trace), r.Error)
 	}
 	if r.Error != nil && r.Error.Code == "transport_bound" {
 		t.Fatalf("a raised ContextBytes still refused the transport: %+v", r.Error)

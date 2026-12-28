@@ -34,6 +34,7 @@ func TestOpenAIProfileStrictConfiguration(t *testing.T) {
 		`{"version":1,"metadata":{"": "x"}}`, `{"version":1,"metadata":{"x":null}}`, `{"version":1,"metadata":{"x":1}}`, `{"version":1,"metadata":{"x":"a","x":"b"}}`,
 		`{"version":1,"correlationKey":" "}`, `{"version":1,"correlationKey":null}`, `{"version":1,"correlationKey":"call","metadata":{"call":"static"}}`,
 		`{"version":1,"reasoningEffort":""}`, `{"version":1,"reasoningEffort":" x"}`, `{"version":1,"reasoningEffort":"x\n"}`, `{"version":1,"reasoningEffort":false}`,
+		`{"version":1,"sampling":null}`, `{"version":1,"sampling":""}`, `{"version":1,"sampling":"omit"}`, `{"version":1,"sampling":"None"}`, `{"version":1,"sampling":false}`, `{"version":1,"sampling":{"temperature":0}}`, `{"version":1,"Sampling":"none"}`,
 		`{"version":1,"refusals":null}`, `{"version":1,"refusals":[{"status":399,"code":"x","class":"rate_limited"}]}`,
 		`{"version":1,"refusals":[{"status":600,"code":"x","class":"rate_limited"}]}`,
 		`{"version":1,"refusals":[{"status":429,"code":" ","class":"rate_limited"}]}`,
@@ -50,7 +51,7 @@ func TestOpenAIProfileStrictConfiguration(t *testing.T) {
 			}
 		})
 	}
-	for _, raw := range []string{`{"version":1}`, `{"version":1,"reasoningEffort":null}`, `{"version":1,"metadata":{},"refusals":[]}`, `{"version":1,"metadata":{"A":"a","a":"b"},"reasoningEffort":"literal-effort"}`} {
+	for _, raw := range []string{`{"version":1}`, `{"version":1,"reasoningEffort":null}`, `{"version":1,"metadata":{},"refusals":[]}`, `{"version":1,"sampling":"none"}`, `{"version":1,"metadata":{"A":"a","a":"b"},"reasoningEffort":"literal-effort"}`} {
 		profileForTest(t, raw)
 	}
 }
@@ -227,7 +228,6 @@ func TestOpenAIProfileSafetyAndFinish(t *testing.T) {
 		{"partial usage", `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"completion_tokens":9}}`, true, "stop", false},
 		{"usage", `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":0,"completion_tokens":9}}`, true, "stop", true},
 		{"length", `{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}`, true, "length", false},
-		{"filter", `{"choices":[{"message":{"content":"partial"},"finish_reason":"content_filter"}]}`, false, "", false},
 		{"unknown", `{"choices":[{"message":{"content":"partial"},"finish_reason":"other"}]}`, false, "", false},
 		{"alias", `{"choices":[{"message":{"Content":"x"},"finish_reason":"stop"}]}`, false, "", false},
 		{"missing message", `{"choices":[{"finish_reason":"stop"}]}`, false, "", false},

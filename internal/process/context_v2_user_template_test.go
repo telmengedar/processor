@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 
@@ -26,13 +27,14 @@ func undeclaredFixture() (Step, *Snapshot, *transportRuntime) {
 	}
 	s := &Snapshot{Nodes: map[int64]loop.Anchor{7: {Content: "node body"}}}
 	call := &selectedCall{Call: completion.Call{ID: "c1", Name: "ask", Arguments: json.RawMessage(`{"q":"?"}`)}, Text: "asking", Result: json.RawMessage(`{"answer":"yes"}`)}
-	r := &transportRuntime{data: map[string]any{"round": &capability{token: "tok", phase: "round", call: call}}}
+	r := &transportRuntime{data: map[string]any{"round": &capability{token: "tok", phase: "round", call: call}}, bound: math.MaxInt}
 	return step, s, r
 }
 
 func TestV2MessagesWithoutUserTemplateMatchBaseGolden(t *testing.T) {
 	t.Parallel()
 	step, s, r := undeclaredFixture()
+	r.bound = boundaryBytes
 	messages, admissions, _, err := v2Messages(step, map[string]any{"task": "summarise", "limit": 3}, nil, s, r)
 	if err != nil {
 		t.Fatalf("v2Messages: %v", err)
@@ -156,12 +158,12 @@ func TestV2UserTemplateReferenceMakesKeyRequired(t *testing.T) {
 	t.Parallel()
 	item := ContextItem{Key: "late", Value: map[string]any{"source": "argument", "path": "missing"}}
 	skipped := Step{Prompt: "p", userPrompt: "u", userTemplateID: 9, Context: []ContextItem{item}}
-	_, admissions, _, err := v2Messages(skipped, nil, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}})
+	_, admissions, _, err := v2Messages(skipped, nil, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}, bound: math.MaxInt})
 	if err != nil || admissions[0].Included {
 		t.Fatalf("scenario broken: an unreferenced optional item that cannot be resolved should be skipped: included=%v error=%v", admissions[0].Included, err)
 	}
 	referenced := Step{Prompt: "p", userPrompt: "{{context.late}}", userTemplateID: 9, Context: []ContextItem{item}}
-	messages, _, _, err := v2Messages(referenced, nil, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}})
+	messages, _, _, err := v2Messages(referenced, nil, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}, bound: math.MaxInt})
 	if typed, ok := err.(*Error); !ok || typed.Code != "invalid_binding" || len(messages) != 0 {
 		t.Fatalf("an item referenced only by the user template was not required: error=%v messages=%d", err, len(messages))
 	}
@@ -335,11 +337,11 @@ func TestV2UserTemplateRenderFailureIsInvalidTemplate(t *testing.T) {
 	t.Parallel()
 	input := map[string]any{"task": "summarise"}
 	ok := Step{Prompt: "p", userPrompt: "{{context.input.task}}", userTemplateID: 9}
-	if _, _, _, err := v2Messages(ok, input, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}}); err != nil {
+	if _, _, _, err := v2Messages(ok, input, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}, bound: math.MaxInt}); err != nil {
 		t.Fatalf("scenario broken: the control template failed to render: %v", err)
 	}
 	broken := Step{Prompt: "p", userPrompt: "{{context.input.missing}}", userTemplateID: 9}
-	_, _, _, err := v2Messages(broken, input, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}})
+	_, _, _, err := v2Messages(broken, input, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}, bound: math.MaxInt})
 	if typed, isError := err.(*Error); !isError || typed.Code != "invalid_template" {
 		t.Fatalf("a user template that fails to render was not invalid_template: %v", err)
 	}

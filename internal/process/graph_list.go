@@ -79,7 +79,7 @@ func (e *Engine) graphList(ctx context.Context, tool Tool, args map[string]any, 
 	if err != nil {
 		return refuse("tool_output_bound", "graph listing cannot be encoded")
 	}
-	budget := r.limit()
+	budget := r.bound
 	if tool.GraphRead.ResultBytes != nil {
 		budget = *tool.GraphRead.ResultBytes
 	}

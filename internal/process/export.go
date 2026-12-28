@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/telmengedar/processor/internal/loop"
@@ -25,6 +26,9 @@ func Export(s *Snapshot) (Blueprint, map[string]Provenance, error) {
 		order[member.ID] = i
 	}
 	b := Blueprint{MaxVisits: d.MaxVisits, MaxJudgements: d.MaxJudgements, MaxDispatches: d.MaxDispatches, Version: d.Version, Name: s.Name, Entry: symbols[d.Entry], Inputs: d.Inputs, Outputs: d.Outputs, Nodes: make([]DraftNode, 0, len(d.Members)), Edges: []DraftEdge{}}
+	if d.ContextBytes > 0 {
+		b.ContextBytes = json.RawMessage(strconv.Itoa(d.ContextBytes))
+	}
 	if d.Exception != 0 {
 		b.Exception = symbols[d.Exception]
 	}

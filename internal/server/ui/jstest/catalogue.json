@@ -481,7 +481,7 @@
     ]
   },
   "limits": {
-    "contextBytes": 32768,
+    "contextBytes": "none",
     "definitionBytes": 1048576
   },
   "memberTypes": [

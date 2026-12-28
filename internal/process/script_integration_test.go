@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -435,7 +436,7 @@ func TestScriptCannotForgeAuthority(t *testing.T) {
 	if _, ok := value["receipt"].(*receiptHandle); ok {
 		t.Fatal("script restored receipt")
 	}
-	r := &transportRuntime{local: reply.Context, data: map[string]any{}}
+	r := &transportRuntime{local: reply.Context, data: map[string]any{}, bound: math.MaxInt}
 	if err = r.advance(map[string]any{"fake": map[string]any{"source": "local", "path": "receipt"}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}

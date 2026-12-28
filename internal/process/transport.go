@@ -35,13 +35,6 @@ type transportRuntime struct {
 	bound           int
 }
 
-func (r *transportRuntime) limit() int {
-	if r.bound > 0 {
-		return r.bound
-	}
-	return MaxContextBytes
-}
-
 func checkStepBinding(value any, inputs map[string]Declaration, exports, local, exception bool) error {
 	return walkBindings(value, func(binding map[string]any) error {
 		path, ok := binding["path"].(string)
@@ -263,7 +256,7 @@ func (r *transportRuntime) advance(exports any, args map[string]any, value any) 
 	if sizeErr != nil {
 		return failure("transport_bound", sizeErr.Error())
 	}
-	if size > r.limit() {
+	if size > r.bound {
 		return failure("transport_bound", "outgoing transport exceeds byte bound")
 	}
 	r.data = data

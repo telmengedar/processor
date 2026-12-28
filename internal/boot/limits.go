@@ -16,7 +16,7 @@ const (
 
 const minRunRetention = 48 * time.Hour
 
-// LimitsConfig is the deployment's override of the engine's fixed bounds and its run retention; a zero member leaves that bound at the product's own, and a zero retention keeps every run record.
+// LimitsConfig is the deployment's override of the engine's fixed bounds and its run retention; a zero member leaves that bound at the product's own, which for context bytes is none, and a zero retention keeps every run record.
 type LimitsConfig struct {
 	RunBound      time.Duration
 	ModelTimeout  time.Duration
@@ -87,7 +87,7 @@ func positiveIntEnv(lookup lookupFunc, key string) (int, error) {
 		return 0, fmt.Errorf("%s is %q, which is not a whole number of bytes: %w", key, val, err)
 	}
 	if n <= 0 {
-		return 0, fmt.Errorf("%s is %q, which is not a positive number of bytes; leave it unset for the product's own bound", key, val)
+		return 0, fmt.Errorf("%s is %q, which is not a positive number of bytes; leave it unset for no ceiling", key, val)
 	}
 	return n, nil
 }

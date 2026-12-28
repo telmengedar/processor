@@ -29,7 +29,7 @@ type action func(*http.Request) wire.Reply
 func New(token string, reader *workflow.Reader, runs *workflow.Runs, loops *workflow.Loops, engine *process.Engine) http.Handler {
 	a := &api{configured: token != "", digest: sha256.Sum256([]byte(token)), reader: reader, runs: runs, loops: loops, engine: engine}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /workflow/catalogue", a.serve(catalogue))
+	mux.HandleFunc("GET /workflow/catalogue", a.serve(a.catalogue))
 	mux.HandleFunc("GET /workflow/processes", a.serve(a.processes))
 	mux.HandleFunc("GET /workflow/processes/{id}", a.serve(a.process))
 	mux.HandleFunc("PUT /workflow/processes/{id}/layout", a.serve(a.layout))

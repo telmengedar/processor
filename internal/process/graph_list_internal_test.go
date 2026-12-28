@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 )
@@ -45,7 +46,7 @@ func TestGraphListScopeAndImmutableAuthority(t *testing.T) {
 			t.Fatal("null query field reached reader")
 		}
 	}
-	result := e.toolV2(context.Background(), tool, map[string]any{"query": map[string]any{"type": "fact"}}, &transportRuntime{}, nil).(map[string]any)
+	result := e.toolV2(context.Background(), tool, map[string]any{"query": map[string]any{"type": "fact"}}, &transportRuntime{bound: math.MaxInt}, nil).(map[string]any)
 	if result["ok"] != true || g.calls != 1 || g.scope.Root != 7 || g.scope.MaxNodes != 9 {
 		t.Fatalf("%+v scope=%+v", result, g.scope)
 	}

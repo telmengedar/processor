@@ -115,6 +115,23 @@ func TestCommandCarriesASecondUnrelatedGraph(t *testing.T) {
 	}
 }
 
+func TestCommandRunsUnderAnyDeploymentContextCeiling(t *testing.T) {
+	for _, ceiling := range []string{"", "32768", "98304"} {
+		t.Run(ceiling, func(t *testing.T) {
+			g, o := fixture(t)
+			disclosing(t, g, &o, marked(), map[string]any{"summary": map[string]any{"available": true}, "reply": "neutral"})
+			serveGraph(t, g)
+			if ceiling != "" {
+				t.Setenv("PROCESSOR_CONTEXT_BYTES", ceiling)
+			}
+			exit, wire, raw := invoke(t, commandArgs(o), snapshotBody)
+			if exit != 0 || string(wire["outcome"]) != `"completed"` {
+				t.Fatalf("run under ceiling %q did not complete: exit=%d %s", ceiling, exit, raw)
+			}
+		})
+	}
+}
+
 func TestCommandWithholdsResultWhenHeld(t *testing.T) {
 	for _, held := range []string{"apply-unknown", "root-drift", "cancellation"} {
 		t.Run(held, func(t *testing.T) {

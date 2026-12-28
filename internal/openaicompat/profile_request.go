@@ -81,6 +81,8 @@ func (c *Client) profileRequest(ctx context.Context, payload any) ([]byte, error
 	}
 	switch wire.Choices[0].FinishReason {
 	case "stop", "tool_calls", "length":
+	case "content_filter":
+		return nil, completion.ErrModelReplyRefused
 	default:
 		return nil, errProfileUnavailable
 	}

@@ -15,6 +15,9 @@ func (p *Profile) RequestMetadata() map[string]string {
 
 func (p *Profile) ReasoningEffort() string { return p.reasoningEffort }
 
+// OmitsSampling reports whether requests leave out temperature and top_p; false for a nil profile.
+func (p *Profile) OmitsSampling() bool { return p != nil && p.omitSampling }
+
 func (p *Profile) RefusalClass(status int, code string) string {
 	for _, rule := range p.refusals {
 		if status == rule.status && code == rule.code {

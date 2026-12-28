@@ -89,9 +89,13 @@ func authored(t *testing.T, b process.Blueprint) (*graph, process.Publication) {
 	return g, p
 }
 
-func request(t *testing.T, g *graph, m completion.Model, body string) (int, process.Response) {
+func request(t *testing.T, g *graph, m completion.Model, body string, contextBytes ...int) (int, process.Response) {
 	t.Helper()
-	h := server.NewHandlerWithRuns(context.Background(), &loop.Turn{}, nil, &process.Engine{Graph: g, Model: m})
+	engine := &process.Engine{Graph: g, Model: m}
+	for _, limit := range contextBytes {
+		engine.ContextBytes = limit
+	}
+	h := server.NewHandlerWithRuns(context.Background(), &loop.Turn{}, nil, engine)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/process-runs", strings.NewReader(body)))
 	var result process.Response
@@ -305,13 +309,13 @@ func TestContextCutsWholeOptionalItemsAndRejectsOversizedRequiredInput(t *testin
 		}
 		return completion.Result{Text: "reply"}, nil
 	})
-	status, r := request(t, g, m, `{"process":"Gangolf Chat","arguments":{"message":"hello","persona":90}}`)
+	status, r := request(t, g, m, `{"process":"Gangolf Chat","arguments":{"message":"hello","persona":90}}`, 32<<10)
 	if status != 200 || len(r.Trace[3].Context) != 2 || r.Trace[3].Context[0].Included || !r.Trace[3].Context[1].Included {
 		t.Fatalf("%d %+v", status, r)
 	}
 	body, _ := json.Marshal(map[string]any{"process": "Gangolf Chat", "arguments": map[string]any{"message": strings.Repeat("z", 34000), "persona": 90}})
 	before := calls
-	status, r = request(t, g, m, string(body))
+	status, r = request(t, g, m, string(body), 32<<10)
 	if status == 200 || r.Error.Code != "context_bound" || calls != before {
 		t.Fatalf("oversized required input accepted: %d %+v", status, r)
 	}

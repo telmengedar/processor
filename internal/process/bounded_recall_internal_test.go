@@ -45,7 +45,7 @@ func TestV2RecallBoundedContextCeilingEquality(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := &transportRuntime{data: map[string]any{"memory": result["value"], "padding": ""}}
+	runtime := &transportRuntime{data: map[string]any{"memory": result["value"], "padding": ""}, bound: boundaryBytes}
 	step := Step{Prompt: "Inspect memory.", Context: []ContextItem{{Key: "memory", Value: map[string]any{"source": "transport", "path": "memory"}, Required: true}}}
 	messages, _, _, err := v2Messages(step, nil, nil, nil, runtime)
 	if err != nil {
@@ -56,13 +56,13 @@ func TestV2RecallBoundedContextCeilingEquality(t *testing.T) {
 		t.Fatal(err)
 	}
 	size := len(encoded) + transportBytes(runtime.data)
-	runtime.data["padding"] = strings.Repeat("x", MaxContextBytes-size)
+	runtime.data["padding"] = strings.Repeat("x", boundaryBytes-size)
 	messages, admissions, _, err := v2Messages(step, nil, nil, nil, runtime)
 	if err != nil || len(messages) != 2 || !admissions[0].Included {
 		t.Fatalf("exact ceiling rejected: %v", err)
 	}
 	encoded, err = json.Marshal(messages)
-	if err != nil || len(encoded)+transportBytes(runtime.data) != MaxContextBytes {
+	if err != nil || len(encoded)+transportBytes(runtime.data) != boundaryBytes {
 		t.Fatalf("fixture not at exact ceiling: %v", err)
 	}
 	runtime.data["padding"] = runtime.data["padding"].(string) + "x"

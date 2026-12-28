@@ -100,7 +100,7 @@ func v2Messages(step Step, input any, args map[string]any, s *Snapshot, r *trans
 	if err != nil {
 		return nil, admissions, nil, err
 	}
-	if size > r.limit() {
+	if size > r.bound {
 		return nil, admissions, nil, failure("context_bound", "required rendered context and transport exceed bound")
 	}
 	for i, item := range step.Context {
@@ -123,7 +123,7 @@ func v2Messages(step Step, input any, args map[string]any, s *Snapshot, r *trans
 		if err != nil {
 			return nil, admissions, nil, err
 		}
-		if n > r.limit() {
+		if n > r.bound {
 			if item.ToolResult {
 				round = nil
 				delete(data, item.Key)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -30,7 +32,7 @@ func TestNativeListingModelSelectionRequiresProjection(t *testing.T) {
 					input = nil
 					step.Context = []ContextItem{{Key: "selection", Value: budgetBinding("transport", "selection"), Required: kind == "required"}}
 				}
-				_, _, _, err := v2Messages(step, input, nil, &Snapshot{}, &transportRuntime{data: map[string]any{"selection": selected}})
+				_, _, _, err := v2Messages(step, input, nil, &Snapshot{}, &transportRuntime{data: map[string]any{"selection": selected}, bound: math.MaxInt})
 				if e, ok := err.(*Error); !ok || e.Code != "context_bound" || !strings.Contains(e.Message, "deterministic projection") {
 					t.Fatalf("selected native accepted: %v", err)
 				}
@@ -50,10 +52,10 @@ func TestRetainedModelOriginValidationAndForgery(t *testing.T) {
 	}
 	ordinary := map[string]any{"origin": map[string]any{"budget": 1048576}, "data": strings.Repeat("x", 40000)}
 	n, err := retainedModelBytes(ordinary)
-	if err != nil || n != transportBytes(ordinary) || n <= MaxContextBytes {
+	if err != nil || n != transportBytes(ordinary) || n <= boundaryBytes {
 		t.Fatalf("forgery got allowance: %d %v", n, err)
 	}
-	_, _, _, err = v2Messages(Step{Prompt: "p"}, ordinary, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}})
+	_, _, _, err = v2Messages(Step{Prompt: "p"}, ordinary, nil, &Snapshot{}, &transportRuntime{data: map[string]any{}, bound: boundaryBytes})
 	if err == nil {
 		t.Fatal("materialized oversized model input accepted")
 	}
@@ -65,13 +67,14 @@ func TestRetainedModelOriginValidationAndForgery(t *testing.T) {
 }
 
 func TestModelPhysicalBoundaryWithRetainedState(t *testing.T) {
-	for _, scoped := range []bool{false, true} {
-		t.Run(fmt.Sprint(scoped), func(t *testing.T) {
+	for _, row := range []struct{ scoped, fromDefinition bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("scoped %v from definition %v", row.scoped, row.fromDefinition), func(t *testing.T) {
+			scoped := row.scoped
 			overhead := 0
 			for _, delta := range []int{-1, 0, 1} {
 				prompt := "p"
 				if delta >= 0 {
-					prompt = strings.Repeat("p", MaxContextBytes-overhead+delta)
+					prompt = strings.Repeat("p", boundaryBytes-overhead+delta)
 				}
 				b := Blueprint{Version: 2, Name: "boundary", Inputs: map[string]Declaration{"query": {Type: "object"}}, Entry: "judge", Outputs: map[string]Declaration{"summary": {Type: "object"}}, Nodes: []DraftNode{
 					{Symbol: "judge", Type: "process-step", Name: "judge", Body: Step{Version: 2, Key: "judge", Kind: "judgement", Input: map[string]any{}}},
@@ -79,6 +82,10 @@ func TestModelPhysicalBoundaryWithRetainedState(t *testing.T) {
 					{Symbol: "done", Type: "process-step", Name: "done", Body: Step{Version: 2, Key: "done", Kind: "return", Output: map[string]any{"summary": map[string]any{}}}},
 				}, Edges: []DraftEdge{{From: "prompt", To: "judge", Role: "prompt"}, {From: "judge", To: "done", Default: true}}}
 				g := &draftGraph{nodes: map[int64]loop.Anchor{}}
+				deployment := boundaryBytes
+				if row.fromDefinition {
+					b.ContextBytes, deployment = json.RawMessage(strconv.Itoa(boundaryBytes)), 0
+				}
 				pub, err := Import(context.Background(), g, b)
 				if err != nil {
 					t.Fatal(err)
@@ -94,7 +101,7 @@ func TestModelPhysicalBoundaryWithRetainedState(t *testing.T) {
 					actual = len(wire) + transportBytes(map[string]any{})
 					return completion.Result{Text: "ok"}, nil
 				})
-				e := &Engine{Graph: g, Model: model}
+				e := &Engine{Graph: g, Model: model, ContextBytes: deployment}
 				if scoped {
 					snap, err := Load(context.Background(), g, Request{ProcessID: pub.ProcessID})
 					if err != nil {
@@ -111,7 +118,7 @@ func TestModelPhysicalBoundaryWithRetainedState(t *testing.T) {
 					continue
 				}
 				if delta == 0 {
-					if calls != 1 || actual != MaxContextBytes || response.Error != nil {
+					if calls != 1 || actual != boundaryBytes || response.Error != nil {
 						t.Fatalf("exact calls=%d bytes=%d response=%+v", calls, actual, response)
 					}
 				} else if calls != 0 || response.Error == nil || response.Error.Code != "context_bound" {
@@ -119,5 +126,32 @@ func TestModelPhysicalBoundaryWithRetainedState(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestATaskScopeWithoutACeilingSendsAContextAbove32KiB(t *testing.T) {
+	g := &draftGraph{nodes: map[int64]loop.Anchor{}}
+	b := Blueprint{Version: 2, Name: "unbounded scope", Entry: "judge", Inputs: map[string]Declaration{"query": {Type: "object"}}, Outputs: map[string]Declaration{"summary": {Type: "object"}}, Nodes: []DraftNode{
+		{Symbol: "judge", Type: "process-step", Name: "judge", Body: Step{Version: 2, Key: "judge", Kind: "judgement", Input: map[string]any{}}},
+		{Symbol: "prompt", Type: "process-prompt-template", Name: "prompt", Body: strings.Repeat("p", 40000)},
+		{Symbol: "done", Type: "process-step", Name: "done", Body: Step{Version: 2, Key: "done", Kind: "return", Output: map[string]any{"summary": map[string]any{}}}},
+	}, Edges: []DraftEdge{{From: "prompt", To: "judge", Role: "prompt"}, {From: "judge", To: "done", Default: true}}}
+	pub, err := Import(context.Background(), g, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := Load(context.Background(), g, Request{ProcessID: pub.ProcessID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	e := &Engine{Graph: g, Model: completionModel(func(context.Context, completion.Request) (completion.Result, error) {
+		calls++
+		return completion.Result{Text: "ok"}, nil
+	})}
+	e.scope = &taskScope{pin: Member{ID: pub.ProcessID, SHA256: snap.Hash}, budget: &TaskUsage{}, operator: &Operator{}}
+	response := e.Run(context.Background(), Request{ProcessID: pub.ProcessID, Arguments: map[string]any{"query": map[string]any{}}})
+	if calls != 1 || response.Error != nil {
+		t.Fatalf("calls=%d response=%+v", calls, response)
 	}
 }
