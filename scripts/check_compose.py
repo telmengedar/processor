@@ -9,6 +9,7 @@ import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
+STOP_MARGIN_S = 5
 CLIENT_ENV = {key: os.environ[key] for key in (
     "PATH", "DOCKER_CONFIG", "DOCKER_HOST", "BUILDX_CONFIG"
 ) if key in os.environ}
@@ -66,6 +67,18 @@ def minimum_grace():
     return arithmetic(ast.parse(expression, mode="eval").body)
 
 
+def shutdown_tail():
+    server = (ROOT / "internal/server/server.go").read_text()
+    command = (ROOT / "cmd/processor/main.go").read_text()
+    return literal_duration(server, "shutdownSettle") + literal_duration(command, "runDrainBound")
+
+
+def check_stop_period(service):
+    grace = duration(service["environment"]["PROCESSOR_SHUTDOWN_GRACE"])
+    assert duration(service["stop_grace_period"]) >= grace + shutdown_tail() + STOP_MARGIN_S, \
+        "Compose stops before cancelled runs are settled and recorded"
+
+
 def main():
     services = config()
     app = services["processor"]
@@ -113,8 +126,9 @@ def main():
         env = services[name]["environment"]
         assert all(env.get(key) is None for key in ("PROCESSOR_MODEL_KEY", "PROCESSOR_MODEL_KEY_FILE",
                                                    "PROCESSOR_MODEL_URL", "PROCESSOR_MODEL_ID", "PROCESSOR_MODEL_PROTOCOL"))
-    assert app["stop_grace_period"] == app["environment"]["PROCESSOR_SHUTDOWN_GRACE"]
-    assert duration(app["stop_grace_period"]) >= minimum_grace(), "Compose stops before server.MinShutdownGrace"
+    check_stop_period(app)
+    assert duration(app["environment"]["PROCESSOR_SHUTDOWN_GRACE"]) >= minimum_grace(), \
+        "Compose configures less than server.MinShutdownGrace"
     assert services["divoid"]["healthcheck"]["test"] == ["CMD", "/processor-runtime/processor", "setup", "divoid-health"]
     assert duration(app["healthcheck"]["timeout"]) > 10
     external = config(("compose.external-db.yaml", "compose.external-model.yaml"), {
@@ -130,14 +144,14 @@ def main():
     for name in ("processor", "model-ready"):
         assert external[name]["environment"]["PROCESSOR_MODEL_ID"] == "fixture"
         assert external[name]["environment"].get("PROCESSOR_MODEL_KEY") is None
-    assert duration(external["processor"]["stop_grace_period"]) == duration("20m")
+    check_stop_period(external["processor"])
     assert external["processor"]["environment"]["PROCESSOR_SHUTDOWN_GRACE"] == "20m"
     assert external["processor"]["environment"]["PROCESSOR_SETUP_ORIGIN"] == "http://localhost:18080"
     assert external["processor"]["build"]["args"]["PROCESSOR_BUILD"] == "a" * 40
     empty = config(overrides={"PROCESSOR_MODEL_KEY": "", "Database__Host": ""})
     assert empty["processor"]["environment"]["PROCESSOR_MODEL_KEY"] == ""
     assert empty["divoid"]["environment"]["Database__Host"] == ""
-    print("Compose packaging contracts: PASS (default, external services, explicit-empty preservation, Go minimum grace, qualified DiVoid pin, directory context)")
+    print("Compose packaging contracts: PASS (default, external services, explicit-empty preservation, Go minimum grace, stop period past the drain, qualified DiVoid pin, directory context)")
 
 
 if __name__ == "__main__":
