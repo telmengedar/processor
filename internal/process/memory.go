@@ -59,7 +59,7 @@ func exposedNodeIDs(value any) []int64 {
 	return ids
 }
 
-func (e *Engine) toolV2(ctx context.Context, tool Tool, args map[string]any, r *transportRuntime, exposed []int64) any {
+func (e *Engine) toolV2(ctx context.Context, tool Tool, args map[string]any, r *transportRuntime, exposed []int64, trace *Trace) any {
 
 	if e.scope != nil && e.scope.operator.grounded && tool.Builtin == "select" {
 		if value, handled := e.scope.groundingDispatch(ctx, tool, args, r); handled {
@@ -103,14 +103,14 @@ func (e *Engine) toolV2(ctx context.Context, tool Tool, args map[string]any, r *
 	if e.scope != nil && tool.Builtin != "memorize" {
 		copy := *e
 		copy.Graph = operatorGraph{operator: e.scope.operator, data: true, outage: &e.scope.readOutage}
-		value := copy.tool(ctx, tool, args)
+		value := copy.tool(ctx, tool, args, trace)
 		if err := e.scope.captureGrounding(tool, args, value, r); err != nil {
 			return map[string]any{"ok": false, "error": err}
 		}
 		return value
 	}
 	if tool.Builtin != "memorize" {
-		return e.tool(ctx, tool, args)
+		return e.tool(ctx, tool, args, trace)
 	}
 	text, ok := args["text"].(string)
 	if !ok || !utf8.ValidString(text) || strings.TrimSpace(text) == "" {

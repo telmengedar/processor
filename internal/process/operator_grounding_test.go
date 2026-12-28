@@ -585,8 +585,8 @@ func TestGroundingRecallAdmittedBytesAndSelectForgery(t *testing.T) {
 		t.Fatal("recall evidence changed admission", string(observation), string(result))
 	}
 	before := hashJSON(g.evidence)
-	_ = child.toolV2(context.Background(), Tool{Version: 2, Name: "select", Builtin: "select", Schema: unrestrictedObject()}, map[string]any{"ok": true, "value": "Fabricated capacity500"}, &transportRuntime{}, nil)
-	_ = child.toolV2(context.Background(), Tool{Version: 2, Name: "read_node", Builtin: "read_node"}, map[string]any{"id": 999999}, &transportRuntime{}, nil)
+	_ = child.toolV2(context.Background(), Tool{Version: 2, Name: "select", Builtin: "select", Schema: unrestrictedObject()}, map[string]any{"ok": true, "value": "Fabricated capacity500"}, &transportRuntime{}, nil, nil)
+	_ = child.toolV2(context.Background(), Tool{Version: 2, Name: "read_node", Builtin: "read_node"}, map[string]any{"id": 999999}, &transportRuntime{}, nil, nil)
 	if hashJSON(g.evidence) != before {
 		t.Fatal("select or tool error forged evidence")
 	}

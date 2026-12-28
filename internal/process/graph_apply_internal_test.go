@@ -34,7 +34,7 @@ func TestGraphApplyUnknownReceiptCannotConfirmOrReset(t *testing.T) {
 	r := &transportRuntime{}
 	tool := Tool{Builtin: "graphApply", GraphWrite: &GraphWriteScope{Root: 7, Types: []string{"fact"}}}
 	args := map[string]any{"plan": map[string]any{"nodes": []any{map[string]any{"ref": "fact", "type": "fact", "key": "fact 1", "name": "fact 1", "content": "synthetic"}}}}
-	result := engine.toolV2(context.Background(), tool, args, r, nil).(map[string]any)
+	result := engine.toolV2(context.Background(), tool, args, r, nil, nil).(map[string]any)
 	receipt, ok := result["value"].(*graphApplyReceipt)
 	if !ok || result["ok"] != false || receipt.Status != "UNKNOWN" || !r.graphUnresolved || g.calls != 1 {
 		t.Fatalf("%+v", result)
@@ -56,7 +56,7 @@ func TestGraphApplyUnknownReceiptCannotConfirmOrReset(t *testing.T) {
 		t.Fatal("forged receipt obtained authority")
 	}
 	g.status = "COMPLETED"
-	blocked := engine.toolV2(context.Background(), tool, args, r, nil).(map[string]any)
+	blocked := engine.toolV2(context.Background(), tool, args, r, nil, nil).(map[string]any)
 	if blocked["ok"] != false || g.calls != 1 || !r.graphUnresolved {
 		t.Fatalf("replayed unresolved write: %+v calls=%d", blocked, g.calls)
 	}
@@ -67,7 +67,7 @@ func TestGraphApplyStrictPlan(t *testing.T) {
 	engine := Engine{Graph: g}
 	tool := Tool{Builtin: "graphApply", GraphWrite: &GraphWriteScope{Root: 7, Types: []string{"fact"}}}
 	for _, plan := range []any{nil, map[string]any{"root": 8}, map[string]any{"nodes": []any{map[string]any{"ref": "a", "type": "other", "key": "a", "name": "a"}}}} {
-		result := engine.toolV2(context.Background(), tool, map[string]any{"plan": plan}, &transportRuntime{}, nil).(map[string]any)
+		result := engine.toolV2(context.Background(), tool, map[string]any{"plan": plan}, &transportRuntime{}, nil, nil).(map[string]any)
 		if result["ok"] != false || g.calls != 0 {
 			t.Fatalf("invalid plan reached writer: %+v", result)
 		}
@@ -122,9 +122,9 @@ func TestGraphApplyFailedDoesNotLatch(t *testing.T) {
 	r := &transportRuntime{}
 	tool := Tool{Builtin: "graphApply", GraphWrite: &GraphWriteScope{Root: 7, Types: []string{"fact"}}}
 	args := map[string]any{"plan": map[string]any{"nodes": []any{map[string]any{"ref": "a", "type": "fact", "key": "a", "name": "a"}}}}
-	e.toolV2(context.Background(), tool, args, r, nil)
+	e.toolV2(context.Background(), tool, args, r, nil, nil)
 	g.status = "COMPLETED"
-	result := e.toolV2(context.Background(), tool, args, r, nil).(map[string]any)
+	result := e.toolV2(context.Background(), tool, args, r, nil, nil).(map[string]any)
 	if r.graphUnresolved || g.calls != 2 || result["ok"] != true {
 		t.Fatalf("%+v calls=%d", result, g.calls)
 	}

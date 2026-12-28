@@ -35,18 +35,18 @@ func TestGraphListScopeAndImmutableAuthority(t *testing.T) {
 	e := Engine{Graph: g}
 	tool := Tool{Builtin: "graphList", GraphRead: &GraphReadScope{Root: 7, MaxNodes: 9}}
 	for _, field := range []string{"root", "maxNodes", "continue", "pageSize", "resultBytes", "GraphListResultBytesCeiling", "ceiling"} {
-		result := e.toolV2(context.Background(), tool, map[string]any{"query": map[string]any{"type": "fact", field: 8}}, &transportRuntime{}, nil).(map[string]any)
+		result := e.toolV2(context.Background(), tool, map[string]any{"query": map[string]any{"type": "fact", field: 8}}, &transportRuntime{}, nil, nil).(map[string]any)
 		if result["ok"] != false || g.calls != 0 {
 			t.Fatalf("override reached reader: %+v", result)
 		}
 	}
 	for _, field := range []string{"name", "linkedTo", "path", "includeEdges"} {
-		r := e.toolV2(context.Background(), tool, map[string]any{"query": map[string]any{"type": "fact", field: nil}}, &transportRuntime{}, nil).(map[string]any)
+		r := e.toolV2(context.Background(), tool, map[string]any{"query": map[string]any{"type": "fact", field: nil}}, &transportRuntime{}, nil, nil).(map[string]any)
 		if r["ok"] != false || g.calls != 0 {
 			t.Fatal("null query field reached reader")
 		}
 	}
-	result := e.toolV2(context.Background(), tool, map[string]any{"query": map[string]any{"type": "fact"}}, &transportRuntime{bound: math.MaxInt}, nil).(map[string]any)
+	result := e.toolV2(context.Background(), tool, map[string]any{"query": map[string]any{"type": "fact"}}, &transportRuntime{bound: math.MaxInt}, nil, nil).(map[string]any)
 	if result["ok"] != true || g.calls != 1 || g.scope.Root != 7 || g.scope.MaxNodes != 9 {
 		t.Fatalf("%+v scope=%+v", result, g.scope)
 	}
@@ -59,7 +59,7 @@ func TestGraphListReadOnlyAndFailureIsolation(t *testing.T) {
 			e := Engine{Graph: g}
 			r := &transportRuntime{bound: 128}
 			tool := Tool{Builtin: "graphList", GraphRead: &GraphReadScope{Root: 7, MaxNodes: 9}}
-			result := e.toolV2(context.Background(), tool, map[string]any{"query": map[string]any{"type": "fact"}}, r, nil).(map[string]any)
+			result := e.toolV2(context.Background(), tool, map[string]any{"query": map[string]any{"type": "fact"}}, r, nil, nil).(map[string]any)
 			if result["ok"] != false || result["value"] != nil || r.graphUnresolved {
 				t.Fatalf("partial result or write coupling: %+v", result)
 			}

@@ -182,7 +182,7 @@ func (e *Engine) recordedScript(ctx context.Context, source, hash, phase string,
 
 func (e *Engine) dispatchV2(ctx context.Context, tool Tool, args map[string]any, r *transportRuntime, exposed []int64, trace *Trace) any {
 	if tool.source == "" {
-		return e.toolV2(ctx, tool, args, r, exposed)
+		return e.toolV2(ctx, tool, args, r, exposed, trace)
 	}
 	reply, err := e.recordedScript(ctx, tool.source, Hash(tool.source), "tool", args, trace)
 	if err != nil {

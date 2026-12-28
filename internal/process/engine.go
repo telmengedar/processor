@@ -194,7 +194,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 						}
 					}
 					dispatches++
-					value = e.tool(ctx, s.Tools[pending.ToolID], pending.Arguments)
+					value = e.tool(ctx, s.Tools[pending.ToolID], pending.Arguments, &trace)
 					pending.Result, _ = json.Marshal(value)
 					lastRound = pending
 					roundValue = value
@@ -203,7 +203,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 					if transport != nil {
 						value = e.dispatchV2(ctx, tool, args, transport, exposedNodeIDs(transport.data), &trace)
 					} else {
-						value = e.tool(ctx, tool, args)
+						value = e.tool(ctx, tool, args, &trace)
 					}
 				}
 			case "judgement":
@@ -672,7 +672,7 @@ func toolRoundMessages(round *selectedCall) []completion.Message {
 	return []completion.Message{{Role: "assistant", Content: round.Text, Calls: []completion.Call{round.Call}}, {Role: "tool", Content: string(round.Result), CallID: round.Call.ID, ToolName: round.Call.Name}}
 }
 
-func (e *Engine) tool(ctx context.Context, tool Tool, args map[string]any) any {
+func (e *Engine) tool(ctx context.Context, tool Tool, args map[string]any, trace *Trace) any {
 	var value any
 	var err error
 	switch tool.Builtin {
@@ -712,10 +712,14 @@ func (e *Engine) tool(ctx context.Context, tool Tool, args map[string]any) any {
 			candidates, err = e.Graph.Recall(ctx, loop.RecallRequest{Queries: []string{query}, Limit: 6, Filter: filter})
 			value = candidates
 			if err == nil && tool.Builtin == "recall_bounded" {
-				value, err = boundedRecall(candidates, maxBytes)
+				var bounded map[string]any
+				bounded, err = boundedRecall(candidates, maxBytes)
 				if err == nil {
-					return value
+					trace.recalled(bounded["value"].([]loop.Candidate))
+					return bounded
 				}
+			} else if err == nil {
+				trace.recalled(candidates)
 			}
 		}
 	default:
@@ -725,6 +729,13 @@ func (e *Engine) tool(ctx context.Context, tool Tool, args map[string]any) any {
 		return map[string]any{"ok": false, "error": asError(err, "tool_failed")}
 	}
 	return map[string]any{"ok": true, "value": value}
+}
+
+func (t *Trace) recalled(candidates []loop.Candidate) {
+	t.Recalled = make([]int64, len(candidates))
+	for i, candidate := range candidates {
+		t.Recalled[i] = candidate.ID
+	}
 }
 
 func recallFilter(value any) (loop.Filter, error) {
