@@ -75,8 +75,8 @@ def shutdown_tail():
 
 def check_stop_period(service):
     grace = duration(service["environment"]["PROCESSOR_SHUTDOWN_GRACE"])
-    assert duration(service["stop_grace_period"]) >= grace + shutdown_tail() + STOP_MARGIN_S, \
-        "Compose stops before cancelled runs are settled and recorded"
+    assert duration(service["stop_grace_period"]) == grace + shutdown_tail() + STOP_MARGIN_S, \
+        "Compose stop period must be the grace plus the time to settle and record cancelled runs"
 
 
 def main():
