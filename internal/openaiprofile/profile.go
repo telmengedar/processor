@@ -14,6 +14,7 @@ type Profile struct {
 	correlationKey  string
 	reasoningEffort string
 	refusals        []refusalRule
+	omitSampling    bool
 }
 
 func (*Profile) String() string   { return "OpenAI profile" }
@@ -68,6 +69,13 @@ func Parse(raw string) (*Profile, error) {
 					return nil, bad
 				}
 			}
+		case "sampling":
+			var sampling string
+			err = json.Unmarshal(value, &sampling)
+			if sampling != "none" {
+				return nil, bad
+			}
+			p.omitSampling = true
 		case "refusals":
 			var rules []map[string]json.RawMessage
 			if json.Unmarshal(value, &rules) != nil {

@@ -114,7 +114,7 @@ func (c *Client) Judge(ctx context.Context, in loop.JudgeInput) (loop.JudgeResul
 }
 
 func (c *Client) judge(ctx context.Context, in loop.JudgeInput, endpoint string) (loop.JudgeResult, int, error) {
-	sampling := c.callSampling(in)
+	sampling := c.callSampling(in.Temperature)
 	reqBody := chatRequest{
 		Model:           c.modelID,
 		Messages:        buildMessages(in),
@@ -209,10 +209,13 @@ func (c *Client) judgeResult(wire chatResponse, in loop.JudgeInput, sampling loo
 	return result, nil
 }
 
-func (c *Client) callSampling(in loop.JudgeInput) loop.Sampling {
+func (c *Client) callSampling(temperature *float64) loop.Sampling {
+	if c.profile.OmitsSampling() {
+		return loop.Sampling{}
+	}
 	sampling := c.sampling
-	if in.Temperature != nil {
-		sampling.Temperature = in.Temperature
+	if temperature != nil {
+		sampling.Temperature = temperature
 	}
 	return sampling
 }

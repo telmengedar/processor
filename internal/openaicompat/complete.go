@@ -46,10 +46,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 	for _, tool := range in.Tools {
 		tools = append(tools, wireTool{Type: "function", Function: wireFunction{Name: tool.Name, Description: tool.Description, Parameters: tool.Parameters}})
 	}
-	temperature := c.sampling.Temperature
-	if in.Temperature != nil {
-		temperature = in.Temperature
-	}
+	sampling := c.callSampling(in.Temperature)
 	payload := struct {
 		Model           string             `json:"model"`
 		Messages        []completeMessage  `json:"messages"`
@@ -62,7 +59,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		TopP            *float64           `json:"top_p,omitempty"`
 
 		FrequencyPenalty *float64 `json:"frequency_penalty,omitempty"`
-	}{c.modelID, messages, true, &wireStreamOptions{IncludeUsage: true}, tools, in.MaxTokens, reasoningEffortNone, temperature, c.sampling.TopP, in.FrequencyPenalty}
+	}{c.modelID, messages, true, &wireStreamOptions{IncludeUsage: true}, tools, in.MaxTokens, reasoningEffortNone, sampling.Temperature, sampling.TopP, in.FrequencyPenalty}
 	var wire chatResponse
 	if c.profile != nil {
 		raw, err := c.profileRequest(ctx, payload)
@@ -103,7 +100,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		return completion.Result{}, fmt.Errorf("completion has no choices")
 	}
 	choice := wire.Choices[0]
-	result := completion.Result{Thinking: completion.BoolThinking(false), Reasoning: choice.Message.Reasoning, Temperature: temperature, FrequencyPenalty: in.FrequencyPenalty, FinishReason: choice.FinishReason, Usage: translateUsage(wire.Usage), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatCompletionsRoute)}}
+	result := completion.Result{Thinking: completion.BoolThinking(false), Reasoning: choice.Message.Reasoning, Temperature: sampling.Temperature, FrequencyPenalty: in.FrequencyPenalty, FinishReason: choice.FinishReason, Usage: translateUsage(wire.Usage), Provider: loop.Provider{Adapter: adapterName, Endpoint: redacturl.URL(c.baseURL + chatCompletionsRoute)}}
 	if c.profile != nil {
 		result.Thinking = completion.Thinking{}
 	}
