@@ -486,7 +486,7 @@ func TestProcessRunsRefusesOutboundRecord(t *testing.T) {
 	engine := *operator.Engine
 	engine.caller = &callerTask{}
 	engine.scope = &taskScope{operator: operator, depth: 0}
-	value := engine.toolV2(context.Background(), outboundTestTool(), map[string]any{"name": "Ada"}, &transportRuntime{}, nil).(map[string]any)
+	value := engine.toolV2(context.Background(), outboundTestTool(), map[string]any{"name": "Ada"}, &transportRuntime{}, nil, nil).(map[string]any)
 	if value["ok"] != false || value["error"].(*Error).Code != "tool_not_allowed" || len(receiver.requests()) != 0 {
 		t.Fatalf("value=%+v requests=%d", value, len(receiver.requests()))
 	}

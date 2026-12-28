@@ -27,7 +27,7 @@ func TestV2RecallBoundedAdmissionDoesNotExposeExcludedIDs(t *testing.T) {
 		id   int
 		code string
 	}{{9, "tool_input"}, {100, "tool_unavailable"}} {
-		result := (&Engine{}).toolV2(context.Background(), Tool{Builtin: "memorize"}, map[string]any{"text": "synthetic", "about": tc.id}, &transportRuntime{}, ids).(map[string]any)
+		result := (&Engine{}).toolV2(context.Background(), Tool{Builtin: "memorize"}, map[string]any{"text": "synthetic", "about": tc.id}, &transportRuntime{}, ids, nil).(map[string]any)
 		if result["ok"] != false || result["error"].(*Error).Code != tc.code {
 			t.Fatalf("about authorization changed: %v", result)
 		}

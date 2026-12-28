@@ -201,6 +201,7 @@ type Trace struct {
 	UserTemplateHash string              `json:"userTemplateHash,omitempty"`
 	TransportHash    string              `json:"transportHash,omitempty"`
 	Receipts         []MemoryReceipt     `json:"receipts,omitempty"`
+	Recalled         []int64             `json:"recalled,omitzero"`
 	Repair           *MemoryResult       `json:"repair,omitempty"`
 	FrequencyPenalty *float64            `json:"frequencyPenalty,omitempty"`
 }
