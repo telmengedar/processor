@@ -158,7 +158,7 @@ services:
     volumes:
       - processor-state:/var/lib/processor-setup:ro
       - workspace:/data/workspace
-    stop_grace_period: ${PROCESSOR_SHUTDOWN_GRACE-11m15s}
+    stop_grace_period: ${PROCESSOR_SHUTDOWN_GRACE-11m15s}25s
     depends_on:
       graph-ready:
         condition: service_completed_successfully

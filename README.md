@@ -113,7 +113,9 @@ docker compose up --build --wait
 Then open `http://localhost:8080/ui/`.
 
 To run the image alone, build it and pass the four required variables from your environment. The URLs
-must be reachable from inside the container, and the stop timeout has to cover the shutdown drain.
+must be reachable from inside the container. After the drain grace, `PROCESSOR_SHUTDOWN_GRACE` (11m15s
+unless set), the service still cancels the runs left and writes their records, so make the stop timeout
+at least 25 s longer than the grace; Compose does that itself.
 
 ```sh
 docker build --build-arg PROCESSOR_BUILD="$(git rev-parse HEAD)" -t processor .
