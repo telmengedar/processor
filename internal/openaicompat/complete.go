@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/telmengedar/processor/internal/completion"
@@ -90,6 +91,11 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
+			if resp.StatusCode == http.StatusBadRequest {
+				if body, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyBytes)); exceedsContext(resp.StatusCode, body) {
+					return completion.Result{}, completion.ErrModelContextExceeded
+				}
+			}
 			return completion.Result{}, fmt.Errorf("completion status %d", resp.StatusCode)
 		}
 		if wire, err = decodeCompletion(resp, false, completionBytes); err != nil {

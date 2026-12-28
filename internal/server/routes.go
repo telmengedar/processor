@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/runconfig"
@@ -92,6 +93,7 @@ const (
 	codeSubjectNotFound     = "subject_not_found"
 	codeGraphUnavailable    = "graph_unavailable"
 	codeModelUnavailable    = "model_unavailable"
+	codeContextExceeded     = "model_context_exceeded"
 	codeRunDeadlineExceeded = "run_deadline_exceeded"
 )
 
@@ -242,6 +244,8 @@ func handleRuns(turn *loop.Turn) http.HandlerFunc {
 				writeError(w, http.StatusGatewayTimeout, codeRunDeadlineExceeded, withCause("the run had too little time left to afford a judgement call, so none was made", err, loop.ErrRunTimeExhausted))
 			case errors.Is(err, loop.ErrInvalidConfig):
 				writeError(w, http.StatusBadRequest, codeInvalidConfig, withCause("the graph answered 400 or 414 to the first recall of a run holding a config filter", err, loop.ErrInvalidConfig))
+			case errors.Is(err, completion.ErrModelContextExceeded):
+				writeError(w, http.StatusUnprocessableEntity, codeContextExceeded, withCause("the prompt is longer than the model's context window", err, loop.ErrModelUnavailable))
 			case errors.Is(err, loop.ErrModelUnavailable):
 				writeError(w, http.StatusBadGateway, codeModelUnavailable, withCause("the model call did not complete", err, loop.ErrModelUnavailable))
 			default:

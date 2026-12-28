@@ -100,7 +100,7 @@ func (c *Client) condense(ctx context.Context, prompt string, maxOutputTokens in
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return CondenseResult{Sampling: sampling}, true, fmt.Errorf("ollama: unexpected status %d: %s", resp.StatusCode, readUpstreamMessage(resp.Body))
+		return CondenseResult{Sampling: sampling}, true, fmt.Errorf("ollama: %w", statusCause(resp))
 	}
 
 	wire, err := decodeChat(resp.Body, false, 0)

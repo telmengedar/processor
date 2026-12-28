@@ -102,7 +102,7 @@ func (t *Turn) judgeNoteDecision(ctx context.Context, settings RunSettings, memo
 	}
 	result, err := t.Model.Judge(ctx, JudgeInput{System: system, Block: memory.render(), Input: input, History: history, Now: now, MaxOutputTokens: settings.JudgementBudget, Offered: []string{}, NoteDecisionOutput: true, Temperature: temperature, Thinking: thinking})
 	if err != nil {
-		return judgement{}, fmt.Errorf("%w: %v", ErrModelUnavailable, err)
+		return judgement{}, fmt.Errorf("%w: %w", ErrModelUnavailable, err)
 	}
 	judged := judgement{modelCalls: 1, offered: [][]string{{}}, usages: []*Usage{result.Usage}, sampling: result.Sampling, provider: result.Provider, stop: StopReason{Reason: result.Reason, Raw: result.RawReason}, lastResponse: &LastResponse{ReasoningBytes: result.ReasoningBytes, UnofferedToolCalls: result.UnofferedToolCalls}, noteDecision: &NoteDecision{State: "rejected"}}
 	t.setMemoryOutcome("invalid", "rejected", 0)

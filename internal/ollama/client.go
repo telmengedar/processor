@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/loop"
 	"github.com/telmengedar/processor/internal/redacturl"
 	"github.com/telmengedar/processor/internal/silence"
@@ -167,7 +168,7 @@ func (c *Client) judge(ctx context.Context, in loop.JudgeInput, endpoint string)
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return loop.JudgeResult{}, len(body), fmt.Errorf("unexpected status %d: %s", resp.StatusCode, readUpstreamMessage(resp.Body))
+		return loop.JudgeResult{}, len(body), statusCause(resp)
 	}
 
 	structured := in.NoteDecisionOutput || in.StructuredAllowedActions != nil
@@ -195,11 +196,15 @@ func (c *Client) callSampling(in loop.JudgeInput) loop.Sampling {
 	return sampling
 }
 
-func readUpstreamMessage(r io.Reader) string {
-	body, _ := io.ReadAll(io.LimitReader(r, errorBodyBytes))
+func statusCause(resp *http.Response) error {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyBytes))
+	message := string(body)
 	var e wireError
 	if json.Unmarshal(body, &e) == nil && e.Error != "" {
-		return e.Error
+		message = e.Error
 	}
-	return string(body)
+	if exceedsContext(resp.StatusCode, message) {
+		return completion.ErrModelContextExceeded
+	}
+	return fmt.Errorf("unexpected status %d: %s", resp.StatusCode, message)
 }
