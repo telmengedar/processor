@@ -58,7 +58,7 @@ func interrupt(t *testing.T) {
 
 func TestARunStartedOnTheRunEntryRunsOnTheServiceEngineAndIsRecordedBeforeTheServiceReturns(t *testing.T) {
 	var mu sync.Mutex
-	var asked, records []string
+	var asked, writes []string
 	graph := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		switch {
@@ -69,11 +69,13 @@ func TestARunStartedOnTheRunEntryRunsOnTheServiceEngineAndIsRecordedBeforeTheSer
 			mu.Unlock()
 			io.WriteString(w, `{"result":[]}`)
 		case r.URL.Path == "/api/nodes":
-			time.Sleep(300 * time.Millisecond)
 			io.WriteString(w, `{"id":5}`)
 		default:
+			if r.Method == http.MethodPatch {
+				time.Sleep(300 * time.Millisecond)
+			}
 			mu.Lock()
-			records = append(records, string(body))
+			writes = append(writes, r.Method+" "+r.URL.Path+" "+string(body))
 			mu.Unlock()
 		}
 	}))
@@ -136,11 +138,23 @@ func TestARunStartedOnTheRunEntryRunsOnTheServiceEngineAndIsRecordedBeforeTheSer
 	if !slices.Contains(asked, "424242") {
 		t.Errorf("the engine never asked the graph for the process: %v", asked)
 	}
-	ended := slices.ContainsFunc(records, func(body string) bool {
-		return strings.Contains(body, started.RunID) && strings.Contains(body, `"status":"failed"`)
-	})
-	if !ended || records[len(records)-1] != `[{"op":"replace","path":"/status","value":"failed"}]` {
-		t.Errorf("the end of run %s was not recorded by the time the service returned: %v", started.RunID, records)
+	var stored []string
+	for _, write := range writes {
+		content, ok := strings.CutPrefix(write, "POST /api/nodes/5/content ")
+		if !ok {
+			continue
+		}
+		var record struct{ RunID, Status string }
+		if err := json.Unmarshal([]byte(content), &record); err != nil {
+			t.Fatalf("a stored record is not JSON: %v: %s", err, content)
+		}
+		stored = append(stored, record.RunID+" "+record.Status)
+	}
+	if want := []string{started.RunID + " running", started.RunID + " failed"}; !slices.Equal(stored, want) {
+		t.Errorf("stored records when the service returned = %v, want %v", stored, want)
+	}
+	if len(writes) == 0 || writes[len(writes)-1] != `PATCH /api/nodes/5 [{"op":"replace","path":"/status","value":"failed"}]` {
+		t.Errorf("the last write is not the end status of run %s: %v", started.RunID, writes)
 	}
 }
 
