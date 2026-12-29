@@ -2,6 +2,7 @@ package process
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -17,6 +18,13 @@ func promptKeys(step Step) map[string]bool {
 		}
 	}
 	return keys
+}
+
+func contextHash(value any, cap *capability) string {
+	if cap != nil {
+		return hashJSON(toolRoundMessages(cap.call))
+	}
+	return hashJSON(value)
 }
 
 func v2Messages(step Step, input any, args map[string]any, s *Snapshot, r *transportRuntime) ([]completion.Message, []Admission, []int64, error) {
@@ -35,16 +43,16 @@ func v2Messages(step Step, input any, args map[string]any, s *Snapshot, r *trans
 			values[i], err = r.resolve(item.Value, args)
 		}
 		required[i] = item.Required || needed[item.Key]
-		admissions[i] = Admission{Key: item.Key, Node: item.Node, Hash: hashJSON(values[i])}
+		admissions[i] = Admission{Key: item.Key, Node: item.Node}
 		if item.ToolResult {
 			cap, ok := values[i].(*capability)
 			if !ok || cap.used || cap.phase != "round" {
 				err = failure("tool_not_allowed", "tool context requires an exported unconsumed round")
 			} else {
 				caps[i] = cap
-				admissions[i].Hash = hashJSON(toolRoundMessages(cap.call))
 			}
 		}
+		admissions[i].Hash = contextHash(values[i], caps[i])
 		if err != nil {
 			if required[i] {
 				return nil, admissions, nil, failure("invalid_binding", "required context unavailable")
@@ -96,44 +104,107 @@ func v2Messages(step Step, input any, args map[string]any, s *Snapshot, r *trans
 		wire, _ := json.Marshal(messages)
 		return messages, len(wire) + retained, nil
 	}
-	messages, size, err := build()
+	var roundCall *selectedCall
+	var roundKey string
+	for i, item := range step.Context {
+		if item.ToolResult && admissions[i].Included {
+			roundCall, roundKey = caps[i].call, item.Key
+		}
+	}
+	var messages []completion.Message
+	fits := func() (bool, error) {
+		if roundCall != nil {
+			round = toolRoundMessages(roundCall)
+			data[roundKey] = jsonValue(roundCall.Result)
+		}
+		built, size, err := build()
+		if err != nil || size > r.bound {
+			return false, err
+		}
+		messages = built
+		return true, nil
+	}
+	fitted, err := fits()
+	if err == nil && !fitted {
+		holders, calls := carriedRecalls(r.data)
+		var withheld []Withheld
+		withheld, fitted, err = withholdRows(holders, calls, fits)
+		r.withheld = append(r.withheld, withheld...)
+	}
 	if err != nil {
 		return nil, admissions, nil, err
 	}
-	if size > r.bound {
+	if !fitted {
 		return nil, admissions, nil, failure("context_bound", "required rendered context and transport exceed bound")
 	}
-	for i, item := range step.Context {
-		if required[i] {
+	seen, seenCaps := slices.Clone(values), slices.Clone(caps)
+	offered := func(i int) bool {
+		if step.Context[i].ToolResult {
+			return caps[i] != nil && len(round) == 0
+		}
+		return values[i] != nil
+	}
+	put := func(i int) {
+		if step.Context[i].ToolResult {
+			roundCall, roundKey = seenCaps[i].call, step.Context[i].Key
+			round = toolRoundMessages(roundCall)
+			data[roundKey] = jsonValue(roundCall.Result)
+		} else {
+			data[step.Context[i].Key] = seen[i]
+		}
+	}
+	take := func(i int) {
+		if step.Context[i].ToolResult {
+			round, roundCall = nil, nil
+		}
+		delete(data, step.Context[i].Key)
+	}
+	dropped := []int{}
+	for i := range step.Context {
+		if required[i] || !offered(i) {
 			continue
 		}
-		if item.ToolResult {
-			if caps[i] == nil || len(round) > 0 {
-				continue
-			}
-			round = toolRoundMessages(caps[i].call)
-			data[item.Key] = jsonValue(caps[i].call.Result)
-		} else {
-			if values[i] == nil {
-				continue
-			}
-			data[item.Key] = values[i]
-		}
-		candidate, n, err := build()
+		put(i)
+		fitted, err := fits()
 		if err != nil {
 			return nil, admissions, nil, err
 		}
-		if n > r.bound {
-			if item.ToolResult {
-				round = nil
-				delete(data, item.Key)
-			} else {
-				delete(data, item.Key)
-			}
+		if !fitted {
+			take(i)
+			dropped = append(dropped, i)
 			continue
 		}
 		admissions[i].Included = true
-		messages = candidate
+	}
+	for _, i := range dropped {
+		if !offered(i) {
+			continue
+		}
+		seen[i] = ownRecalls(values[i])
+		if step.Context[i].ToolResult {
+			seenCaps[i] = seen[i].(*capability)
+		}
+		put(i)
+		holders, calls := carriedRecalls(seen[i])
+		withheld, fitted, err := withholdRows(holders, calls, fits)
+		if err != nil {
+			return nil, admissions, nil, err
+		}
+		if !fitted {
+			take(i)
+			seen[i], seenCaps[i] = values[i], caps[i]
+			continue
+		}
+		admissions[i].Included = true
+		for _, entry := range withheld {
+			entry.ThisStepOnly = true
+			if !slices.Contains(r.withheld, entry) {
+				r.withheld = append(r.withheld, entry)
+			}
+		}
+	}
+	for i := range admissions {
+		admissions[i].Hash = contextHash(seen[i], seenCaps[i])
 	}
 	for i, cap := range caps {
 		if cap != nil && admissions[i].Included {

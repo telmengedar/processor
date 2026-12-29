@@ -30,6 +30,7 @@ type transportRuntime struct {
 	exception       any
 	receipts        []*receiptHandle
 	fresh           []*receiptHandle
+	withheld        []Withheld
 	step            int64
 	visit           int
 	bound           int
@@ -257,7 +258,18 @@ func (r *transportRuntime) advance(exports any, args map[string]any, value any) 
 		return failure("transport_bound", sizeErr.Error())
 	}
 	if size > r.bound {
-		return failure("transport_bound", "outgoing transport exceeds byte bound")
+		holders, calls := carriedRecalls(data)
+		withheld, fitted, err := withholdRows(holders, calls, func() (bool, error) {
+			size, err := deterministicExportBytes(data)
+			return size <= r.bound, err
+		})
+		if err != nil {
+			return failure("transport_bound", err.Error())
+		}
+		if !fitted {
+			return failure("transport_bound", "outgoing transport exceeds byte bound")
+		}
+		r.withheld = append(r.withheld, withheld...)
 	}
 	r.data = data
 	r.result = nil

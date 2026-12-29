@@ -172,6 +172,16 @@ type Admission struct {
 	Included bool   `json:"included"`
 }
 
+// Withheld names recall material left out; without StillShown the judge did not get the exact text, which may not mean it knew nothing of it.
+type Withheld struct {
+	ID           int64  `json:"id"`
+	Part         string `json:"part"`
+	Bytes        int    `json:"bytes"`
+	StillShown   bool   `json:"stillShown,omitempty"`
+	ThisStepOnly bool   `json:"thisStepOnly,omitempty"`
+	text         string
+}
+
 type Trace struct {
 	Attempts         []Attempt           `json:"attempts,omitempty"`
 	Thinking         completion.Thinking `json:"thinking,omitzero"`
@@ -203,6 +213,7 @@ type Trace struct {
 	Receipts         []MemoryReceipt     `json:"receipts,omitempty"`
 	Recalled         []int64             `json:"recalled,omitzero"`
 	Repair           *MemoryResult       `json:"repair,omitempty"`
+	Withheld         []Withheld          `json:"withheld,omitempty"`
 	FrequencyPenalty *float64            `json:"frequencyPenalty,omitempty"`
 }
 
@@ -310,6 +321,7 @@ type selectedCall struct {
 	Text      string
 	Allowed   []int64
 	Result    json.RawMessage
+	observed  any
 	Exposed   []int64
 }
 
