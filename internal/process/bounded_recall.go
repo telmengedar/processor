@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"math/big"
+	"reflect"
 
 	"github.com/telmengedar/processor/internal/loop"
 )
@@ -51,4 +52,17 @@ func boundedRecall(candidates []loop.Candidate, maxBytes int) (map[string]any, e
 	admission["excludedForBytes"] = len(candidates) - len(admitted)
 	result["value"] = admitted
 	return result, nil
+}
+
+func excludedRows(candidates, admitted []loop.Candidate) []Withheld {
+	var excluded []Withheld
+	for _, candidate := range candidates {
+		if len(admitted) > 0 && reflect.DeepEqual(candidate, admitted[0]) {
+			admitted = admitted[1:]
+			continue
+		}
+		encoded, _ := json.Marshal(candidate)
+		excluded = append(excluded, Withheld{ID: candidate.ID, Part: "row", Bytes: len(encoded)})
+	}
+	return excluded
 }

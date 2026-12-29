@@ -104,6 +104,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 		trace.InputHash = hashJSON(input)
 		var value any
 		var local map[string]any
+		var received []completion.Message
 		skipNative := false
 		if bindErr == nil && step.codeID != 0 {
 			local, bindErr = scriptInput(input)
@@ -176,6 +177,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 						transport.selected = cap.call
 						observed := e.dispatchV2(ctx, s.Tools[cap.call.ToolID], cap.call.Arguments, transport, cap.call.Exposed, &trace)
 						transport.selected = nil
+						cap.call.observed = observed
 						cap.call.Result, _ = json.Marshal(observed)
 						value = map[string]any{"observation": observed, "capability": newCapability(cap.call, "round")}
 						break
@@ -277,6 +279,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 						}
 					}
 					calls++
+					received = call.Messages
 					result, callErr := model.Complete(ctx, call)
 					entry := Attempt{Outcome: "model_unavailable"}
 					trace.FinishReason, trace.ReasoningBytes, trace.ReasoningRepeat = "", nil, nil
@@ -422,6 +425,9 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 		}
 		trace.ElapsedMS = time.Since(started).Milliseconds()
 		if transport != nil {
+			trace.Withheld = append(trace.Withheld, transport.withheld...)
+			transport.withheld = nil
+			markStillShown(trace.Withheld, received)
 			for _, receipt := range transport.fresh {
 				trace.Receipts = append(trace.Receipts, receipt.MemoryReceipt)
 			}
@@ -710,12 +716,14 @@ func (e *Engine) tool(ctx context.Context, tool Tool, args map[string]any, trace
 		if err == nil {
 			var candidates []loop.Candidate
 			candidates, err = e.Graph.Recall(ctx, loop.RecallRequest{Queries: []string{query}, Limit: 6, Filter: filter})
-			value = candidates
+			value = newRecallRows(candidates)
 			if err == nil && tool.Builtin == "recall_bounded" {
 				var bounded map[string]any
 				bounded, err = boundedRecall(candidates, maxBytes)
 				if err == nil {
-					trace.recalled(bounded["value"].([]loop.Candidate))
+					admitted := bounded["value"].([]loop.Candidate)
+					trace.recalled(admitted)
+					trace.Withheld = excludedRows(candidates, admitted)
 					return bounded
 				}
 			} else if err == nil {
