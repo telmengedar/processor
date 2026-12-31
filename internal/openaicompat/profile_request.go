@@ -30,7 +30,7 @@ func (c *Client) profileRequest(ctx context.Context, payload any) ([]byte, error
 	}
 	delete(fields, "stream_options")
 	fields["stream"] = json.RawMessage("false")
-	metadata := c.profile.RequestMetadata()
+	metadata := c.profile.RequestMetadata(completion.Correlation(ctx))
 	if len(metadata) > 0 {
 		fields["metadata"], _ = json.Marshal(metadata)
 	}

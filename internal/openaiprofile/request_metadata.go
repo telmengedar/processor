@@ -1,14 +1,18 @@
 package openaiprofile
 
-import "crypto/rand"
+import (
+	"cmp"
+	"crypto/rand"
+)
 
-func (p *Profile) RequestMetadata() map[string]string {
+// RequestMetadata is the metadata of one request, its correlation entry holding correlation or, when that is empty, a fresh random value.
+func (p *Profile) RequestMetadata(correlation string) map[string]string {
 	metadata := make(map[string]string, len(p.metadata)+1)
 	for k, v := range p.metadata {
 		metadata[k] = v
 	}
 	if p.correlationKey != "" {
-		metadata[p.correlationKey] = rand.Text()
+		metadata[p.correlationKey] = cmp.Or(correlation, rand.Text())
 	}
 	return metadata
 }
