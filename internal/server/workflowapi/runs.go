@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/telmengedar/processor/internal/completion"
 	"github.com/telmengedar/processor/internal/process"
 	"github.com/telmengedar/processor/internal/server/runhttp"
 	"github.com/telmengedar/processor/internal/server/workflowapi/wire"
@@ -38,7 +39,7 @@ func (a *api) startRun(r *http.Request) wire.Reply {
 	}
 	defer a.runs.Release(run)
 	begun := time.Now()
-	run.Response = runhttp.Run(ctx, a.engine, request)
+	run.Response = runhttp.Run(completion.WithCorrelation(ctx, run.RunID), a.engine, request)
 	run.Elapsed = time.Since(begun)
 	done()
 	a.runs.Record(run)
