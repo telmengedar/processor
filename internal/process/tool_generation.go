@@ -20,6 +20,7 @@ type toolAttempt struct {
 	Reason       string          `json:"reason,omitempty"`
 	Case         *int            `json:"case,omitempty"`
 	Step         string          `json:"step,omitempty"`
+	ModelStatus  int             `json:"modelStatus,omitempty"`
 	Violation    string          `json:"violation,omitempty"`
 	Submission   json.RawMessage `json:"submission,omitempty"`
 	RefusedDraft *toolAttempt    `json:"refusedDraft,omitempty"`
@@ -96,7 +97,7 @@ func (s *taskScope) draftTool(ctx context.Context, gap map[string]any) toolAttem
 	child.scope = &taskScope{pin: o.Profile.ToolGenerator, operator: o, budget: s.budget, depth: 1}
 	response := child.Run(ctx, Request{ProcessID: o.Profile.ToolGenerator.ID, Arguments: arguments})
 	if response.Status != "completed" {
-		attempt := toolAttempt{Outcome: "failed", Reason: closing(ctx, response.Error.Code), Step: failingStep(response)}
+		attempt := toolAttempt{Outcome: "failed", Reason: closing(ctx, response.Error.Code), Step: failingStep(response), ModelStatus: response.Error.modelStatus}
 		if response.Error.violation != "" {
 			attempt.Violation, attempt.Submission = response.Error.violation, asSent(response.Error.submitted)
 		}

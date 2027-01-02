@@ -48,10 +48,10 @@ func (c *Client) modelMetadata(ctx context.Context) (map[string]json.RawMessage,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, completion.ErrInvalidModel
+		return nil, fmt.Errorf("%w: %w", completion.ErrInvalidModel, &completion.StatusError{Status: resp.StatusCode})
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("model metadata status %d", resp.StatusCode)
+		return nil, &completion.StatusError{Status: resp.StatusCode}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil || len(raw) > 1<<20 {

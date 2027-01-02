@@ -92,11 +92,11 @@ func TestUnavailableModelIsCalledOnce(t *testing.T) {
 		reply   http.HandlerFunc
 		message string
 	}{
-		{"runner stopped", wireReply(500, `{"error":"model runner has unexpectedly stopped"}`), "step completion failed"},
+		{"runner stopped", wireReply(500, `{"error":"model runner has unexpectedly stopped"}`), "step completion failed: model server answered status 500"},
 		{"runner error in the stream", wireReply(200, `{"error":"an error was encountered while running the model"}`), "step completion failed"},
-		{"crash text quoting a beginning", wireReply(500, `{"error":"model runner has unexpectedly stopped: `+unreadableText+`"}`), "step completion failed"},
-		{"500 without JSON", wireReply(500, unreadableText), "step completion failed"},
-		{"503 with a matching text", wireReply(503, `{"error":"`+unreadableText+`"}`), "step completion failed"},
+		{"crash text quoting a beginning", wireReply(500, `{"error":"model runner has unexpectedly stopped: `+unreadableText+`"}`), "step completion failed: model server answered status 500"},
+		{"500 without JSON", wireReply(500, unreadableText), "step completion failed: model server answered status 500"},
+		{"503 with a matching text", wireReply(503, `{"error":"`+unreadableText+`"}`), "step completion failed: model server answered status 503"},
 		{"bare EOF", wireReply(200, `{"error":"EOF"}`), "step completion failed"},
 		{"incomplete stream", wireReply(200, `{"message":{"content":"partial"}}`), "step completion failed"},
 		{"broken connection", func(w http.ResponseWriter, _ *http.Request) {
@@ -224,7 +224,7 @@ func TestUnreadableThenUnavailableKeepsTheOutage(t *testing.T) {
 	if len(server.sent()) != 2 {
 		t.Fatalf("requests = %d, response=%+v", len(server.sent()), r)
 	}
-	if status != http.StatusBadGateway || r.Error == nil || r.Error.Code != "model_unavailable" || r.Error.Message != "step completion failed" {
+	if status != http.StatusBadGateway || r.Error == nil || r.Error.Code != "model_unavailable" || r.Error.Message != "step completion failed: model server answered status 503" {
 		t.Fatalf("status=%d error=%+v", status, r.Error)
 	}
 	if got := outcomes(r.Trace[len(r.Trace)-1].Attempts); !slices.Equal(got, []string{"invalid_decision", "model_unavailable"}) {

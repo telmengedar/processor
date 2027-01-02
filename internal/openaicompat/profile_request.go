@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -56,7 +57,10 @@ func (c *Client) profileRequest(ctx context.Context, payload any) ([]byte, error
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		if err = c.profileResponseError(resp.StatusCode, resp.Body); err == errProfileUnavailable {
-			return nil, profileFailure(watch)
+			if silent := watch.Fired(); silent != nil {
+				return nil, silent
+			}
+			return nil, fmt.Errorf("%w: %w", err, &completion.StatusError{Status: resp.StatusCode})
 		}
 		return nil, err
 	}

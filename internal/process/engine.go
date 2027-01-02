@@ -303,7 +303,7 @@ func (e *Engine) Run(ctx context.Context, request Request) Response {
 							code, message = "invalid_decision", "the model server could not read the model's tool call"
 						}
 						entry.Outcome = code
-						err = failure(code, message)
+						err = modelFailure(code, message, callErr)
 					} else {
 						if result.Usage != nil {
 							if e.scope != nil {

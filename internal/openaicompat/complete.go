@@ -96,7 +96,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 					return completion.Result{}, completion.ErrModelContextExceeded
 				}
 			}
-			return completion.Result{}, fmt.Errorf("completion status %d", resp.StatusCode)
+			return completion.Result{}, &completion.StatusError{Status: resp.StatusCode}
 		}
 		if wire, err = decodeCompletion(resp, false, completionBytes); err != nil {
 			return completion.Result{}, fmt.Errorf("decode completion: %w", err)

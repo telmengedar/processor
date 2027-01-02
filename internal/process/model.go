@@ -8,6 +8,16 @@ import (
 	"github.com/telmengedar/processor/internal/completion"
 )
 
+func modelFailure(code, message string, err error) *Error {
+	var answered *completion.StatusError
+	if !errors.As(err, &answered) {
+		return failure(code, message)
+	}
+	failed := failure(code, message+": "+answered.Error())
+	failed.modelStatus = answered.Status
+	return failed
+}
+
 func effectiveModel(model completion.Model, step Step, request Request) (string, string) {
 	if step.Model != "" {
 		return string(step.Model), "step"
@@ -49,9 +59,9 @@ func (e *Engine) selectModels(ctx context.Context, s *Snapshot, request Request)
 				return nil, failure("process_cancelled", "process deadline or cancellation reached")
 			}
 			if errors.Is(err, completion.ErrInvalidModel) {
-				return nil, failure("invalid_model", "selected model is unavailable or unsupported")
+				return nil, modelFailure("invalid_model", "selected model is unavailable or unsupported", err)
 			}
-			return nil, failure("model_unavailable", "model selection preflight failed")
+			return nil, modelFailure("model_unavailable", "model selection preflight failed", err)
 		}
 		selected[name] = model
 	}

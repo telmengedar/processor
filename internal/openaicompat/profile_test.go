@@ -174,6 +174,7 @@ func TestOpenAIProfileRefusalClassificationAndSafeErrors(t *testing.T) {
 	}{
 		{"budget", `{"error":{"code":"budget-code","message":"synthetic-private"}}`, 429, completion.ErrModelBudgetRefused},
 		{"rate", `{"error":{"code":"rate-code"}}`, 429, completion.ErrModelRateLimited},
+		{"context", `{"error":{"code":"context_length_exceeded"}}`, 400, completion.ErrModelContextExceeded},
 		{"wrong status", `{"error":{"code":"budget-code"}}`, 503, errProfileUnavailable},
 		{"wrong code", `{"error":{"code":"unknown"}}`, 429, errProfileUnavailable},
 		{"duplicate", `{"error":{"code":"x","code":"budget-code"}}`, 429, errProfileUnavailable},
@@ -201,6 +202,14 @@ func TestOpenAIProfileRefusalClassificationAndSafeErrors(t *testing.T) {
 			_, e = c.Derive(context.Background(), "prompt", 1, false)
 			errs = append(errs, e)
 			for _, e := range errs {
+				var answered *completion.StatusError
+				named := errors.As(e, &answered)
+				if tc.want == errProfileUnavailable && (!named || answered.Status != tc.status) {
+					t.Fatalf("status %d not named: %v", tc.status, e)
+				}
+				if tc.want != errProfileUnavailable && named {
+					t.Fatalf("a specific class names a status: %v", e)
+				}
 				if !errors.Is(fmt.Errorf("wrapped: %w", e), tc.want) || strings.Contains(e.Error(), "synthetic-private") || strings.Contains(e.Error(), "private-url") {
 					t.Fatalf("unsafe/wrong error: %v", e)
 				}
@@ -314,7 +323,8 @@ func TestOpenAIProfileRejectsRedirectsWithoutChangingSharedHTTPClient(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = c.Complete(context.Background(), completion.Request{}); err != errProfileUnavailable || calls != 1 {
+		var answered *completion.StatusError
+		if _, err = c.Complete(context.Background(), completion.Request{}); !errors.Is(err, errProfileUnavailable) || !errors.As(err, &answered) || answered.Status != 302 || calls != 1 {
 			t.Fatalf("redirect followed: calls=%d err=%v", calls, err)
 		}
 		if shared.CheckRedirect != nil || c.httpClient.Timeout != shared.Timeout {

@@ -261,11 +261,12 @@ type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 
-	member    int64
-	where     Location
-	violation string
-	submitted string
-	cause     string
+	member      int64
+	where       Location
+	violation   string
+	submitted   string
+	cause       string
+	modelStatus int
 }
 
 // Location names where in a draft a refusal arose; each part is set only when the loader knows it.
