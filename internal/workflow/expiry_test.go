@@ -222,12 +222,15 @@ func TestStartExpiry_RunWhoseEndWillNeverBeWritten_DeletesIt(t *testing.T) {
 		"released":          func(_ *testing.T, runs *workflow.Runs, run workflow.Finished) { runs.Release(run) },
 		"completion failed": func(_ *testing.T, runs *workflow.Runs, run workflow.Finished) { runs.Record(ended(run)) },
 		"queue full": func(t *testing.T, runs *workflow.Runs, run workflow.Finished) {
-			for range 65 {
+			runs.Record(ended(started(t, runs)))
+			synctest.Wait()
+			for range 64 {
 				runs.Record(ended(started(t, runs)))
 			}
+			before := runs.Stats().DroppedQueue
 			runs.Record(ended(run))
-			if runs.Stats().DroppedQueue == 0 {
-				t.Fatal("scenario broken: the queue never filled")
+			if after := runs.Stats().DroppedQueue; before != 0 || after != 1 {
+				t.Fatalf("scenario broken: %d dropped before the run and %d after it", before, after)
 			}
 		},
 	} {
