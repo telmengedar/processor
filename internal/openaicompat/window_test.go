@@ -73,7 +73,8 @@ func TestComplete_OpenAIStalledErrorBodyOnAnotherStatus_FailsWithoutWaitingForIt
 			_, err := c.Complete(context.Background(), completion.Request{})
 			elapsed := time.Since(started)
 
-			if err == nil || err.Error() != "completion status "+strconv.Itoa(status) {
+			var answered *completion.StatusError
+			if !errors.As(err, &answered) || answered.Status != status {
 				t.Fatalf("err = %v", err)
 			}
 			if elapsed >= bound/2 {
@@ -93,6 +94,10 @@ func TestExceedsContext_OpenAIErrorCode_NamesItWithoutTheUpstreamText(t *testing
 				err := call()
 				if !errors.Is(err, completion.ErrModelContextExceeded) {
 					t.Fatalf("err = %v", err)
+				}
+				var answered *completion.StatusError
+				if errors.As(err, &answered) {
+					t.Fatalf("the context class names a status: %v", err)
 				}
 				if strings.Contains(err.Error(), marker) {
 					t.Fatalf("upstream text carried: %v", err)

@@ -93,7 +93,7 @@ func (c *Client) Complete(ctx context.Context, in completion.Request) (completio
 		if resp.StatusCode == http.StatusBadRequest && exceedsContext(resp.StatusCode, errorEntry(resp.Body)) {
 			return completion.Result{}, completion.ErrModelContextExceeded
 		}
-		return completion.Result{}, fmt.Errorf("completion status %d", resp.StatusCode)
+		return completion.Result{}, &completion.StatusError{Status: resp.StatusCode}
 	}
 	wire, err := decodeChat(resp.Body, false, completionBytes)
 	if err != nil {

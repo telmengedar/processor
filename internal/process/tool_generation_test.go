@@ -5,6 +5,7 @@ package process
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -1078,5 +1079,37 @@ func renameOutput(b *Blueprint) {
 			step.Output = map[string]any{"proposal": step.Output.(map[string]any)["submission"]}
 			b.Nodes[i].Body = step
 		}
+	}
+}
+
+func TestGenerateTool_ModelCallFails_RecordsAStatusOnlyWhereOneWasAnswered(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name     string
+		failed   error
+		recorded string
+	}{
+		{"status answered", &completion.StatusError{Status: 403}, `"modelStatus":403`},
+		{"no status answered", errors.New("connection refused"), ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			o, store := toolFixture(t, authoring(toolSubmission{Outcome: "declined", Reason: "needs judgement"}))
+			answering := o.Engine.Model
+			o.Engine.Model = completionModel(func(ctx context.Context, r completion.Request) (completion.Result, error) {
+				if offeredTool(r) == "tool_contract_submission" {
+					return completion.Result{}, test.failed
+				}
+				return answering.Complete(ctx, r)
+			})
+			publishGap(t, context.Background(), newTaskScope(o), gapProposal())
+			if attempt := oneAttempt(t, store); attempt.Outcome != "failed" || attempt.Reason != "model_unavailable" {
+				t.Fatalf("unexpected record %+v", attempt)
+			}
+			record := store.nodes[nodeOf(t, store, toolAttemptType)].Content
+			if test.recorded == "" && strings.Contains(record, "modelStatus") || !strings.Contains(record, test.recorded) {
+				t.Fatalf("record = %s", record)
+			}
+		})
 	}
 }

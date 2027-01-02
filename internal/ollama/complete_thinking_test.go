@@ -45,6 +45,25 @@ func TestOllamaCompleteThinkingTransportFailureBeforeChat(t *testing.T) {
 	}
 }
 
+func TestComplete_ThinkingCapabilityReadAnswersNonSuccessStatus_NamesTheStatus(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound} {
+		calls := 0
+		client := &http.Client{Transport: thinkingTransport(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if r.URL.Path != "/api/show" {
+				t.Error("chat after refused metadata")
+			}
+			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+		})}
+		_, err := NewClient("http://provider.invalid", "model", "", loop.Sampling{}, client).Complete(context.Background(), completion.Request{Thinking: completion.BoolThinking(true)})
+		var answered *completion.StatusError
+		if !errors.As(err, &answered) || answered.Status != status || calls != 1 {
+			t.Fatalf("status %d: err=%v calls=%d", status, err, calls)
+		}
+	}
+}
+
 func TestOllamaCompleteThinkingCapabilities(t *testing.T) {
 	for _, tc := range []struct {
 		name, descriptor, think string

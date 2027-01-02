@@ -63,7 +63,8 @@ func TestComplete_OllamaStalledErrorBodyOnAnotherStatus_FailsWithoutWaitingForIt
 			_, err := c.Complete(context.Background(), completion.Request{})
 			elapsed := time.Since(started)
 
-			if err == nil || err.Error() != "completion status "+strconv.Itoa(status) {
+			var answered *completion.StatusError
+			if !errors.As(err, &answered) || answered.Status != status {
 				t.Fatalf("err = %v", err)
 			}
 			if elapsed >= bound/2 {
